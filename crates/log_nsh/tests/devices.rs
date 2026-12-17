@@ -133,13 +133,29 @@ fn devices_dock_and_device_tab() {
     assert!(has(&app, "deploy@10.20.4.12"), "address: {:?}", texts(&app));
     // What follows in the status bar holds still through the connection's states (ticket 23, rows 2 and 3).
     let addr = bounds(&app, "dev-addr");
-    // Sign in: Route stays where it is whichever way is chosen, and with the "asks more" switch (ticket 23, row 12).
+    // Sign in: the notes of ssh-agent and Password are one line each, so Route stays where it is between them; Key file
+    // adds its field and pushes it; "asks more" says on the switch's second line that it never reconnects (add-device-ux 04).
+    app.press("id:set-signin-ssh-agent").unwrap();
+    settle(&mut app, 150);
     let route = bounds(&app, "set-route");
-    for id in ["set-signin-key-file", "set-signin-password", "set-signin-ssh-agent", "set-asks", "set-asks"] {
-        app.press(&format!("id:{id}")).unwrap();
-        settle(&mut app, 150);
-        assert_eq!(bounds(&app, "set-route").1, route.1, "after {id}: note {:?}, line {:?}", bounds(&app, "set-signin-note"), bounds(&app, "set-asks-line"));
-    }
+    app.press("id:set-signin-password").unwrap();
+    settle(&mut app, 150);
+    assert_eq!(bounds(&app, "set-route").1, route.1, "Password note is one line like ssh-agent's");
+    app.press("id:set-signin-key-file").unwrap();
+    settle(&mut app, 150);
+    assert!(bounds(&app, "set-route").1 > route.1, "the Key file field pushes Route: {:?}", bounds(&app, "set-signin-note"));
+    app.press("id:set-signin-ssh-agent").unwrap();
+    settle(&mut app, 150);
+    assert_eq!(bounds(&app, "set-route").1, route.1);
+    let said = has_start(&app, "Answers are never stored, so");
+    app.press("id:set-asks").unwrap();
+    settle(&mut app, 150);
+    assert_ne!(has_start(&app, "Answers are never stored, so"), said, "the switch's second line changes with it: {:?}", texts(&app));
+    app.press("id:set-asks").unwrap();
+    settle(&mut app, 150);
+    assert_eq!(has_start(&app, "Answers are never stored, so"), said);
+    assert_eq!(bounds(&app, "set-route").1, route.1, "back where it was: {:?}", bounds(&app, "set-asks-line"));
+    assert!(!has_start(&app, "After a lost connection it reconnects"), "no sentence for the normal case");
     settle(&mut app, 600);
 
     // ---- A double click connects; there is no Disconnect (closing the tab is).

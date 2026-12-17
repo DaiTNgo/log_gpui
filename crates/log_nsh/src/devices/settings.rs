@@ -27,19 +27,8 @@ const PAGE_PAD_X: f32 = 28.0;
 const SECTION_TOP: f32 = 18.0;
 /// The close mark of a tag chip, a notch under `size::ICON_XS` to sit inside its 22 pt pill.
 const TAG_X: f32 = 9.0;
-/// The note under Sign in takes the height of its tallest form (Key: the
-/// Key file field and its line, 73 pt as measured headless), so what follows does not move when Agent,
-/// Key or Password is chosen (ticket 23, row 12).
-const SIGN_IN_NOTE_H: f32 = 73.0;
-/// The line under "Device asks more questions", said in both states, keeps
-/// the height of the warning (two lines at the form's measure, with its
-/// `sp::SM` above), so the switch does not move Route (ticket 23, row 12).
-const ASKS_LINE_H: f32 = 35.0;
 /// The Variables field shows about three `name = value` lines before it grows.
 const VARS_MIN_H: f32 = 64.0;
-/// A line that says what "Open a browser" or Test did keeps one line of room
-/// while it says nothing, so what follows does not move when it does.
-const NOTE_H: f32 = 20.0;
 
 /// The key of the Add Device dialog's draft in `w.dev.drafts`. A saved Device cannot have it:
 /// `Store::put` refuses a blank name, so `w.dev.get(ADDING)` is always `None`.
@@ -438,13 +427,15 @@ fn open_port_warning(w: Ws, n: &str) -> View {
     }))
 }
 
-/// What a button of Settings did, on one line: nothing yet, under way, done, or why not.
-fn note_line(note: Signal<Note>, id: &str) -> View {
-    let id = id.to_string();
-    view().child(dynamic(move || {
+/// A button of Settings (or a few) with what it did on the same row, right of it: nothing yet,
+/// under way, done, or why not. The note takes the rest of the row, so while it says nothing no
+/// room is held for it.
+fn beside(buttons: View, note: Signal<Note>, id: &str) -> View {
+    let slot = view().flex_1().min_w(px(0.0)).test_id(id).child(dynamic(move || {
         let n = note.get();
-        view().min_h(px(NOTE_H)).pt(px(sp::SM)).test_id(&id).child(text(n.text().to_string()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(n.color())))
-    }))
+        view().child(text(n.text().to_string()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(n.color())))
+    }));
+    view().flex_row().items_center().gap(px(sp::LG)).child(view().flex_none().child(buttons)).child(slot)
 }
 
 /// Browser: the program "Open a browser" starts, the button, a note on the
@@ -472,12 +463,10 @@ fn browser_section(v: View, w: Ws, n: &str) -> View {
     v.child(section("Browser program", "The Chrome or Edge that Open a browser starts. Empty: the one found on this computer (Chrome, then Edge)."))
         .child(field(w, n, "Path", "set-browser-path", true, |d| d.browser_path.clone(), |d, s| d.browser_path = s.to_string()))
         .child(section("Open a browser", "Starts the browser with the port above, on 127.0.0.1 only, apart from this app: quitting the app leaves it open. A browser that already answers on the port is used as it is."))
-        .child(view().flex_row().child(open))
-        .child(note_line(opened, "set-browser-open-result"))
+        .child(beside(view().flex_row().child(open), opened, "set-browser-open-result"))
         .child(hint("The browser has a profile of this app’s own, kept between runs: sign in to a site once and it stays signed in. Chrome 136 and later ignore the debugging port on your default profile, so a browser you start yourself needs its own --user-data-dir.", "set-browser-profile-note"))
         .child(section("Test", "Connects, checks that it is Chrome, Edge or Brave, and counts its open tabs. Nothing is read from them and no Log Space is made."))
-        .child(view().flex_row().child(test))
-        .child(note_line(tested, "set-browser-test-result"))
+        .child(beside(view().flex_row().child(test), tested, "set-browser-test-result"))
 }
 
 /// What a running Test asks, besides its note.
@@ -587,7 +576,7 @@ fn test_row(v: View, w: Ws, n: &str, kind: Kind) -> View {
                 )
         }
     });
-    v.child(section("Test", help)).child(view().flex_row().child(test)).child(question).child(note_line(note, "set-test-result"))
+    v.child(section("Test", help)).child(beside(view().flex_row().child(test), note, "set-test-result")).child(question)
 }
 
 /// Runs Test on `d` (the draft) off the UI thread, and says on `note` what
@@ -646,7 +635,7 @@ fn sign_in(v: View, w: Ws, n: &str, d: &Device) -> View {
         })
         .collect();
     let mut v = v.child(section("Sign in", "How the app proves it is you.")).child(segments(ways));
-    v = v.child(view().min_h(px(SIGN_IN_NOTE_H)).test_id("set-signin-note").child(match d.sign_in {
+    v = v.child(view().test_id("set-signin-note").child(match d.sign_in {
         SignIn::Agent => view().pt(px(sp::SM)).child(text("The private key stays in the agent; the app only asks it to sign.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get()))),
         SignIn::Key => view()
             .pt(px(sp::MD))
@@ -656,7 +645,13 @@ fn sign_in(v: View, w: Ws, n: &str, d: &Device) -> View {
         SignIn::Password => view().pt(px(sp::SM)).child(text("Asked when connecting; kept in the Keychain only if you say so there.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get()))),
     }));
     let n2 = n.to_string();
-    v = v.child(
+    // Reconnecting by itself is the normal case and needs no words: only the switch on says that it stops.
+    let (line, color) = if d.asks {
+        ("Answers are never stored, so this device never reconnects by itself: after a lost connection it waits for you to press Retry.", pal::WARN_TEXT.get())
+    } else {
+        ("Such as a one-time code. Answers are never stored.", pal::HINT.get())
+    };
+    v.child(
         view()
             .flex_row()
             .items_center()
@@ -666,14 +661,8 @@ fn sign_in(v: View, w: Ws, n: &str, d: &Device) -> View {
             .test_id("set-asks")
             .on_press(move || edit(w, &n2, |d| d.asks = !d.asks))
             .child(switch(d.asks))
-            .child(view().child(ui("Device asks more questions after sign-in").text_color(rgb(pal::FG.get()))).child(ui("Such as a one-time code. Answers are never stored.").text_size(px(font::SM)).text_color(rgb(pal::HINT.get())))),
-    );
-    let (line, color) = if d.asks {
-        ("This device will never reconnect by itself. After a lost connection it waits for you to press Retry.", pal::WARN_TEXT.get())
-    } else {
-        ("After a lost connection it reconnects by itself.", pal::HINT.get())
-    };
-    v.child(view().min_h(px(ASKS_LINE_H)).pt(px(sp::SM)).test_id("set-asks-line").child(text(line).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(color))))
+            .child(view().flex_1().min_w(px(0.0)).child(ui("Device asks more questions after sign-in").text_color(rgb(pal::FG.get()))).child(view().test_id("set-asks-line").child(text(line).font_family(SANS).text_size(px(font::SM)).text_color(rgb(color))))),
+    )
 }
 
 /// The Jump Server menu and its trigger share this width: room for a name and its `user@host`.
@@ -1178,7 +1167,7 @@ fn pair_section(v: View, w: Ws) -> View {
     };
     let body = dynamic(move || {
         if !open.get() {
-            return view().pt(px(sp::MD)).child(super::tab::button("Pair with code…", "set-adb-pair-open", false, move || open.set(true)));
+            return view().pt(px(sp::MD)).child(beside(super::tab::button("Pair with code…", "set-adb-pair-open", false, move || open.set(true)), note, "set-adb-pair-note"));
         }
         let input_of = |sig: Signal<String>, label: &str, place: &str, id: &str| {
             input()
@@ -1202,7 +1191,11 @@ fn pair_section(v: View, w: Ws) -> View {
             .pt(px(sp::MD))
             .test_id("set-adb-pair")
             .child(view().flex_row().gap(px(sp::LG)).child(input_of(addr, "Address and port", "192.168.1.23:37000", "set-adb-pair-addr")).child(input_of(code, "Pairing code", "123456", "set-adb-pair-code")))
-            .child(view().flex_row().gap(px(sp::MD)).child(super::tab::button("Pair", "set-adb-pair-go", true, move || go(false))).child(super::tab::button("Close", "set-adb-pair-close", false, move || open.set(false))));
+            .child(beside(
+                view().flex_row().gap(px(sp::MD)).child(super::tab::button("Pair", "set-adb-pair-go", true, move || go(false))).child(super::tab::button("Close", "set-adb-pair-close", false, move || open.set(false))),
+                note,
+                "set-adb-pair-note",
+            ));
         if let Some(q) = ask.get() {
             p = p.child(
                 view()
@@ -1214,7 +1207,7 @@ fn pair_section(v: View, w: Ws) -> View {
         }
         p
     });
-    v.child(section("Pair with code", "For Wireless debugging (Android 11 and newer): on the phone, Wireless debugging › Pair device with pairing code.")).child(body).child(note_line(note, "set-adb-pair-note"))
+    v.child(section("Pair with code", "For Wireless debugging (Android 11 and newer): on the phone, Wireless debugging › Pair device with pairing code.")).child(body)
 }
 
 /// What pairing came to, besides done.
