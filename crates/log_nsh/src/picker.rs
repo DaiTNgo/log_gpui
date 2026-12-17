@@ -21,10 +21,15 @@ pub fn home() -> PathBuf {
 }
 
 /// Where files the user downloads or exports go: `$LOG_NSH_DOWNLOAD_DIR`,
-/// else `~/Downloads`.
+/// else Settings › Download folder, else `~/Downloads`.
 pub fn downloads_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("LOG_NSH_DOWNLOAD_DIR") {
         return PathBuf::from(d);
+    }
+    // Settings › Download folder, when one was picked.
+    let picked = crate::prefs::Prefs::load().choice(crate::prefs::DOWNLOAD_DIR);
+    if !picked.trim().is_empty() {
+        return expand(picked.trim());
     }
     home().join("Downloads")
 }

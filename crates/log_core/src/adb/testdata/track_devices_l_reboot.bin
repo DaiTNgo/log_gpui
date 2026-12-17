@@ -1,0 +1,6 @@
+OKAY006femulator-5554          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:2
+0070emulator-5554          offline product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:2
+0000002eemulator-5554          offline transport_id:3
+0032emulator-5554          authorizing transport_id:3
+002eemulator-5554          offline transport_id:3
+006femulator-5554          device product:sdk_gphone64_arm64 model:sdk_gphone64_arm64 device:emu64a transport_id:3

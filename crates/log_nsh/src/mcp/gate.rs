@@ -92,12 +92,17 @@ pub fn gate(w: Ws, level: Level, device: Option<&str>) -> Result<(), String> {
 /// The settings agents never change: every key of Settings › Agents (MCP
 /// Server, Allow control, Allow devices, Port).
 pub fn blocked_pref(key: &str) -> bool {
-    prefs::def_of(key).is_some_and(|d| d.page == SetPage::Agents)
+    prefs::def_of(key).is_some_and(blocked)
+}
+
+/// The Agents page, and a program the app runs (the ADB program).
+fn blocked(d: &prefs::Def) -> bool {
+    d.page == SetPage::Agents || matches!(d.kind, prefs::Kind::Path { .. })
 }
 
 /// The keys [`blocked_pref`] refuses, in the page's order.
 pub fn blocked_prefs() -> Vec<&'static str> {
-    prefs::DEFS.iter().filter(|d| d.page == SetPage::Agents).map(|d| d.key).collect()
+    prefs::DEFS.iter().filter(|d| blocked(d)).map(|d| d.key).collect()
 }
 
 /// A setting change asked over MCP: refused for the Agents page's keys.
@@ -171,7 +176,8 @@ mod tests {
 
     #[test]
     fn agents_never_change_their_own_switches_or_a_devices_box() {
-        assert_eq!(blocked_prefs(), [prefs::MCP_SERVER, prefs::MCP_CONTROL, prefs::MCP_DEVICES, prefs::MCP_PORT]);
+        // The ADB program is a program the app runs: the user's too.
+        assert_eq!(blocked_prefs(), [prefs::ADB_PROGRAM, prefs::MCP_SERVER, prefs::MCP_CONTROL, prefs::MCP_DEVICES, prefs::MCP_PORT]);
         for k in blocked_prefs() {
             let err = pref_change_allowed(k).unwrap_err();
             assert!(err.contains("only the user"), "{err}");

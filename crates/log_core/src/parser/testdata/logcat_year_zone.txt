@@ -1,0 +1,42 @@
+--------- beginning of main
+2026-12-17 08:36:07.701 +0700  1251  1918 I TrustedTime: Initializing single user components. [CONTEXT service_id=326 ]
+2026-12-17 08:36:07.703 +0700  1231  1273 I Launcher.IconCache: Database bulk icon loading failed, using fallback bulk icon loading for: ComponentInfo{com.google.android.deskclock/com.android.deskclock.DeskClock}
+2026-12-17 08:36:07.707 +0700  1231  1273 I s.nexuslauncher: AssetManager2(0xb400007a3e0cad18) locale list changing from [] to [en-US]
+2026-12-17 08:36:07.717 +0700  1231  1273 W HWUI    : Image decoding logging dropped!
+2026-12-17 08:36:07.719 +0700  1251  2095 I cn_CronetLibraryLoader: Cronet version: 133.0.6876.3, arch: aarch64
+2026-12-17 08:36:07.720 +0700  1231  1273 W HWUI    : Image decoding logging dropped!
+--------- beginning of system
+2026-12-17 08:36:07.722 +0700   626  1030 W ActivityManager: Slow operation: 73ms so far, now at attachApplicationLocked: after updateOomAdjLocked
+2026-12-17 08:36:07.723 +0700  1251  1915 W ChimeraUtils: Module com.google.android.gms.backup_base missing resource null(0)
+2026-12-17 08:36:07.723 +0700  1231  1273 W HWUI    : Image decoding logging dropped!
+2026-12-17 08:36:07.724 +0700   626  2110 D ConnectivityService: requestNetwork for uid/pid:1000/626 asUid: 10138 activeRequest: null callbackRequest: 61 [NetworkRequest [ REQUEST id=62, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10138 RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]] callback flags: 0 order: 2147483647 isUidTracked: false declaredMethods: AVAIL|LOST|BLK
+2026-12-17 08:36:07.724 +0700  1541  1860 I Ads     : Parental control value is stale. Refreshing.
+2026-12-17 08:36:07.725 +0700  1231  1273 W HWUI    : Image decoding logging dropped!
+2026-12-17 08:36:07.727 +0700  1552  2020 I SP.AiAi : Scheduling: download registered, 0 started, 0 paused, 1 scheduled, 1 pending: manifests:kg_collections_table-21051103 * {W:C:I:l, bg}
+2026-12-17 08:36:07.728 +0700  1541  1860 I Ads     : Initialized AdMob in container 25.08.34 (260400-739221510)
+2026-12-17 08:36:07.728 +0700  1541  2205 I eucn    : (REDACTED) Unable to retrieve flag snapshot for %s, using defaults.
+2026-12-17 08:36:07.729 +0700  1541  1860 I adservices: Schedule privacy sandbox mendel properties daily job
+2026-12-17 08:36:07.729 +0700  1251  1802 I eucn    : (REDACTED) Unable to retrieve flag snapshot for %s, using defaults.
+2026-12-17 08:36:07.732 +0700   626  1048 W SignedPackage: Package doesn't have required signing certificate: com.google.android.retaildemo
+2026-12-17 08:36:07.733 +0700  1087  1320 D CellBroadcastConfigTracker-0: Done as no need to update ranges for 3gpp2
+2026-12-17 08:36:07.735 +0700  1047  1201 D IpClient/wlan0: routeUpdated: ::/0 -> fe80::2 wlan0 mtu 0
+2026-12-17 08:36:07.735 +0700  1047  1201 D IpClient/wlan0: routeUpdated: fec0::/64 -> :: wlan0 mtu 0
+2026-12-17 08:36:07.736 +0700  1047  1201 D IpClient/wlan0: interfaceDnsServerInfo: [fec0::3]
+2026-12-17 08:36:07.736 +0700  1047  1201 D IpClient/wlan0: addressUpdated: fec0::6bd2:7311:29b2:21dc/64 on ifindex 16 flags 0x00000944 scope 200
+2026-12-17 08:36:07.736 +0700  1047  1201 D IpClient/wlan0: addressUpdated: fec0::3d2e:fc87:51b5:1bc1/64 on ifindex 16 flags 0x00000045 scope 200
+2026-12-17 08:36:07.738 +0700  2257  2257 D nativeloader: InitLlndkLibrariesProduct: libEGL.so:libGLESv1_CM.so:libGLESv2.so:libGLESv3.so:libRS.so:libandroid_net.so:libapexsupport.so:libavf.so:libbinder_ndk.so:libc.so:libcgrouprc.so:libclang_rt.asan-aarch64-android.so:libclang_rt.hwasan-aarch64-android.so:libcom.android.tethering.connectivity_native.so:libdl.so:libft2.so:liblog.so:libm.so:libmediandk.so:libnativewindow.so:libneuralnetworks.so:libselinux.so:libsync.so:libvendorsupport.so:libvndksupport.so:libvulkan.so
+2026-12-17 08:36:07.738 +0700  2257  2257 D nativeloader: Configuring product-clns-9 for unbundled product apk /product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk. target_sdk_version=35, uses_libraries=, library_path=/product/priv-app/PrebuiltGmsCore/lib/arm64:/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk!/lib/arm64-v8a:/product/lib64:/system/product/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.gms:/product/lib64:/system/product/lib64
+2026-12-17 08:36:07.738 +0700  1251  1915 W ConfigurationContentLdr: ContentProvider query returned null cursor, using default values
+2026-12-17 08:36:07.741 +0700  2257  2257 D nativeloader: InitVndkspLibrariesProduct: VNDK is deprecated with product
+2026-12-17 08:36:07.754 +0700   958  1689 I HWUI    : Davey! duration=757ms; Flags=0, FrameTimelineVsyncId=4929, IntendedVsync=27419359653, Vsync=28119359625, InputEventId=0, HandleInputStart=28133936221, AnimationStart=28134027430, PerformTraversalsStart=28145316221, DrawStart=28145356055, FrameDeadline=27736026307, FrameStartTime=28133828930, FrameInterval=16666666, WorkloadTarget=16666666, SyncQueued=28145447180, SyncStart=28163756305, IssueDrawCommandsStart=28163784721, SwapBuffers=28164956346, FrameCompleted=28195156430, DequeueBufferDuration=3000, QueueBufferDuration=29978000, GpuCompleted=28171041096, SwapBuffersCompleted=28195156430, DisplayPresentTime=0, CommandSubmissionCompleted=28164956346, 
+2026-12-17 08:36:07.760 +0700  1541  1859 W AppLinksIntentOperation: SC+ verification of app links not yet enabled [CONTEXT service_id=244 ]
+2026-12-17 08:36:07.774 +0700  1552  2020 I SP.AiAi : Scheduling job with delay of 0s for {W:C:I:l, bg}, 2 candidates
+2026-12-17 08:36:07.779 +0700  2257  2257 D CompatChangeReporter: Compat change id reported: 202956589; UID 10148; state: ENABLED
+2026-12-17 08:36:07.799 +0700  1999  2299 W System.err: Seeding context with ref: 164938318
+2026-12-17 08:36:07.807 +0700  1251  1915 W ChimeraUtils: Module com.google.android.gms.backup_base missing resource null(0)
+2026-12-17 08:36:07.810 +0700  1251  1915 I ProximityAuth: [SimStateChangedIntentOperation] Handling intent Intent { act=android.intent.action.SIM_STATE_CHANGED flg=0x15000010 xflg=0x4 pkg=com.google.android.gms cmp=com.google.android.gms/.chimera.PersistentIntentOperationService (has extras) }
+2026-12-17 08:36:07.810 +0700  1251  1915 I ProximityAuth: [MessageProcessorManager] MessageProcessorManager instantiated for user UserHandle{0}
+2026-12-17 08:36:07.811 +0700  1251  1925 W ConfigurationContentLdr: ContentProvider query returned null cursor, using default values
+2026-12-17 08:36:07.812 +0700   626   923 D BackgroundInstallControlService: Package event received: 0
+2026-12-17 08:36:07.812 +0700   626   626 W Looper  : Slow delivery took 278ms main app=system_server main=true group=FOREGROUND h=android.app.ActivityThread$H c=android.app.LoadedApk$ReceiverDispatcher$Args$$ExternalSyntheticLambda0@fa0fb47 m=0
+2026-12-17 08:36:07.812 +0700   626   626 W Looper  : Slow dispatch took 550ms main app=system_server main=true group=FOREGROUND h=android.app.ActivityThread$H c=android.app.LoadedApk$ReceiverDispatcher$Args$$ExternalSyntheticLambda0@fa0fb47 m=0

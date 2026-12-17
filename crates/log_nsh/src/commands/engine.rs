@@ -23,6 +23,9 @@ const DEPTH: usize = 4;
 pub(crate) enum Step {
     Built(String, String),
     Shell(String),
+    /// A `!` line typed in the Terminal: run in its own shell on the Device
+    /// (`term_shell`) where the [`Sink`] has one, else as [`Step::Shell`].
+    Typed(String),
     Note(String),
 }
 
@@ -339,7 +342,7 @@ fn at_head(name: &str, step: &str) -> String {
 fn expand(w: Ws, line: &str, dev: Option<&Device>, depth: usize, agent: bool) -> Result<Vec<Step>, String> {
     if let Some(cmd) = line.strip_prefix('!') {
         let cmd = cmd.trim();
-        return if cmd.is_empty() { Err("Type a shell command after !".into()) } else { Ok(vec![Step::Shell(cmd.to_string())]) };
+        return if cmd.is_empty() { Err("Type a shell command after !".into()) } else { Ok(vec![Step::Typed(cmd.to_string())]) };
     }
     let Some(rest) = line.strip_prefix('/') else {
         return Err("Type / for a command, or ! to run a shell command".into());
@@ -388,6 +391,10 @@ fn expand(w: Ws, line: &str, dev: Option<&Device>, depth: usize, agent: bool) ->
         }
         // The Device's own values go in first; what is typed fills what is left.
         let s = fill(&fill_device(raw, dev), &spec, args);
+        // The Android commands take the app from the Device (its Logcat's app).
+        if let Some(d) = dev.filter(|_| s.contains("{package}")) {
+            return Err(super::android::no_package(&d.name));
+        }
         if raw.starts_with('/') {
             out.extend(expand(w, &s, dev, depth + 1, agent)?);
         } else {
@@ -409,6 +416,15 @@ pub(crate) trait Sink {
     fn live(&self) -> bool {
         true
     }
+    /// The Log Space whose Terminal's own shell runs a `!` line
+    /// ([`Step::Typed`]); `None`: it runs on its own.
+    fn shell_space(&self) -> Option<u64> {
+        None
+    }
+    /// That shell on `device` ended a command in `dir`, its home `home`.
+    fn cwd(&self, device: &str, dir: &str, home: &str) {
+        let _ = (device, dir, home);
+    }
 }
 
 /// Runs `steps` in order on `dev`, saying each into `sink`; a step that
@@ -423,13 +439,26 @@ pub(crate) async fn run_steps(steps: Vec<Step>, dev: Option<Device>, sink: Rc<dy
         match step {
             Step::Note(n) => sink.say(Kind::Note, n),
             Step::Built(name, args) => sink.built(&name, &args),
+            Step::Shell(cmd) | Step::Typed(cmd) if dev.is_none() => {
+                let _ = cmd;
+                sink.say(Kind::Err, "No Device to run on: follow files on a Device first".into());
+                return (false, on);
+            }
             Step::Shell(cmd) => {
-                let Some(d) = dev.clone() else {
-                    sink.say(Kind::Err, "No Device to run on: follow files on a Device first".into());
-                    return (false, on);
-                };
+                let d = dev.clone().expect("a Device");
                 on = Some(d.name.clone());
                 if !shell(sink.clone(), d, cmd).await {
+                    return (false, on);
+                }
+            }
+            Step::Typed(cmd) => {
+                let d = dev.clone().expect("a Device");
+                on = Some(d.name.clone());
+                let ok = match sink.shell_space() {
+                    Some(space) => crate::term_shell::run(sink.clone(), space, d, cmd).await,
+                    None => shell(sink.clone(), d, cmd).await,
+                };
+                if !ok {
                     return (false, on);
                 }
             }
@@ -455,7 +484,7 @@ impl Drop for StopOnDrop {
 /// Runs `cmd` on `d`, its output streamed into `sink`. `true` when it ended
 /// well. Once `sink` is no longer [`Sink::live`] (a Stop, its tab closed, an
 /// MCP call over) the command is ended on the Device and its thread ends.
-async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
+pub(crate) async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
     enum Ev {
         Out(ExecOut),
         End(Result<Option<u32>, String>),
@@ -464,6 +493,8 @@ async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
     }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Ev>();
     let device = d.name.clone();
+    // An Android device older than shell protocol v2 gives no exit status: a step ends as done.
+    let no_status = d.kind == crate::device::Kind::Adb && device::remote().adb_info(&d).is_some_and(|i| !i.v2);
     let t = std::time::Instant::now();
     let stop = Arc::new(AtomicBool::new(false));
     let _stop = StopOnDrop(stop.clone());
@@ -526,6 +557,12 @@ async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
                         sink.say(Kind::Err, format!("exit {code}"));
                         false
                     }
+                    Ok(None) if no_status => {
+                        if said_no_status(&device) {
+                            sink.say(Kind::Out, format!("{device} gives no exit status: each step is taken as done"));
+                        }
+                        true
+                    }
                     Ok(None) => {
                         sink.say(Kind::Err, "ended without an exit status".into());
                         false
@@ -541,9 +578,27 @@ async fn shell(sink: Rc<dyn Sink>, d: Device, cmd: String) -> bool {
     false
 }
 
+/// True the first time `device` is named here: its "gives no exit status" is said once.
+fn said_no_status(device: &str) -> bool {
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap();
+    if said.iter().any(|d| d == device) {
+        return false;
+    }
+    said.push(device.to_string());
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_exit_status_is_said_once_per_device() {
+        assert!(said_no_status("old-phone-a"));
+        assert!(!said_no_status("old-phone-a"));
+        assert!(said_no_status("old-phone-b"));
+    }
 
     #[test]
     fn fills_args() {

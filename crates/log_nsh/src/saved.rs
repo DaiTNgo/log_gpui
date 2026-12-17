@@ -73,6 +73,15 @@ pub enum SourceSpec {
     /// A URL Pattern on the tabs of a Browser Device: every tab whose URL
     /// matches is read as a Browser Console source, those opened later too.
     UrlPattern { device: String, pattern: String },
+    /// The Logcat of an ADB Device (openspec adb-logcat): its buffers (empty:
+    /// main, system, crash) and app (empty: every app).
+    Logcat {
+        device: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        buffers: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        package: String,
+    },
 }
 
 impl SourceSpec {
@@ -100,7 +109,7 @@ impl SourceSpec {
         match self {
             SourceSpec::Local(p) => Some(p.clone()),
             SourceSpec::RemoteCopy { data_path, .. } => Some(data_path.clone()),
-            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => None,
+            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } | SourceSpec::Logcat { .. } => None,
         }
     }
 
@@ -113,7 +122,7 @@ impl SourceSpec {
     /// while any of its tabs is open (rule 44, ADR-0026): a Remote Command
     /// or a Browser Console source.
     pub fn reads_while_open(&self) -> bool {
-        matches!(self, SourceSpec::RemoteCommand { .. }) || self.is_browser()
+        matches!(self, SourceSpec::RemoteCommand { .. } | SourceSpec::Logcat { .. }) || self.is_browser()
     }
 
     /// The names ([`crate::live::held::LiveFile::format_key`]) of the files of
@@ -123,6 +132,7 @@ impl SourceSpec {
         match self {
             SourceSpec::RemoteFile { path, .. } => vec![crate::live::held::key_of_path(path)],
             SourceSpec::RemoteCommand { command, .. } => vec![crate::live::command_name(command)],
+            SourceSpec::Logcat { .. } => vec![crate::live::held::LOGCAT_KEY.to_string()],
             SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => vec![crate::live::held::BROWSER_KEY.to_string()],
             SourceSpec::LiveGlob { files, .. } => files.iter().flatten().map(|p| crate::live::held::key_of_path(p)).collect(),
             SourceSpec::Local(p) | SourceSpec::RemoteCopy { data_path: p, .. } => vec![crate::live::held::key_of_path(&p.to_string_lossy())],
@@ -139,7 +149,8 @@ impl SourceSpec {
             | SourceSpec::RemoteCommand { device, .. }
             | SourceSpec::LiveGlob { device, .. }
             | SourceSpec::BrowserTab { device, .. }
-            | SourceSpec::UrlPattern { device, .. } => Some(device),
+            | SourceSpec::UrlPattern { device, .. }
+            | SourceSpec::Logcat { device, .. } => Some(device),
         }
     }
 
@@ -190,6 +201,7 @@ impl SourceSpec {
             SourceSpec::LiveGlob { device, dir, pattern, .. } => format!("{device}:{dir}{pattern}"),
             SourceSpec::BrowserTab { device, url, .. } => format!("{device} › {}", crate::device::browser_url::host_path(url)),
             SourceSpec::UrlPattern { device, pattern } => format!("{device} › {}", crate::device::browser_url::pattern_text(pattern)),
+            SourceSpec::Logcat { device, buffers, package } => crate::device::LogcatSpec { buffers: buffers.clone(), package: package.clone() }.name(device),
         }
     }
 }

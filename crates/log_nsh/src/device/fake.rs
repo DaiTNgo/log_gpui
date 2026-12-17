@@ -19,8 +19,8 @@ type ShellSlot = Arc<Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>>;
 /// and [`FakeRemote::drop_shells`] loses the connection.
 #[derive(Default)]
 pub struct FakeRemote {
-    files: Mutex<HashMap<String, Vec<u8>>>,
-    dirs: Mutex<Vec<String>>,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    dirs: Arc<Mutex<Vec<String>>>,
     shells: Mutex<Vec<ShellSlot>>,
     cwd: Mutex<String>,
     pub downloads: Mutex<Vec<String>>,
@@ -29,10 +29,10 @@ pub struct FakeRemote {
     /// How long an upload takes, in ms.
     upload_ms: std::sync::atomic::AtomicU64,
     /// Every command [`Remote::exec`] ran, oldest first.
-    pub ran: Mutex<Vec<String>>,
+    pub ran: Arc<Mutex<Vec<String>>>,
     /// Every command [`Remote::exec`] ended because its `stop` was turned
     /// on (it was still running), oldest first.
-    pub cancelled: Mutex<Vec<String>>,
+    pub cancelled: Arc<Mutex<Vec<String>>>,
     /// The files and commands followed, newest last.
     follows: Mutex<Vec<FakeFollow>>,
     /// The Devices whose connection was ended ([`Remote::disconnect`]), in order.
@@ -56,6 +56,52 @@ pub struct FakeRemote {
     /// A file followed from now on reads on into its Rotated Files on Load
     /// more ([`FakeRemote::read_rotated`]).
     rotated: AtomicBool,
+    /// Permission bits set by [`Remote::chmod`] (others: 644 files, 755 folders).
+    perms: Mutex<HashMap<String, u32>>,
+    /// Symlinks, by their path (no `/` at the end), to what they point at.
+    links: Mutex<HashMap<String, String>>,
+    /// Files and folders [`Remote::delete`] and [`Remote::chmod`] refuse ("Permission denied").
+    refused: Mutex<std::collections::HashSet<String>>,
+    /// The Terminal's own shells ([`Remote::pipe`]) running now.
+    pipes: Arc<Mutex<Vec<FakePipe>>>,
+    /// How many Terminal shells were started, ever.
+    pub pipes_started: Arc<std::sync::atomic::AtomicUsize>,
+    /// The login shell of every Device (`bash` when empty); `fish` is one
+    /// the Terminal's own shell does not run on.
+    pub login_shell: Arc<Mutex<String>>,
+    /// The rc file never ends: a Terminal shell never says it is ready.
+    pub rc_hangs: Arc<AtomicBool>,
+    /// Folders gone from every Device: `cd` there fails.
+    pub gone: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// The Android side ([`FakeRemote::adb_found`] and the rest).
+    adb: FakeAdb,
+}
+
+/// What a [`FakeRemote`] says as adb. An ADB Device connects by its serial:
+/// one with `unauth` in it waits for "Allow" and one with `offline` waits
+/// for its device to come back (both until [`FakeRemote::allow`]), one with
+/// `gone` is not plugged in; any other connects at once.
+#[derive(Default)]
+struct FakeAdb {
+    /// What adb sees now (None: no adb); every `discover` hears each change.
+    found: Mutex<Option<Result<Vec<log_core::adb::Found>, String>>>,
+    finders: Mutex<Vec<mpsc::UnboundedSender<Result<Vec<log_core::adb::Found>, String>>>>,
+    /// The apps every ADB Device lists.
+    apps: Mutex<Vec<String>>,
+    /// The serials allowed (or back) since they waited.
+    allowed: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// What each ADB Device was read to be when it connected, by Device.
+    info: Mutex<HashMap<String, AdbInfo>>,
+    /// The Logcats a followed Logcat was told to read instead, oldest first.
+    replaced: Mutex<Vec<LogcatSpec>>,
+}
+
+/// One Terminal shell a [`FakeRemote`] runs: its pid, and what a Stop
+/// (`pkill -INT -P <pid>`) or a kill (`kill -KILL <pid>`) tells it.
+struct FakePipe {
+    pid: u32,
+    interrupt: Arc<AtomicBool>,
+    kill: Arc<AtomicBool>,
 }
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
@@ -97,6 +143,34 @@ impl FakeRemote {
         }
     }
 
+    /// Adds a symlink at `path` pointing at `target` (absolute, or relative to the link's folder).
+    pub fn link(&self, path: &str, target: &str) {
+        self.links.lock().unwrap().insert(path.trim_end_matches('/').to_string(), target.to_string());
+    }
+
+    /// Whether a file, a folder (`path` ending in `/`) or a link is at `path`.
+    pub fn has(&self, path: &str) -> bool {
+        let p = path.trim_end_matches('/');
+        self.files.lock().unwrap().contains_key(p) || self.dirs.lock().unwrap().contains(&format!("{p}/")) || self.links.lock().unwrap().contains_key(p)
+    }
+
+    /// What the file `path` holds.
+    pub fn content(&self, path: &str) -> Option<String> {
+        self.files.lock().unwrap().get(path).map(|b| String::from_utf8_lossy(b).into_owned())
+    }
+
+    /// The permission bits of `path` as [`Remote::list`] gives them.
+    pub fn perm_of(&self, path: &str) -> u32 {
+        let p = path.trim_end_matches('/');
+        let dir = self.dirs.lock().unwrap().contains(&format!("{p}/"));
+        self.perms.lock().unwrap().get(p).copied().unwrap_or(if dir { 0o755 } else { 0o644 })
+    }
+
+    /// [`Remote::delete`] and [`Remote::chmod`] of `path` fail from now on.
+    pub fn refuse(&self, path: &str) {
+        self.refused.lock().unwrap().insert(path.trim_end_matches('/').to_string());
+    }
+
     /// Deletes a file (its folders stay).
     pub fn remove(&self, path: &str) {
         self.files.lock().unwrap().remove(path);
@@ -123,6 +197,9 @@ impl FakeRemote {
     pub fn drop_shells(&self) {
         for slot in self.shells.lock().unwrap().drain(..) {
             slot.lock().unwrap().take();
+        }
+        for p in self.pipes.lock().unwrap().drain(..) {
+            p.kill.store(true, Ordering::SeqCst);
         }
     }
 
@@ -286,6 +363,8 @@ impl FakeRemote {
         let (commands, command_rx) = async_channel::unbounded::<SourceCommand>();
         let all: Vec<String> = match what {
             Follow::File(p) => self.files.lock().unwrap().get(p).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
+            // A Logcat reads the fake file "logcat" (`grow("logcat", …)`).
+            Follow::Logcat(_) => self.files.lock().unwrap().get(crate::live::held::LOGCAT_KEY).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
             Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) => Vec::new(),
         };
         // A Device not signed in yet cannot be read: it says so, and reads on Reconnect.
@@ -447,8 +526,98 @@ fn first_since(lines: &[String], start: &str) -> Option<usize> {
     Some(lines.iter().position(|l| time(l.as_str()).is_some_and(|x| x >= from)).unwrap_or(lines.len()))
 }
 
+impl FakeRemote {
+    /// adb sees `list` now (`Err`: adb was not found).
+    pub fn adb_found(&self, list: Result<Vec<log_core::adb::Found>, String>) {
+        *self.adb.found.lock().unwrap() = Some(list.clone());
+        self.adb.finders.lock().unwrap().retain(|tx| tx.send(list.clone()).is_ok());
+    }
+
+    /// A device as adb lists it: `model` as adb writes it (`Pixel_7`).
+    pub fn adb_device(serial: &str, model: &str, state: log_core::adb::DeviceState) -> log_core::adb::Found {
+        log_core::adb::Found { serial: serial.into(), state, model: Some(model.into()), product: None, transport_id: None, reach: log_core::adb::Reach::of_serial(serial) }
+    }
+
+    /// The apps every ADB Device lists.
+    pub fn adb_apps(&self, apps: &[&str]) {
+        *self.adb.apps.lock().unwrap() = apps.iter().map(|a| a.to_string()).collect();
+    }
+
+    /// The Logcats followed so far, oldest first, then those a followed one was told to read instead (Edit…).
+    pub fn logcats(&self) -> Vec<LogcatSpec> {
+        let mut v: Vec<LogcatSpec> = self.follows.lock().unwrap().iter().filter_map(|f| if let Follow::Logcat(s) = &f.what { Some(s.clone()) } else { None }).collect();
+        v.extend(self.adb.replaced.lock().unwrap().iter().cloned());
+        v
+    }
+
+    /// The device of `serial` is allowed (USB debugging) or back from offline.
+    pub fn allow(&self, serial: &str) {
+        self.adb.allowed.lock().unwrap().insert(serial.to_string());
+    }
+
+    /// The ADB Device `d` connects: as its serial says (see [`FakeAdb`]).
+    fn connect_adb(&self, d: Device, events: mpsc::UnboundedSender<ConnEvent>) {
+        let allowed = self.adb.allowed.clone();
+        self.adb.info.lock().unwrap().insert(d.name.clone(), AdbInfo { android: "16".into(), clock_ahead_ms: Some(0), reach: "USB".into(), v2: true });
+        std::thread::spawn(move || {
+            let serial = d.adb_serial.clone();
+            let _ = events.send(ConnEvent::Step(format!("Found adb · {serial}")));
+            if serial.contains("gone") {
+                let _ = events.send(ConnEvent::Failed(format!("{serial} is not plugged in (adb does not see it)")));
+                return;
+            }
+            let waits = if serial.contains("unauth") {
+                Some("Allow USB debugging on the phone: unlock it and tap Allow")
+            } else if serial.contains("offline") {
+                Some("The device is offline: waiting for it to come back")
+            } else {
+                None
+            };
+            if let Some(words) = waits {
+                let _ = events.send(ConnEvent::Step(words.into()));
+                while !allowed.lock().unwrap().contains(&serial) {
+                    if events.is_closed() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+            let _ = events.send(ConnEvent::Step("Android 16".into()));
+            let _ = events.send(ConnEvent::Ready(Some(4)));
+        });
+    }
+}
+
 impl Remote for FakeRemote {
+    fn discover(&self) -> Option<mpsc::UnboundedReceiver<Result<Vec<log_core::adb::Found>, String>>> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        if let Some(now) = self.adb.found.lock().unwrap().clone() {
+            let _ = tx.send(now);
+        }
+        self.adb.finders.lock().unwrap().push(tx);
+        Some(rx)
+    }
+
+    fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        if d.kind != Kind::Adb {
+            return Err(format!("{} has no apps to list", d.name));
+        }
+        Ok(self.adb.apps.lock().unwrap().clone())
+    }
+
+    fn adb_info(&self, d: &Device) -> Option<AdbInfo> {
+        self.adb.info.lock().unwrap().get(&d.name).cloned()
+    }
+
+    fn logcat_replace(&self, d: &Device, spec: &LogcatSpec, window: usize) -> Result<SourceCommand, String> {
+        self.adb.replaced.lock().unwrap().push(spec.clone());
+        Ok(super::adb::replace_with(d, spec, None, window))
+    }
+
     fn connect(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) {
+        if d.kind == Kind::Adb {
+            return self.connect_adb(d.clone(), events);
+        }
         let d = d.clone();
         let down = self.down.load(Ordering::SeqCst);
         let signed = self.signed.clone();
@@ -512,15 +681,42 @@ impl Remote for FakeRemote {
             return Err(format!("No such folder: {dir}"));
         }
         let mut out: Vec<FileEntry> = Vec::new();
+        let files = self.files.lock().unwrap();
+        let entry = |path: &str, name: String, is_dir: bool, size: u64, modified: Option<u64>| FileEntry {
+            name,
+            is_dir,
+            size,
+            modified,
+            perm: Some(self.perms.lock().unwrap().get(path.trim_end_matches('/')).copied().unwrap_or(if is_dir { 0o755 } else { 0o644 })),
+            owner: Some("deploy".into()),
+            group: Some("adm".into()),
+            ..FileEntry::default()
+        };
         for d in dirs.iter() {
             if d.len() > dir.len() && d.starts_with(dir) && !d[dir.len()..d.len() - 1].contains('/') {
-                out.push(FileEntry { name: d[dir.len()..d.len() - 1].to_string(), is_dir: true, size: 0, modified: None });
+                out.push(entry(d, d[dir.len()..d.len() - 1].to_string(), true, 0, None));
             }
         }
-        for (p, c) in self.files.lock().unwrap().iter() {
+        for (p, c) in files.iter() {
             if dir_of(p) == dir {
-                out.push(FileEntry { name: p[dir.len()..].to_string(), is_dir: false, size: c.len() as u64, modified: Some(1_796_800_000) });
+                out.push(entry(p, p[dir.len()..].to_string(), false, c.len() as u64, Some(1_796_800_000)));
             }
+        }
+        for (p, target) in self.links.lock().unwrap().iter() {
+            if dir_of(p) != dir {
+                continue;
+            }
+            let to = if target.starts_with('/') { target.clone() } else { format!("{dir}{target}") };
+            let to = to.trim_end_matches('/');
+            let mut e = if let Some(c) = files.get(to) {
+                entry(p, p[dir.len()..].to_string(), false, c.len() as u64, Some(1_796_800_000))
+            } else {
+                let mut e = entry(p, p[dir.len()..].to_string(), dirs.contains(&format!("{to}/")), 0, None);
+                e.broken = !e.is_dir;
+                e
+            };
+            e.link = Some(target.clone());
+            out.push(e);
         }
         out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
         Ok(out)
@@ -528,17 +724,59 @@ impl Remote for FakeRemote {
 
     fn mkdir(&self, _d: &Device, path: &str) -> Result<(), String> {
         let p = if path.ends_with('/') { path.to_string() } else { format!("{path}/") };
-        self.dirs.lock().unwrap().push(p);
+        let mut dirs = self.dirs.lock().unwrap();
+        if dirs.contains(&p) {
+            return Err(format!("{} already exists", p.trim_end_matches('/')));
+        }
+        dirs.push(p);
         Ok(())
     }
 
+    /// A folder that still holds something is refused, as SFTP's rmdir does.
     fn delete(&self, _d: &Device, path: &str, is_dir: bool) -> Result<(), String> {
+        let bare = path.trim_end_matches('/');
+        if self.refused.lock().unwrap().contains(bare) {
+            return Err("Permission denied".into());
+        }
+        if self.links.lock().unwrap().remove(bare).is_some() {
+            return Ok(());
+        }
         if is_dir {
-            let p = if path.ends_with('/') { path.to_string() } else { format!("{path}/") };
+            let p = format!("{bare}/");
+            let full = self.files.lock().unwrap().keys().any(|f| f.starts_with(&p))
+                || self.dirs.lock().unwrap().iter().any(|d| d.len() > p.len() && d.starts_with(&p))
+                || self.links.lock().unwrap().keys().any(|l| l.starts_with(&p));
+            if full {
+                return Err("Directory not empty".into());
+            }
             self.dirs.lock().unwrap().retain(|d| d != &p);
         } else {
             self.files.lock().unwrap().remove(path);
         }
+        Ok(())
+    }
+
+    fn chmod(&self, _d: &Device, path: &str, mode: u32) -> Result<(), String> {
+        let bare = path.trim_end_matches('/');
+        if self.refused.lock().unwrap().contains(bare) {
+            return Err("Permission denied".into());
+        }
+        if !self.has(bare) {
+            return Err(format!("No such file: {bare}"));
+        }
+        self.perms.lock().unwrap().insert(bare.to_string(), mode & 0o7777);
+        Ok(())
+    }
+
+    fn home_dir(&self, d: &Device) -> Result<String, String> {
+        Ok(format!("/home/{}/", d.user))
+    }
+
+    fn create_file(&self, _d: &Device, path: &str) -> Result<(), String> {
+        if self.has(path) {
+            return Err(format!("{} already exists", path.rsplit('/').next().unwrap_or(path)));
+        }
+        self.put(path, "");
         Ok(())
     }
 
@@ -578,11 +816,18 @@ impl Remote for FakeRemote {
         Ok(())
     }
 
-    fn upload(&self, _d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+    fn upload(&self, _d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
         let bytes = std::fs::read(local).map_err(|e| e.to_string())?;
         let n = bytes.len() as u64;
         progress(n / 2, n);
-        std::thread::sleep(std::time::Duration::from_millis(self.upload_ms.load(Ordering::SeqCst)));
+        // Slept in steps: a Cancel ends it soon, and nothing is written.
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(self.upload_ms.load(Ordering::SeqCst));
+        while std::time::Instant::now() < until {
+            if stop.load(Ordering::SeqCst) {
+                return Err(CANCELLED.into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         self.files.lock().unwrap().insert(remote.to_string(), bytes);
         self.touch(remote);
         progress(n, n);
@@ -640,6 +885,37 @@ impl Remote for FakeRemote {
         Ok(Shell { output: orx, input: itx, pid: Arc::new(AtomicU32::new(4242)) })
     }
 
+    fn pipe(&self, d: &Device, _command: &str) -> Result<Pipe, String> {
+        if self.down.load(Ordering::SeqCst) || d.host.contains("down") {
+            return Err("Network is unreachable".into());
+        }
+        let (otx, orx) = mpsc::unbounded_channel();
+        let (itx, irx) = mpsc::unbounded_channel::<ShellIn>();
+        let pid = 5000 + self.pipes_started.fetch_add(1, Ordering::SeqCst) as u32;
+        let (interrupt, kill) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        self.pipes.lock().unwrap().push(FakePipe { pid, interrupt: interrupt.clone(), kill: kill.clone() });
+        let login = self.login_shell.lock().unwrap().clone();
+        super::fake_shell::spawn(
+            super::fake_shell::Shared {
+                ran: self.ran.clone(),
+                cancelled: self.cancelled.clone(),
+                files: self.files.clone(),
+                dirs: self.dirs.clone(),
+                gone: self.gone.clone(),
+                login,
+                rc_hangs: self.rc_hangs.load(Ordering::SeqCst),
+                name: d.name.clone(),
+                home: format!("/home/{}", d.user),
+                pid,
+                interrupt,
+                kill,
+            },
+            otx,
+            irx,
+        );
+        Ok(Pipe { output: orx, input: itx })
+    }
+
     /// Like the real sources: the last `window` lines of the file at once,
     /// older ones as the window grows (Load more), new ones as [`FakeRemote::grow`] writes them.
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
@@ -677,8 +953,18 @@ impl Remote for FakeRemote {
         if self.down.load(Ordering::SeqCst) || d.host.contains("down") {
             return Err("Network is unreachable".into());
         }
-        self.ran.lock().unwrap().push(command.to_string());
         let c = command.trim();
+        // A Stop of the Terminal's own shell, or its kill: told to that shell.
+        for (pre, kill) in [("pkill -INT -P ", false), ("kill -KILL ", true)] {
+            if let Some(rest) = c.strip_prefix(pre) {
+                let pid: u32 = rest.split_whitespace().next().and_then(|p| p.parse().ok()).unwrap_or(0);
+                if let Some(p) = self.pipes.lock().unwrap().iter().find(|p| p.pid == pid) {
+                    (if kill { &p.kill } else { &p.interrupt }).store(true, Ordering::SeqCst);
+                }
+                return Ok(Some(0));
+            }
+        }
+        self.ran.lock().unwrap().push(command.to_string());
         if let Some(file) = c.strip_prefix("tail -f ") {
             out(ExecOut::Stdout(format!("following {}\n", file.trim()).into_bytes()));
             while !stop.load(Ordering::SeqCst) {

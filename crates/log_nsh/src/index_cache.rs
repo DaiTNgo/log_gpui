@@ -309,6 +309,7 @@ mod tests {
             name: "api".into(),
             template: "%{TIMESTAMP:timestamp} %{LEVEL:level} %{NOTSPACE:module} %{GREEDY:message}".into(),
             globs: vec!["*.log".into()],
+            telemetry: None,
         };
         crate::formats::options_of(Some(&f))
     }

@@ -108,7 +108,7 @@ pub fn clear(gone: &SpaceEntry, keep: &[SpaceEntry], copies: &Path) -> usize {
                 }
             }
             // An old Archive Entry read the archive cache, which the start-up sweep clears.
-            SourceSpec::Local(_) | SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => {}
+            SourceSpec::Local(_) | SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } | SourceSpec::Logcat { .. } => {}
         }
     }
     deleted

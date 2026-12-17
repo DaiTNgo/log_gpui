@@ -6,7 +6,7 @@
 use log_core::log_format::{FormatChoice, LogFormat, space_format};
 
 fn lib() -> Vec<LogFormat> {
-    let f = |id: &str| LogFormat { id: id.into(), name: id.into(), template: "%{TIMESTAMP:timestamp} %{GREEDY:message}".into(), globs: vec![format!("{id}*.log")] };
+    let f = |id: &str| LogFormat { id: id.into(), name: id.into(), template: "%{TIMESTAMP:timestamp} %{GREEDY:message}".into(), globs: vec![format!("{id}*.log")], telemetry: None };
     vec![f("api"), f("worker")]
 }
 

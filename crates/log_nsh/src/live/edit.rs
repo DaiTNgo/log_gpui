@@ -892,7 +892,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, modified: u64) -> FileEntry {
-        FileEntry { name: name.into(), is_dir: false, size: 1, modified: Some(modified) }
+        FileEntry { name: name.into(), is_dir: false, size: 1, modified: Some(modified), ..Default::default() }
     }
 
     fn at(names: &[&str]) -> Vec<String> {

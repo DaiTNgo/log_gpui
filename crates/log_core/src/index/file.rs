@@ -340,6 +340,62 @@ impl IndexedFile {
         self.entry(n).map(|e| e.raw_line.clone())
     }
 
+    /// The entries of lines `lines` (0-based), read and parsed now in one
+    /// read, neither looked for in nor kept in the Row Cache: for a pass over
+    /// every line (the Telemetry Model) that must not push the rows on screen
+    /// out of it. Fewer than asked past the file's end; none when the file
+    /// no longer has them (it shrank). Not placed: no Generation, Break,
+    /// stream or Arrival Time is set on them.
+    pub fn parse_uncached(&self, lines: std::ops::Range<usize>) -> Vec<LogEntry> {
+        let block = {
+            let data = self.indexed.data.read();
+            let end = lines.end.min(data.file.len());
+            if lines.start >= end {
+                return Vec::new();
+            }
+            match Block::of(&data.file, lines.start..end) {
+                Some(b) => b,
+                None => return Vec::new(),
+            }
+        };
+        let mut parser = LineParser::new();
+        parser.set_config(self.options.config.clone());
+        parser.set_format(self.options.format.clone());
+        block.read(&*self.source, &mut parser).unwrap_or_default()
+    }
+
+    /// The text of lines `lines` (0-based) and whether each is a
+    /// Continuation Line, read in one read with no parsing and no Row Cache
+    /// (as [`Self::scan_raw`]), given to `each` in order with its line number.
+    /// Stops early past the file's end or when the file no longer has them.
+    pub fn raw_lines(&self, lines: std::ops::Range<usize>, each: &mut dyn FnMut(usize, &str, bool)) {
+        let got = {
+            let data = self.indexed.data.read();
+            let end = lines.end.min(data.file.len());
+            if lines.start >= end {
+                return;
+            }
+            data.file.lines.spans(lines.start, end).map(|(offset, lens)| {
+                let cont: Vec<bool> = (lines.start..lines.start + lens.len()).map(|n| data.file.meta.get(n).is_some_and(|m| m.parent_dist > 0)).collect();
+                (offset, lens, cont)
+            })
+        };
+        let Some((offset, lens, cont)) = got else { return };
+        let Ok(want) = usize::try_from(lens.iter().sum::<u64>()) else { return };
+        let Ok(bytes) = self.source.read_range(offset, want) else { return };
+        let mut at = 0usize;
+        for (i, &len) in lens.iter().enumerate() {
+            let len = len as usize;
+            let Some(slice) = bytes.get(at..at + len) else { break };
+            at += len;
+            let raw = super::line_index::line_text(slice);
+            match std::str::from_utf8(raw) {
+                Ok(s) => each(lines.start + i, s, cont[i]),
+                Err(_) => each(lines.start + i, &String::from_utf8_lossy(raw), cont[i]),
+            }
+        }
+    }
+
     /// Scans `range` directly from `source` using `LineIndex`, without touching
     /// `RowCache` or `LineParser`. Returns matching line numbers in order, or
     /// `None` if `cancel` is set.

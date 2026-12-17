@@ -16,10 +16,12 @@
 //! Command). Breaks show above rows: older lines that left the Live Window
 //! (with Load more), a cleared file, a rotated file, a lost connection.
 
+pub mod android;
 pub mod browser;
 pub mod call;
 pub mod edit;
 pub mod held;
+pub mod logcat_edit;
 pub mod new_lines;
 pub mod picker;
 pub mod sources;
@@ -170,6 +172,10 @@ pub struct Live {
     /// Rows added while the view was scrolled up.
     pub unseen: Signal<usize>,
     pub pk: picker::PkState,
+    /// "Android devices" in the Open picker.
+    pub android: android::AndroidState,
+    /// Edit… on a Logcat.
+    pub logcat_edit: logcat_edit::LogcatEdit,
     /// Edit… on a Remote File or a Live Glob.
     pub edit: edit::EditState,
     running: Signal<bool>,
@@ -194,7 +200,7 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Self {
-        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new() }
+        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), android: android::AndroidState::new(), logcat_edit: logcat_edit::LogcatEdit::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new() }
     }
 }
 
@@ -397,7 +403,7 @@ fn local_source(f: &Follow, window: usize) -> Result<log_core::live::SourceHandl
     use log_core::live::LineSource;
     match f {
         Follow::File(p) => Ok(log_core::live::LocalFileSource::new(p, tail_offset(std::path::Path::new(p), window)).spawn()),
-        Follow::Command(_) => Err(format!("{} runs no commands as a log", crate::os_words::this_computer_here())),
+        Follow::Command(_) | Follow::Logcat(_) => Err(format!("{} runs no commands as a log", crate::os_words::this_computer_here())),
         Follow::Tab(_) | Follow::UrlPattern(_) => Err(format!("{} has no browser to read: tabs are read from a Device Browser", crate::os_words::this_computer_here())),
     }
 }
@@ -486,6 +492,7 @@ fn follow_open(
                 Follow::Command(c) => command_name(c),
                 Follow::Tab(url) => crate::device::browser_url::host_path(url),
                 Follow::UrlPattern(p) => crate::device::browser_url::pattern_text(p),
+                Follow::Logcat(spec) => spec.name("").trim_start_matches(':').to_string(),
             };
             // A file already followed here is not followed twice.
             if ls.follows(device, &f) || joining.iter().any(|x: &LiveFile| x.what == f) {
@@ -550,6 +557,7 @@ fn source_of(device: &str, f: &Follow, start: Option<String>) -> SourceSpec {
         Follow::Command(c) => SourceSpec::RemoteCommand { device: device.to_string(), command: c.clone() },
         Follow::Tab(url) => SourceSpec::BrowserTab { device: device.to_string(), url: url.clone(), last_url: url.clone() },
         Follow::UrlPattern(p) => SourceSpec::UrlPattern { device: device.to_string(), pattern: p.clone() },
+        Follow::Logcat(spec) => SourceSpec::Logcat { device: device.to_string(), buffers: spec.buffers.clone(), package: spec.package.clone() },
     }
 }
 
@@ -560,6 +568,7 @@ fn is_source_of(s: &SourceSpec, device: &str, f: &Follow) -> bool {
         (SourceSpec::RemoteCommand { device: d, command }, Follow::Command(c)) => d == device && command == c,
         (SourceSpec::BrowserTab { device: d, url, .. }, Follow::Tab(u)) => d == device && url == u,
         (SourceSpec::UrlPattern { device: d, pattern }, Follow::UrlPattern(p)) => d == device && pattern == p,
+        (SourceSpec::Logcat { device: d, buffers, package }, Follow::Logcat(spec)) => d == device && *buffers == spec.buffers && *package == spec.package,
         _ => false,
     }
 }
@@ -601,6 +610,7 @@ pub fn reopen(w: Ws, id: u64) {
         let (device, what) = match s {
             SourceSpec::RemoteFile { device, path, starting_time } => (device, (Follow::File(path), starting_time)),
             SourceSpec::RemoteCommand { device, command } => (device, (Follow::Command(command), None)),
+            SourceSpec::Logcat { device, buffers, package } => (device, (Follow::Logcat(crate::device::LogcatSpec { buffers, package }), None)),
             SourceSpec::LiveGlob { device, dir, pattern, stopped, files } => {
                 globs.push((device, dir, pattern, stopped, files));
                 continue;
@@ -642,6 +652,7 @@ pub fn reopen(w: Ws, id: u64) {
 /// from its sources ([`reopen`]).
 pub fn stop(w: Ws, id: u64) {
     crate::activity::record("live-stop", "a Live Log Space stopped reading".to_string());
+    end_shells(w, id);
     let mut left = let_go_lines(w, id);
     // A Dormant one held nothing: its Devices are those it follows on.
     left.extend(sources_devices(w, id));
@@ -664,6 +675,7 @@ pub fn stop(w: Ws, id: u64) {
 /// again from its sources ([`reopen`]).
 pub fn let_go(w: Ws, id: u64) {
     crate::activity::record("live-dormant", "a Live Log Space went Dormant".to_string());
+    end_shells(w, id);
     let mut left = let_go_lines(w, id);
     left.extend(sources_devices(w, id));
     watch::forget(w, id);
@@ -672,6 +684,13 @@ pub fn let_go(w: Ws, id: u64) {
     for d in left {
         crate::devices::release(w, &d);
     }
+}
+
+/// The Terminal's own shells of the Log Space `id` end, and the folders the
+/// prompt shows for them are forgotten (`term_shell`).
+fn end_shells(w: Ws, id: u64) {
+    crate::term_shell::close_space(id);
+    w.term.cwd.update(|m| m.retain(|(space, _), _| *space != id));
 }
 
 /// What [`stop`] and [`let_go`] share: the sources close, the lines go.
@@ -1567,6 +1586,7 @@ pub fn follow_end(w: Ws) {
 pub fn install(w: Ws) {
     register(w);
     picker::install(w);
+    android::install(w);
     picker::install_leave(w);
     watch::install(w);
     new_lines::install(w);

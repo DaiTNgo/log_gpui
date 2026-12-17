@@ -72,6 +72,11 @@ pub enum Kind {
     Choice { def: &'static str, opts: &'static [(&'static str, &'static str)] },
     /// A Theme by name (the list is read at run time: `theme_ui`); the default is "log_nsh Light".
     Theme,
+    /// A folder of this computer, picked with the system's dialog; empty: `default` as said.
+    Folder { default: &'static str },
+    /// A program of this computer, picked with the system's dialog; empty:
+    /// `default` as said. Only the user sets it: the app runs it.
+    Path { default: &'static str },
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -98,7 +103,7 @@ pub const PERF_MONITOR_OPTS: &[(&str, &str)] = &[("off", "Off"), ("fps", "Frame 
 pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortable", "Comfortable")];
 
 /// Every setting, page by page.
-pub const DEFS: [Def; 22] = [
+pub const DEFS: [Def; 24] = [
     def(SetPage::Appearance, "theme", "Theme", "all windows", "The colors of every window, light or dark. Moving through the list shows each one; Esc goes back.", Kind::Theme, true),
     def(SetPage::Appearance, "perfMonitor", "Performance Monitor", "all windows", "Measure how fast the app draws, to find what is slow. Frame rate: a small pill with the frames a second. Panel: the readings and the frame-cost trace. While on, the app's log gets one nsh::fps line a second. Off measures nothing. Starting with NSH_FPS set shows it whatever this says.", Kind::Choice { def: "off", opts: PERF_MONITOR_OPTS }, true),
     def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines.", Kind::Switch(true), true),
@@ -114,6 +119,8 @@ pub const DEFS: [Def; 22] = [
     def(SetPage::Live, "fullRead", "Full Read Limit", "", "The most lines one Open in full reads, every file and generation together. Above it, the app asks first.", Kind::Number { def: 2_000_000, unit: "lines" }, true),
     Def { group: "Live Globs", ..def(SetPage::Live, "globFiles", "Files per Live Glob", "", "The most files one Live Glob reads at once. Past it, the newest-changed files win and the status bar says how many wait.", Kind::Number { def: 50, unit: "files" }, true) },
     def(SetPage::Live, "globScan", "Look for new files every", "", "How often a Live Glob checks its folder for files that start to match.", Kind::Number { def: 5, unit: "s" }, true),
+    Def { group: "Devices", ..def(SetPage::Live, DOWNLOAD_DIR, "Download folder", "Device Files", "Where Download saves the files and folders of a Device. Download to… still asks each time.", Kind::Folder { default: "~/Downloads" }, true) },
+    Def { group: "ADB", ..def(SetPage::Live, ADB_PROGRAM, "ADB program", "ADB Devices", "The adb program that starts the adb server when none runs. Empty: the one of the Android SDK (ANDROID_HOME, the usual SDK folder) or on the PATH. A server already running is used as it is.", Kind::Path { default: "found on its own" }, true) },
     def(SetPage::Memory, "warmBudget", "Warm Tab Budget", "all tabs", "Memory tabs you left may keep so they come back at once. 0 turns it off: a tab stops holding lines as soon as you leave it.", Kind::Number { def: 512, unit: "MB" }, false),
     Def { group: "Disk", ..def(SetPage::Memory, "indexCache", "Index Cache", "all files", "Keep on disk what reading a large file built, so it opens again at once, even after a restart. Only what was written since is read. Off: every kept index is deleted.", Kind::Switch(true), true) },
     def(SetPage::Memory, "indexCacheLimit", "Index Cache Limit", "", "The most disk space the Index Cache may take. Past it, the indexes opened longest ago go, never those of the open tabs.", Kind::Number { def: 1024, unit: "MB" }, true),
@@ -122,6 +129,13 @@ pub const DEFS: [Def; 22] = [
     def(SetPage::Agents, MCP_DEVICES, "Allow devices", "MCP Server", "Also let the agent connect Devices, run Transfer and Terminal Commands on them: only on the Devices whose \"Agents may use this Device\" box is ticked. Needs Allow control; turns off with it.", Kind::Switch(false), true),
     def(SetPage::Agents, MCP_PORT, "Port", "MCP Server", "The port on 127.0.0.1 the MCP Server listens on, from 1024 to 65535. Change it when another program uses it; the agent's config must use the same one.", Kind::Number { def: 47821, unit: "" }, true),
 ];
+
+/// Where Device Files downloads to (Settings › Live & remote); empty: `~/Downloads`.
+pub const DOWNLOAD_DIR: &str = "downloadDir";
+
+/// The adb program that starts an adb server (Settings › Live & remote ›
+/// ADB); empty: found on its own (`log_core::adb::program`).
+pub const ADB_PROGRAM: &str = "adbProgram";
 
 /// The MCP Server is on (Settings › Agents).
 pub const MCP_SERVER: &str = "mcpServer";
@@ -241,6 +255,7 @@ impl Prefs {
             Kind::Number { def, .. } => def.to_string(),
             Kind::Choice { def, .. } => def.to_string(),
             Kind::Theme => log_core::zed_theme::DEFAULT_THEME.to_string(),
+            Kind::Folder { .. } | Kind::Path { .. } => String::new(),
         };
         if value == default {
             self.changed.remove(key);
@@ -279,6 +294,7 @@ impl Prefs {
             (Some(v), _) => v.clone(),
             (None, Some(Kind::Choice { def, .. })) => def.to_string(),
             (None, Some(Kind::Theme)) => log_core::zed_theme::DEFAULT_THEME.to_string(),
+            (None, Some(Kind::Folder { .. } | Kind::Path { .. })) => String::new(),
             _ => String::new(),
         }
     }
@@ -306,6 +322,7 @@ pub fn default_text(d: &Def) -> String {
         Kind::Number { def, unit } => format!("Reset to {} {unit}", shown(d.key, def)).trim_end().to_string(),
         Kind::Choice { def, opts } => format!("Reset to {}", opts.iter().find(|o| o.0 == def).map_or(def, |o| o.1)),
         Kind::Theme => format!("Reset to {}", log_core::zed_theme::DEFAULT_THEME),
+        Kind::Folder { default } | Kind::Path { default } => format!("Reset to {default}"),
     }
 }
 

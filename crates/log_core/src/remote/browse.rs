@@ -8,13 +8,21 @@ use russh_sftp::protocol::StatusCode;
 #[cfg(test)]
 use super::picker_state::{SortKey, SortOrder};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DirEntry {
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
     /// Seconds since the epoch.
     pub modified: Option<u64>,
+    /// The permission bits (`0o7777`), when the Server tells them.
+    pub perm: Option<u32>,
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
+    /// Where a symlink points (what the Server says, as it says it).
+    pub link: Option<String>,
+    /// A symlink that leads nowhere.
+    pub broken: bool,
 }
 
 #[cfg(test)]
@@ -55,11 +63,22 @@ pub async fn list_dir(sftp: &SftpSession, dir: &str) -> Result<Vec<DirEntry>, St
         }
         let mut meta = entry.metadata();
         let mut is_dir = entry.file_type().is_dir();
-        // A link shows what it points at.
+        let (mut link, mut broken) = (None, false);
+        // A link shows what it points at, and says where that is.
         if entry.file_type().is_symlink() {
-            if let Ok(target) = sftp.metadata(join(dir, &name)).await {
-                is_dir = target.is_dir();
-                meta = target;
+            let path = join(dir, &name);
+            link = Some(sftp.read_link(path.clone()).await.unwrap_or_default());
+            match sftp.metadata(path).await {
+                Ok(target) => {
+                    is_dir = target.is_dir();
+                    // The link's own owner and bits stay: they are what `ls -l` shows of it.
+                    let (perm, uid, gid) = (meta.permissions, meta.uid, meta.gid);
+                    meta = target;
+                    meta.permissions = perm.or(meta.permissions);
+                    meta.uid = uid.or(meta.uid);
+                    meta.gid = gid.or(meta.gid);
+                }
+                Err(_) => broken = true,
             }
         }
         out.push(DirEntry {
@@ -71,6 +90,11 @@ pub async fn list_dir(sftp: &SftpSession, dir: &str) -> Result<Vec<DirEntry>, St
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs()),
+            perm: meta.permissions.map(|p| p & 0o7777),
+            uid: meta.uid,
+            gid: meta.gid,
+            link,
+            broken,
         });
     }
     out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
@@ -121,7 +145,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, is_dir: bool, size: u64, modified: u64) -> DirEntry {
-        DirEntry { name: name.into(), is_dir, size, modified: Some(modified) }
+        DirEntry { name: name.into(), is_dir, size, modified: Some(modified), ..Default::default() }
     }
 
     fn names(entries: &[&DirEntry]) -> Vec<String> {

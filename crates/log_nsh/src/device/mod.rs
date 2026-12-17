@@ -11,6 +11,7 @@
 //! The model is here; [`store`] keeps it, [`remote`] is what goes over the
 //! network, [`ssh`] and `fake` are its two sides.
 
+pub mod adb;
 pub mod browser_launch;
 pub mod browser_url;
 mod remote;
@@ -18,9 +19,12 @@ mod ssh;
 mod store;
 #[cfg(any(test, feature = "testing"))]
 mod fake;
+#[cfg(any(test, feature = "testing"))]
+mod fake_shell;
 
+pub use adb::{AdbInfo, AdbRemote, LogcatSpec};
 pub use remote::{
-    ConnEvent, ExecOut, FileEntry, FileStat, Follow, Remote, Shell, ShellIn, glob_newest, glob_picks, is_glob, remote, set_remote,
+    CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, Pipe, Remote, Router, Shell, ShellIn, download_until, glob_newest, glob_picks, is_glob, remote, set_remote,
 };
 pub use ssh::SshRemote;
 pub use store::Store;
@@ -70,17 +74,17 @@ impl Kind {
             Kind::Browser => "Reads the Console of the tabs of Chrome or Edge.",
         }
     }
-    /// Whether a Device of this type has a Device Shell (`ssh`, `adb shell`):
-    /// only SSH and ADB. Serial, Telnet and Browser have none, so their tab is
-    /// the part that chooses what to read, and a Live Log Space that follows
-    /// them has no Terminal. The one place that says so.
+    /// Whether a Device of this type has a Device Shell (`ssh`): only SSH
+    /// for now; ADB gets `adb shell` with Device Files (openspec
+    /// `adb-files`). The others' tab is the part that chooses what to read.
+    /// The one place that says so.
     pub fn has_shell(self) -> bool {
-        matches!(self, Kind::Ssh | Kind::Adb)
+        matches!(self, Kind::Ssh)
     }
     /// Whether a Device of this type has Device Files (and Transfers): only
-    /// SSH and ADB.
+    /// SSH for now; ADB with `adb-files`.
     pub fn has_files(self) -> bool {
-        matches!(self, Kind::Ssh | Kind::Adb)
+        matches!(self, Kind::Ssh)
     }
     /// Whether a Device of this type runs Terminal Commands: only SSH and
     /// ADB. The Commands tab's "Connection Types" row, "Run on" and the run
@@ -88,12 +92,12 @@ impl Kind {
     pub fn runs_commands(self) -> bool {
         matches!(self, Kind::Ssh | Kind::Adb)
     }
-    /// Whether this Connection Type is built: SSH and Browser for now. The
-    /// one place that says so (devices-review 04): Add Device shows the
+    /// Whether this Connection Type is built: SSH, ADB and Browser for now.
+    /// The one place that says so (devices-review 04): Add Device shows the
     /// others greyed, "not built yet", and `devices.add` refuses them; a
     /// Device already saved with one keeps it.
     pub fn built(self) -> bool {
-        matches!(self, Kind::Ssh | Kind::Browser)
+        matches!(self, Kind::Ssh | Kind::Adb | Kind::Browser)
     }
     /// The types that run commands, in the order of [`Kind::ALL`].
     pub fn command_kinds() -> Vec<Kind> {
@@ -161,7 +165,15 @@ pub struct Device {
     /// default and for Devices imported from `~/.ssh/config`; never changed
     /// over MCP (`mcp::gate::BLOCKED_DEVICE_FIELDS`).
     pub agents: bool,
+    /// ADB: the buffers a Logcat of it reads unless chosen there (empty:
+    /// main, system, crash). Its default app is the Device Variable
+    /// `package` ([`Device::app`]).
+    pub logcat_buffers: Vec<String>,
 }
+
+/// The Device Variable that holds an ADB Device's default app: a Logcat
+/// reads it, and the Android Command Set's `{package}` is filled with it.
+pub const APP_VAR: &str = "package";
 
 impl Device {
     pub fn new(name: &str, kind: Kind) -> Self {
@@ -192,7 +204,27 @@ impl Device {
             log_command: String::new(),
             browser_path: String::new(),
             agents: false,
+            logcat_buffers: Vec::new(),
         }
+    }
+
+    /// ADB: its default app (the Device Variable `package`), empty for none.
+    pub fn app(&self) -> &str {
+        self.var(APP_VAR).map(str::trim).unwrap_or("")
+    }
+
+    /// Sets its default app (empty: none), as the Device Variable `package`.
+    pub fn set_app(&mut self, app: &str) {
+        let app = app.trim();
+        self.variables.retain(|(n, _)| n != APP_VAR);
+        if !app.is_empty() {
+            self.variables.push((APP_VAR.to_string(), app.to_string()));
+        }
+    }
+
+    /// ADB: the Logcat it reads when nothing else is chosen: its buffers and default app.
+    pub fn logcat(&self) -> LogcatSpec {
+        LogcatSpec { buffers: self.logcat_buffers.clone(), package: self.app().to_string() }
     }
 
     /// Where it is reached, as the status bar writes it.
@@ -290,7 +322,7 @@ impl Device {
         name == "device" || name == "user" || self.var(name).is_some()
     }
 
-    /// Only Devices of a type that is built (SSH and Browser for now)
+    /// Only Devices of a type that is built (SSH, ADB and Browser for now)
     /// connect: ADB, Serial and Telnet are saved and set up, not read
     /// ([`Kind::built`]). What a connected one has (a Shell, Files, commands)
     /// is [`Kind::has_shell`], [`Kind::has_files`] and [`Kind::runs_commands`].
@@ -423,6 +455,9 @@ pub struct Extra {
     /// before they existed have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<(String, String)>,
+    /// ADB: the Logcat's buffers (`Device::logcat_buffers`); older files have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logcat_buffers: Vec<String>,
 }
 
 #[cfg(test)]
@@ -430,10 +465,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_ssh_and_browser_are_built() {
+    fn an_older_adb_device_reads_and_its_app_is_the_package_variable() {
+        let old = r#"{"name":"pixel-7","kind":"Adb","adb_serial":"R58N","variables":[["package","com.example.shop"]]}"#;
+        let e: Extra = serde_json::from_str(old).unwrap();
+        assert!(e.logcat_buffers.is_empty());
+        let mut d = Device::new("pixel-7", Kind::Adb);
+        d.variables = e.variables;
+        assert_eq!(d.app(), "com.example.shop");
+        assert_eq!(d.logcat(), LogcatSpec { buffers: vec![], package: "com.example.shop".into() });
+        d.set_app(" com.example.other ");
+        assert_eq!(d.var(APP_VAR), Some("com.example.other"));
+        d.set_app("");
+        assert_eq!(d.var(APP_VAR), None);
+    }
+
+    #[test]
+    fn ssh_adb_and_browser_are_built() {
         let built: Vec<Kind> = Kind::ALL.into_iter().filter(|k| k.built()).collect();
-        assert_eq!(built, vec![Kind::Ssh, Kind::Browser]);
-        assert!(!Kind::Adb.built() && !Kind::Serial.built() && !Kind::Telnet.built());
+        assert_eq!(built, vec![Kind::Ssh, Kind::Adb, Kind::Browser]);
+        assert!(!Kind::Serial.built() && !Kind::Telnet.built());
+        // ADB reads its Logcat and runs commands; Files and the Shell come with `adb-files`.
+        assert!(Kind::Adb.runs_commands() && !Kind::Adb.has_files() && !Kind::Adb.has_shell());
     }
 
     #[test]
@@ -493,12 +545,13 @@ mod tests {
     }
 
     #[test]
-    fn only_ssh_and_adb_have_a_shell_files_and_run_commands() {
+    fn only_ssh_has_a_shell_and_files_ssh_and_adb_run_commands() {
         assert_eq!(Kind::ALL.len(), 5);
         assert_eq!(Kind::command_kinds(), vec![Kind::Ssh, Kind::Adb]);
         for k in Kind::ALL {
+            let ssh = k == Kind::Ssh;
             let ssh_or_adb = matches!(k, Kind::Ssh | Kind::Adb);
-            assert_eq!((k.has_shell(), k.has_files(), k.runs_commands()), (ssh_or_adb, ssh_or_adb, ssh_or_adb), "{k:?}");
+            assert_eq!((k.has_shell(), k.has_files(), k.runs_commands()), (ssh, ssh, ssh_or_adb), "{k:?}");
             // Connecting at all is only what is built.
             assert_eq!(Device::new("x", k).supported(), k.built());
         }

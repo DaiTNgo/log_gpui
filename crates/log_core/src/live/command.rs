@@ -14,7 +14,7 @@ use super::source::{
     StreamMask, remote_channels,
 };
 use super::splitter::LineSplitter;
-use super::supervisor::{Served, Supervised, supervise, wait_for_command};
+use super::supervisor::{Connector, Served, SshConnector, Supervised, supervise, wait_for_command};
 use crate::model::Stream;
 use crate::remote::{ConnectError, ExecEvent, ExecStream, PresetFields, RemoteHub, RemoteSession, ServerStore};
 use crate::workspace::log_space::RemoteTarget;
@@ -54,6 +54,62 @@ pub struct RemoteCommandSource {
     /// command runs again below them, resumed from the time of the last
     /// one when it can be. Empty: nothing kept, the first Run.
     pub previous: Vec<(Stream, String)>,
+}
+
+/// What a Remote Command runs on: an SSH session, or an ADB device.
+pub(crate) trait CommandSession {
+    type Run: CommandRun;
+    async fn exec_stream(&self, command: &str) -> Result<Self::Run, String>;
+    /// The connection is gone.
+    fn is_closed(&self) -> bool;
+    /// The place's name, for "may still be running on <place>".
+    fn place_name(&self) -> String;
+}
+
+/// One Run of a command.
+pub(crate) trait CommandRun {
+    /// The next piece of output, then `Exited`, then `None`.
+    async fn next(&mut self) -> Option<ExecEvent>;
+    /// End the Run; `false` when it may still be running.
+    async fn terminate(self) -> bool;
+}
+
+impl CommandSession for RemoteSession {
+    type Run = ExecStream;
+
+    async fn exec_stream(&self, command: &str) -> Result<ExecStream, String> {
+        RemoteSession::exec_stream(self, command).await
+    }
+
+    fn is_closed(&self) -> bool {
+        RemoteSession::is_closed(self)
+    }
+
+    fn place_name(&self) -> String {
+        self.server.name.clone()
+    }
+}
+
+impl CommandRun for ExecStream {
+    async fn next(&mut self) -> Option<ExecEvent> {
+        ExecStream::next(self).await
+    }
+
+    async fn terminate(self) -> bool {
+        ExecStream::terminate(self).await
+    }
+}
+
+/// What a Remote Command source runs, wherever it runs it.
+pub(crate) struct CommandSpec {
+    /// The place: a Server id, or an ADB Device's.
+    pub(crate) server_id: String,
+    pub(crate) command: String,
+    pub(crate) preset: Option<PresetFields>,
+    pub(crate) restart_on_exit: bool,
+    pub(crate) name: String,
+    pub(crate) window: usize,
+    pub(crate) previous: Vec<(Stream, String)>,
 }
 
 impl LineSource for RemoteCommandSource {
@@ -261,13 +317,12 @@ fn send_lines(events: &Outbox, batch: Vec<(Stream, String)>) {
 
 /// A Remote Command kept connected by the supervisor.
 struct CommandLive<'a> {
-    src: &'a RemoteCommandSource,
     st: State,
     events: &'a Outbox,
     commands: &'a Inbox,
 }
 
-impl Supervised for CommandLive<'_> {
+impl<S: CommandSession> Supervised<S> for CommandLive<'_> {
     fn server_id(&self) -> &str {
         &self.st.server_id
     }
@@ -276,8 +331,8 @@ impl Supervised for CommandLive<'_> {
         self.st.started
     }
 
-    async fn serve(&mut self, session: &Arc<RemoteSession>, _was_down: bool) -> Served {
-        self.src.serve(session, &mut self.st, self.events, self.commands).await
+    async fn serve(&mut self, session: &Arc<S>, _was_down: bool) -> Served {
+        Runner.serve(session, &mut self.st, self.events, self.commands).await
     }
 
     fn retrying(&mut self, error: &ConnectError) {
@@ -343,38 +398,62 @@ async fn wait(
 
 impl RemoteCommandSource {
     async fn run(self, events: Outbox, commands: Inbox) {
-        let st = State {
-            server_id: self.server_id.clone(),
-            command: self.command.clone(),
-            preset: self.preset.clone(),
-            name: self.name.clone(),
-            replacement: None,
-            next: if self.previous.is_empty() { Plan::First } else { Plan::Reopened },
-            window: self.window,
-            paused: false,
+        let spec = CommandSpec {
+            server_id: self.server_id,
+            command: self.command,
+            preset: self.preset,
             restart_on_exit: self.restart_on_exit,
-            queue: VecDeque::new(),
-            dropped: 0,
-            splitters: [LineSplitter::new(), LineSplitter::new()],
-            resume: self.preset.clone().map(|preset| {
-                let mut point = ResumePoint::new(preset);
-                for (stream, line) in &self.previous {
-                    point.record(*stream, line);
-                }
-                point
-            }),
-            resume_disabled: false,
-            started: false,
+            name: self.name,
+            window: self.window,
+            previous: self.previous,
         };
-        let mut live = CommandLive { src: &self, st, events: &events, commands: &commands };
-        supervise(&self.hub, &self.servers, &events, &mut live).await;
+        run_command(&SshConnector { hub: &self.hub, servers: &self.servers }, spec, events, commands).await;
     }
+}
+
+/// Run a Remote Command over `conn` until it is closed.
+pub(crate) async fn run_command<C>(conn: &C, spec: CommandSpec, events: Outbox, commands: Inbox)
+where
+    C: Connector,
+    C::Session: CommandSession,
+{
+    let st = State {
+        server_id: spec.server_id.clone(),
+        command: spec.command.clone(),
+        preset: spec.preset.clone(),
+        name: spec.name.clone(),
+        replacement: None,
+        next: if spec.previous.is_empty() { Plan::First } else { Plan::Reopened },
+        window: spec.window,
+        paused: false,
+        restart_on_exit: spec.restart_on_exit,
+        queue: VecDeque::new(),
+        dropped: 0,
+        splitters: [LineSplitter::new(), LineSplitter::new()],
+        resume: spec.preset.clone().map(|preset| {
+            let mut point = ResumePoint::new(preset);
+            for (stream, line) in &spec.previous {
+                point.record(*stream, line);
+            }
+            point
+        }),
+        resume_disabled: false,
+        started: false,
+    };
+    let mut live = CommandLive { st, events: &events, commands: &commands };
+    supervise(conn, &events, &mut live).await;
+}
+
+/// The steps of a Remote Command, the same over SSH and ADB.
+struct Runner;
+
+impl Runner {
 
     /// Run the command on `session`, again and again as the plan says, until
     /// the connection is lost, the source closed, or the user must act.
-    async fn serve(
+    async fn serve<S: CommandSession>(
         &self,
-        session: &Arc<RemoteSession>,
+        session: &Arc<S>,
         st: &mut State,
         events: &Outbox,
         commands: &Inbox,
@@ -556,9 +635,9 @@ impl RemoteCommandSource {
     }
 
     /// Read the Run until it ends.
-    async fn pump(
+    async fn pump<R: CommandRun>(
         &self,
-        stream: &mut ExecStream,
+        stream: &mut R,
         st: &mut State,
         events: &Outbox,
         commands: &Inbox,
@@ -699,12 +778,9 @@ impl RemoteCommandSource {
     }
 
     /// End a Run on the Server: ask it to stop, and say so when it may not have.
-    async fn finish(&self, stream: ExecStream, events: &Outbox, session: &RemoteSession, st: &State) {
+    async fn finish<S: CommandSession>(&self, stream: S::Run, events: &Outbox, session: &Arc<S>, st: &State) {
         if !stream.terminate().await {
-            events.push(SourceEvent::Problem(format!(
-                "{} may still be running on {}",
-                st.command, session.server.name
-            )));
+            events.push(SourceEvent::Problem(format!("{} may still be running on {}", st.command, session.place_name())));
         }
         events.flush().await;
     }

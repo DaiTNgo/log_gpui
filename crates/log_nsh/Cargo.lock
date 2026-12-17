@@ -3015,6 +3015,7 @@ dependencies = [
  "nsh-testing",
  "regex",
  "rmcp",
+ "russh-sftp",
  "serde",
  "serde_json",
  "tokio",

@@ -64,6 +64,9 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "toki
 # The MCP token (32 random bytes); the version already in the lock file.
 getrandom = "0.4.4"
 
+# Files over SFTP (`device::ssh`): the version log_core uses.
+russh-sftp = "=4.0.0"
+
 # The same features on every OS, so what works on the dev Mac works on the Cloud PC.
 # Not enabled: `net` (nsh's own HTTP: remote images by URL and the JS `fetch`) and
 # `sound` (audio playback, GStreamer on Linux). log_nsh uses neither: its network

@@ -10,9 +10,14 @@
 //! - `/clear` empties the console, `/help` lists every command and key.
 //!
 //! A line starting with `!` runs a shell command on a Device the Live Log
-//! Space shown follows (through `device::Remote::exec`; which one: below, and
-//! [`device_name`]); what it prints streams
-//! into the console. After each command the console says how many new lines
+//! Space shown follows (which one: below, and [`device_name`]), in the
+//! Terminal's own shell on that Device ([`crate::term_shell`]): one shell per
+//! Log Space and Device, so `cd`, `export`, `source` and aliases stay from
+//! one command to the next, and the prompt says its folder ("prod-2 ~/app ›").
+//! What it prints streams into the console. Tab on a `!` line completes its
+//! last word from the Device (a command's name where one goes, else a
+//! file's): one name is put whole, several put what they share and open a
+//! list (↑↓, Tab or Enter takes one, Esc closes it). After each command the console says how many new lines
 //! it caused in the Log Space shown ("ran on prod-2 · 10:07:10 · 12 new
 //! lines in api-prod"); those lines are in the view and the Focus Pane like
 //! any other. ↑ / ↓ in an empty list go through the lines typed before.
@@ -51,6 +56,7 @@
 use crate::commands::engine::{Sink, Step, arg_names, needs_value, not_on, run_steps, spec_on, steps_on};
 use crate::commands::model::{Loaded, Source, TermCmd, builtins, load, project_file, set_files, set_name, stamp, user_file};
 use crate::device::Device;
+use crate::term_shell;
 use crate::kit::*;
 use crate::palette_ui::{Command, key_label};
 use crate::state::{SharedSpace, Ws};
@@ -121,16 +127,16 @@ fn shell_devices(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, cr
 }
 
 /// `name` when the Terminal can run on it: a Device of a Connection Type
-/// with a Shell (SSH, ADB; [`Kind::has_shell`]), not this Mac. Serial,
-/// Telnet and Browser have no Shell, so a Live Log Space that follows one has
-/// no Terminal. A name that is no saved Device (deleted since) keeps its Terminal.
+/// that runs commands (SSH, ADB; [`Kind::runs_commands`]), not this Mac.
+/// Serial, Telnet and Browser run none, so a Live Log Space that follows one
+/// has no Terminal. A name that is no saved Device (deleted since) keeps its Terminal.
 ///
-/// [`Kind::has_shell`]: crate::device::Kind::has_shell
+/// [`Kind::runs_commands`]: crate::device::Kind::runs_commands
 pub fn shell_device(name: &str, devices: &[Device]) -> Option<String> {
     if name == crate::os_words::LOCAL_DEVICE {
         return None;
     }
-    devices.iter().find(|d| d.name == name).is_none_or(|d| d.kind.has_shell()).then(|| name.to_string())
+    devices.iter().find(|d| d.name == name).is_none_or(|d| d.kind.runs_commands()).then(|| name.to_string())
 }
 
 /// The Terminal is there (its tab, ⌃`, its commands in the Command Palette)
@@ -183,10 +189,50 @@ fn prompt_text(w: Ws) -> (String, bool) {
     match device_name(w) {
         Some(n) => {
             let off = offline(w, &n);
-            (format!("{} ›", prompt_name(&n)), off)
+            // Offline too: the text stays, so the field does not move.
+            match shell_dir(w, &n) {
+                Some((dir, home)) => (format!("{} {} ›", prompt_name(&n), prompt_dir(&dir, &home)), off),
+                None => (format!("{} ›", prompt_name(&n)), off),
+            }
         }
         None => ("›".to_string(), false),
     }
+}
+
+/// The folder and home of the Terminal's own shell on `device`, in the Log
+/// Space shown (`term_shell`), once a `!` line ran there.
+fn shell_dir(w: Ws, device: &str) -> Option<(String, String)> {
+    let space = w.file.with(|f| f.as_ref().map(|f| f.id))?;
+    w.term.cwd.with(|m| m.get(&(space, device.to_string())).cloned())
+}
+
+/// The full folder of the shell the prompt names, for its tooltip.
+fn prompt_tip(w: Ws) -> Option<String> {
+    let n = device_name(w)?;
+    shell_dir(w, &n).map(|(dir, _)| dir)
+}
+
+/// A folder as the prompt says it: the home folder as `~`, cut in the
+/// middle past 32 characters.
+pub fn prompt_dir(dir: &str, home: &str) -> String {
+    const MAX: usize = 32;
+    let short = if !home.is_empty() && home != "/" && dir == home {
+        "~".to_string()
+    } else if !home.is_empty() && home != "/" && dir.starts_with(&format!("{home}/")) {
+        format!("~{}", &dir[home.len()..])
+    } else {
+        dir.to_string()
+    };
+    let chars: Vec<char> = short.chars().collect();
+    if chars.len() <= MAX {
+        return short;
+    }
+    let head = (MAX - 1) / 2;
+    let tail = MAX - 1 - head;
+    let mut out: String = chars[..head].iter().collect();
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
 }
 
 /// The prompt row under the console: one of a kind (the field and its inset).
@@ -283,6 +329,14 @@ pub struct Term {
     /// Which runs are still wanted: Stop moves it on, and every run started
     /// before it is no longer live (its step ends on the Device).
     run_gen: Signal<u64>,
+    /// The folder and home of each own shell (`term_shell`), by Log Space id
+    /// and Device name, for the prompt: in memory only, never in a file.
+    pub cwd: Signal<HashMap<(u64, String), (String, String)>>,
+    /// The names a Tab on a `!` line offered (more than one), and where the
+    /// word they complete starts in the line.
+    pub comp: Signal<Option<(usize, Vec<String>)>>,
+    /// Moved on by each Tab: an answer for an older one is dropped.
+    comp_gen: Signal<u64>,
 }
 
 impl Term {
@@ -310,6 +364,9 @@ impl Term {
             ask_focused: signal(false),
             ask_back: signal(false),
             run_gen: signal(0),
+            cwd: signal(HashMap::new()),
+            comp: signal(None),
+            comp_gen: signal(0),
         }
     }
 }
@@ -518,6 +575,11 @@ fn in_order(word: &str, name: &str) -> bool {
 
 fn arrow(w: Ws, down: bool) {
     let t = w.term;
+    if let Some(v) = shell_listed(w).filter(|v| !v.is_empty()) {
+        let s = t.sel.get();
+        t.sel.set(if down { (s + 1).min(v.len() - 1) } else { s.saturating_sub(1) });
+        return;
+    }
     if let Some(v) = listed(w).filter(|v| !v.is_empty()) {
         let s = t.sel.get();
         t.sel.set(if down { (s + 1).min(v.len() - 1) } else { s.saturating_sub(1) });
@@ -539,18 +601,145 @@ fn arrow(w: Ws, down: bool) {
     t.q.set(at.map(|i| h[i].clone()).unwrap_or_default());
 }
 
-/// Tab: the picked command's name, then a space for its args.
+/// Tab: on a `!` line the Device completes its last word
+/// ([`shell_complete`]); on a `/` line the picked command's name, then a
+/// space for its args.
 fn complete(w: Ws) {
+    if w.term.q.with_untracked(|q| q.starts_with('!')) {
+        return shell_complete(w);
+    }
     if let Some(c) = listed(w).and_then(|v| v.get(w.term.sel.get()).cloned()) {
         w.term.q.set(format!("/{} ", c.name));
         w.term.sel.set(0);
     }
 }
 
+/// The names a Tab offered that the last word of the line, as typed now,
+/// still starts; `None` when the list is closed or that word is another.
+fn shell_listed(w: Ws) -> Option<Vec<String>> {
+    let (at, names) = w.term.comp.get()?;
+    let q = w.term.q.get();
+    let (now, word, _) = term_shell::last_word(&q)?;
+    if now != at {
+        return None;
+    }
+    Some(names.into_iter().filter(|n| n.starts_with(&word)).collect())
+}
+
+/// Puts `name` as the last word of the line, the list closed.
+fn take_name(w: Ws, name: &str) {
+    let t = w.term;
+    let q = t.q.get_untracked();
+    if let Some((at, _, _)) = term_shell::last_word(&q) {
+        t.q.set(term_shell::put_word(&q, at, name, true));
+    }
+    t.comp.set(None);
+    t.sel.set(0);
+}
+
+/// Tab on a `!` line: the Device the line runs on says what its last word
+/// completes to (a command's name where one goes, else a file's), in the
+/// Terminal's own shell when it is free (`term_shell::complete`). One name
+/// is put in the line; several put what they share and open a list. An
+/// answer that comes late (after another Tab, a change of the line, or
+/// [`term_shell::COMPLETE_WAIT`]) is dropped; offline, nothing is asked.
+fn shell_complete(w: Ws) {
+    let t = w.term;
+    if let Some(v) = untracked(|| shell_listed(w)).filter(|v| !v.is_empty()) {
+        return take_name(w, &v[t.sel.get_untracked().min(v.len() - 1)]);
+    }
+    let q = t.q.get_untracked();
+    let Some((at, word, command)) = term_shell::last_word(&q) else { return };
+    let Some(name) = untracked(|| device_name(w)) else { return };
+    if untracked(|| offline(w, &name)) {
+        return;
+    }
+    let Some(d) = untracked(|| server(w)) else { return };
+    let Some(space) = w.file.with_untracked(|f| f.as_ref().map(|f| f.id)) else { return };
+    t.comp_gen.update(|g| *g += 1);
+    let asked_gen = t.comp_gen.get_untracked();
+    w.root.run(|| {
+        spawn(async move {
+            let asked = std::time::Instant::now();
+            let got = term_shell::complete(space, d, command, word.clone()).await;
+            if t.comp_gen.get_untracked() != asked_gen || t.q.get_untracked() != q || asked.elapsed() > term_shell::COMPLETE_WAIT {
+                return;
+            }
+            let Some((names, home)) = got else { return };
+            let names: Vec<String> = names.iter().map(|n| term_shell::tilde(n, &word, home.as_deref())).collect();
+            match names.as_slice() {
+                [] => {}
+                [one] => t.q.set(term_shell::put_word(&q, at, one, true)),
+                _ => {
+                    let shared = term_shell::common(&names);
+                    if shared.chars().count() > word.chars().count() {
+                        t.q.set(term_shell::put_word(&q, at, &shared, false));
+                    }
+                    t.sel.set(0);
+                    t.comp.set(Some((at, names)));
+                }
+            }
+        })
+    });
+}
+
+/// A Tab's list of names, over the console from just above the field: a
+/// press takes one.
+fn comp_list(w: Ws, v: Vec<String>) -> View {
+    let sel = w.term.sel.get().min(v.len().saturating_sub(1));
+    let mut list = view().p(px(sp::XS));
+    for (i, n) in v.iter().enumerate() {
+        let name = n.clone();
+        list = list.child(
+            row_btn()
+                .px(px(sp::MD))
+                .py(px(sp::TINY))
+                .rounded(px(radius::MD))
+                .bg(rgb(if i == sel { pal::SELECTED.get() } else { pal::BG.get() }))
+                .test_id(&format!("term-comp-{i}"))
+                .on_press(move || {
+                    take_name(w, &name);
+                    focus(w);
+                })
+                .child(mono(n.clone()).text_color(rgb(if n.ends_with('/') { pal::ACCENT_TEXT.get() } else { pal::FG.get() }))),
+        );
+    }
+    let hint = |s: &'static str| ui(s).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()));
+    view()
+        .absolute()
+        .left(px(sp::MD))
+        .bottom(px(SLASH_LIST_BOTTOM))
+        .w(px(SLASH_LIST_W))
+        .rounded(px(radius::XL))
+        .border_1()
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
+        .test_id("term-comp")
+        .child(scroll().max_h(px(SLASH_LIST_MAX_H)).child(list))
+        .child(
+            view()
+                .flex_row()
+                .gap(px(sp::XL))
+                .px(px(sp::MD))
+                .pt(px(sp::SM))
+                .pb(px(sp::TINY))
+                .mt(px(sp::XS))
+                .border_t(px(1.0))
+                .border_color(rgb(pal::LINE_SOFT.get()))
+                .child(hint("↑↓ choose"))
+                .child(hint("Tab or Enter take"))
+                .child(hint("Esc close")),
+        )
+}
+
 /// Enter: the picked command of the list (completed when it needs a value:
 /// one with only optional values, typed whole, runs), else the line typed.
 fn submit(w: Ws) {
     let t = w.term;
+    // Enter takes the name picked in a Tab's list: nothing runs yet.
+    if let Some(v) = untracked(|| shell_listed(w)).filter(|v| !v.is_empty()) {
+        return take_name(w, &v[t.sel.get_untracked().min(v.len() - 1)]);
+    }
     if let Some(c) = listed(w).and_then(|v| v.get(t.sel.get()).cloned()) {
         if needs(w, &c) {
             complete(w);
@@ -717,12 +906,13 @@ fn run_now(w: Ws, line: String) {
     let t = w.term;
     t.busy.set(true);
     let dev = server(w);
+    let space = w.file.with_untracked(|f| f.as_ref().map(|f| f.id));
     // A Stop after this moves `run_gen` on: this run is no longer live.
     let run_id = t.run_gen.get_untracked();
     let live = move || t.run_gen.get_untracked() == run_id;
     w.root.run(|| {
         spawn(async move {
-            let (ok, on) = run_steps(steps, dev, Rc::new(TermSink { w, run_id })).await;
+            let (ok, on) = run_steps(steps, dev, Rc::new(TermSink { w, run_id, space })).await;
             log::info!("terminal command {} {}", command_label(&line), if !live() { "stopped" } else if ok { "done" } else { "failed" });
             // Stopped: the prompt is back already, and a run started since owns `busy`.
             if !live() {
@@ -758,6 +948,8 @@ fn command_label(line: &str) -> String {
 struct TermSink {
     w: Ws,
     run_id: u64,
+    /// The Log Space shown when it ran: its own shell runs `!` lines.
+    space: Option<u64>,
 }
 
 impl Sink for TermSink {
@@ -773,6 +965,17 @@ impl Sink for TermSink {
     }
     fn live(&self) -> bool {
         self.w.term.run_gen.get_untracked() == self.run_id
+    }
+    fn shell_space(&self) -> Option<u64> {
+        self.space
+    }
+    // The shell's folder is its state, not output: kept after a Stop too.
+    fn cwd(&self, device: &str, dir: &str, home: &str) {
+        if let Some(space) = self.space {
+            self.w.term.cwd.update(|m| {
+                m.insert((space, device.to_string()), (dir.to_string(), home.to_string()));
+            });
+        }
     }
 }
 
@@ -856,6 +1059,8 @@ fn builtin(w: Ws, name: &str, args: &str) {
                 say(w, Kind::Note, l);
             }
             say(w, Kind::Out, "!<command> — run a shell command on the Device of this Live Log Space");
+            say(w, Kind::Note, "! lines share one shell per Device: cd, export and aliases stay · Tab completes a file or a command");
+            say(w, Kind::Note, "Terminal Commands run on their own, not in that shell · full-screen programs and jobs in the background: use the Device Shell");
         }
         "bookmark" => bookmark(w, args),
         _ => {}
@@ -1262,6 +1467,14 @@ fn prompt_row(w: Ws) -> View {
                 .flex_none()
                 .font_weight(font::weight::bold())
                 .text_color(move || rgb(if prompt_text(w).1 { pal::FAINT.get() } else if t.q.with(|q| q.starts_with('!')) { pal::OK_TEXT.get() } else { pal::ACCENT_TEXT.get() }))
+                // The shell's whole folder (the prompt may cut it), else the Device.
+                .tooltip(
+                    view().px(px(sp::MD)).py(px(sp::XS)).rounded(px(radius::MD)).bg(rgb(pal::FG.get())).child(
+                        ui(move || SharedString::from(prompt_tip(w).or_else(|| device_name(w).map(|n| format!("Runs on {n}"))).unwrap_or_default()))
+                            .text_size(px(font::SM))
+                            .text_color(rgb(pal::BG.get())),
+                    ),
+                )
                 .test_id("term-prompt"),
         )
         .child(
@@ -1489,7 +1702,10 @@ pub fn body(w: Ws) -> View {
         }))
         .child(dynamic(move || match listed(w).filter(|_| t.confirm.with(Option::is_none) && t.which.with(Option::is_none)) {
             Some(v) => slash_list(w, v),
-            None => view(),
+            None => match shell_listed(w) {
+                Some(v) if !v.is_empty() => comp_list(w, v),
+                _ => view(),
+            },
         }));
     // ↑↓ and Tab, only while the field has the focus (a key has one
     // binding at a time: Search's ↑↓ come back on blur); Enter is the field's submit.
@@ -1498,6 +1714,11 @@ pub fn body(w: Ws) -> View {
         on_key_with("down", keys, move |_| arrow(w, true));
         on_key_with("up", keys, move |_| arrow(w, false));
         on_key_with("tab", keys, move |_| complete(w));
+        view()
+    });
+    // Esc closes a Tab's list, only while it shows and the field has the focus.
+    let comp_keys = when(move || t.focused.get() && shell_listed(w).is_some_and(|v| !v.is_empty()), move || {
+        on_key_with("escape", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| t.comp.set(None));
         view()
     });
     // ⌃C stops what runs, only while a command runs and the field has the
@@ -1517,7 +1738,7 @@ pub fn body(w: Ws) -> View {
         on_key_with("escape", KeyOptions::default(), move |_| cancelled(w));
         view()
     });
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("terminal").child(keys).child(stop_keys).child(ask_keys).child(body).child(field)
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("terminal").child(keys).child(comp_keys).child(stop_keys).child(ask_keys).child(body).child(field)
 }
 
 // ----- Settings › Terminal commands -----------------------------------------------

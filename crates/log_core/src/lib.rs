@@ -2,6 +2,7 @@
 
 #![warn(unreachable_pub)]
 
+pub mod adb;
 pub mod archive;
 pub mod archive_cache;
 pub mod browser_console;
@@ -41,6 +42,7 @@ pub mod search_expr;
 pub mod search_history;
 pub mod space_view;
 pub mod syntax_color;
+pub mod telemetry;
 pub mod text;
 pub mod text_highlight;
 pub mod text_metrics;

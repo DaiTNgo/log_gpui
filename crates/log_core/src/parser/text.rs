@@ -43,8 +43,12 @@ static RE_ACCESS: LazyLock<Regex> = LazyLock::new(|| {
 
 static RE_LOGCAT: LazyLock<Regex> = LazyLock::new(|| {
     // 09-05 12:34:56.789  1234  5678 E AndroidRuntime: Message
-    Regex::new(r#"^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+)\s+\d+\s+\d+\s+([VDIWEF])\s+([^:]+):\s+(.*)$"#)
-        .unwrap()
+    // 2026-09-05 12:34:56.789 +0700  1234  5678 E AndroidRuntime: Message (`-v year -v zone`)
+    // A short tag is padded with spaces before its colon; the tag is read without them.
+    Regex::new(
+        r#"^((?:\d{4}-)?\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+(?:\s+[+-]\d{4})?)\s+\d+\s+\d+\s+([VDIWEF])\s+([^:]*[^\s:])\s*:\s+(.*)$"#,
+    )
+    .unwrap()
 });
 
 static RE_SYSLOG: LazyLock<Regex> = LazyLock::new(|| {
@@ -263,8 +267,8 @@ fn may_be_access(b: &[u8]) -> bool {
 }
 
 fn may_be_logcat(b: &[u8]) -> bool {
-    // `^\d{2}-\d{2}\s+`
-    may_start_with(b, b"dd-dd")
+    // `^\d{2}-\d{2}\s+`, or `^\d{4}-\d{2}-\d{2}\s+` with the year
+    may_start_with(b, b"dd-dd") || may_start_with(b, b"dddd-dd-dd")
 }
 
 fn may_be_syslog(b: &[u8]) -> bool {
@@ -329,8 +333,13 @@ fn parse_line<'a>(index: usize, raw_line: &'a str, format: Option<&CompiledForma
     if let Some(caps) = may_be_logcat(b).then(|| RE_LOGCAT.captures(line_trimmed)).flatten() {
         let time_str = caps.get(1).map_or("", |m| m.as_str());
         let payload = caps.get(4).map_or("", |m| m.as_str());
-        // The format has no year: read it in a fixed one so files compare.
-        let parsed = time::read_logcat(time_str);
+        // Without a year (`09-05 …`) it is read in a fixed one so files
+        // compare; with one (`-v year`), as written, its zone dropped.
+        let parsed = if time_str.as_bytes().get(4) == Some(&b'-') {
+            read_timestamp(time_str)
+        } else {
+            time::read_logcat(time_str)
+        };
         let timestamp = parsed.unwrap_or_else(|| infer_incrementing_timestamp(index));
         let event = LogEvent::new(index, timestamp, time_str, payload, raw_line)
             .with_span("timestamp", group_range(&caps, 1, lead))
@@ -864,6 +873,7 @@ mod tests {
             "2026-09-05 12:34:56.789 [INFO] [auth] Message",
             "10.0.0.1 - bob [20/Oct/2026:10:00:01 +0000] \"GET / HTTP/1.1\" 200 1",
             "09-05 12:34:56.789  1234  5678 E AndroidRuntime: Message",
+            "2026-09-05 12:34:56.789 +0700  1234  5678 W HWUI    : year and zone",
             "٠٩-٠٥ 12:34:56.789  1234  5678 E Arabic: digits",
             "Sep  5 12:34:56 hostname process[1234]: Message",
             "Sep\u{a0}5 12:34:56 host proc: nbsp",
@@ -878,7 +888,31 @@ mod tests {
             assert!(may_be_syslog(b) || !RE_SYSLOG.is_match(line), "{line:?} syslog");
         }
         let standard = b"2026-09-05 12:34:56.789 [INFO] [auth] Message";
-        assert!(!may_be_access(standard) && !may_be_logcat(standard) && !may_be_syslog(standard));
+        assert!(!may_be_access(standard) && !may_be_syslog(standard));
+        // An ISO date may start a `-v year` logcat line: the regex rules it out.
+        assert!(!RE_LOGCAT.is_match(std::str::from_utf8(standard).unwrap()));
+    }
+
+    /// Auto-detect reads `logcat -v year -v zone` lines: the time with its
+    /// year, the tag without the spaces logcat pads it with.
+    #[test]
+    fn auto_detect_reads_logcat_with_year_and_zone() {
+        let line = "2026-12-17 08:36:07.717 +0700  1231  1273 W HWUI    : Image decoding logging dropped!";
+        let e = parse_line_with(0, line, None);
+        assert!(e.has_time);
+        assert_eq!(e.span_text("timestamp"), Some("2026-12-17 08:36:07.717 +0700"));
+        assert_eq!(e.span_text("level"), Some("W"));
+        assert_eq!(e.span_text("module"), Some("HWUI"));
+        assert_eq!(e.span_text("message"), Some("Image decoding logging dropped!"));
+        assert_eq!(e.timestamp, read_timestamp("2026-12-17 08:36:07.717").unwrap());
+        // The old form keeps its fixed year.
+        let old = parse_line_with(1, "09-05 12:34:56.789  1234  5678 E AndroidRuntime: boom", None);
+        assert_eq!(old.span_text("module"), Some("AndroidRuntime"));
+        assert!(old.has_time);
+        for l in include_str!("testdata/logcat_year_zone.txt").lines().filter(|l| !l.starts_with("---")) {
+            let e = parse_line_with(0, l, None);
+            assert!(e.span_text("module").is_some_and(|m| m == m.trim() && !m.is_empty()), "{l}");
+        }
     }
 
     /// A Log Format places its fields by capture group: the same spans

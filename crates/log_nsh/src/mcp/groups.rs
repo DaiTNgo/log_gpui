@@ -234,7 +234,8 @@ pub(crate) fn live_device(w: Ws, id: u64) -> Option<String> {
                 | SourceSpec::RemoteCommand { device, .. }
                 | SourceSpec::LiveGlob { device, .. }
                 | SourceSpec::BrowserTab { device, .. }
-                | SourceSpec::UrlPattern { device, .. } => Some(device.clone()),
+                | SourceSpec::UrlPattern { device, .. }
+                | SourceSpec::Logcat { device, .. } => Some(device.clone()),
                 _ => None,
             })
         })

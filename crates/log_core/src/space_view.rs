@@ -83,6 +83,23 @@ impl ParsedFile {
         self.indexed.as_ref()?.line(n)
     }
 
+    /// The entries of lines `lines`, parsed now without the Row Cache
+    /// (`IndexedFile::parse_uncached`).
+    pub fn parse_uncached(&self, lines: std::ops::Range<usize>) -> Vec<LogEntry> {
+        match &self.indexed {
+            Some(file) => file.parse_uncached(lines),
+            None => Vec::new(),
+        }
+    }
+
+    /// The text of lines `lines` and whether each is a Continuation Line,
+    /// read with no parsing and no Row Cache (`IndexedFile::raw_lines`).
+    pub fn raw_lines(&self, lines: std::ops::Range<usize>, each: &mut dyn FnMut(usize, &str, bool)) {
+        if let Some(file) = &self.indexed {
+            file.raw_lines(lines, each);
+        }
+    }
+
     /// Scans `range` directly from the underlying source without touching the
     /// Row Cache or full entry parser. Returns `None` if `cancel` is set.
     pub fn scan_raw(

@@ -381,19 +381,20 @@ fn terminal_commands_shell_and_shortcuts() {
     app.press_key("ctrl+`").unwrap();
     until(&mut app, "stg-1's prompt", |a| has(a, "stg-1 ›"));
     app.press("id:tab-2").unwrap();
-    until(&mut app, "prod-2's prompt", |a| has(a, "prod-2 ›"));
+    // Commands ran in prod-2's own shell: the prompt says its folder (home: `~`).
+    until(&mut app, "prod-2's prompt", |a| has(a, "prod-2 ~ ›"));
     // Lost: the name is faint and the hint says so; the prompt's text stays,
     // so the field (and what is typed in it) does not move.
     let field_x = |a: &Headless| a.screen().layout("id:term-input").unwrap().expect("the field").bounds.origin.x.0;
     let before = field_x(&app);
     fake.lose(API);
     until(&mut app, "offline", |a| has(a, "prod-2 is offline"));
-    assert!(has(&app, "prod-2 ›"), "{:?}", texts(&app));
+    assert!(has(&app, "prod-2 ~ ›"), "{:?}", texts(&app));
     assert_eq!(field_x(&app), before, "the field holds still while offline");
     fake.restore(API);
     app.press("id:live-retry").unwrap();
     fake.grow(API, &log_line(50, "back"));
-    until(&mut app, "online", |a| !has(a, "prod-2 is offline") && has(a, "prod-2 ›"));
+    until(&mut app, "online", |a| !has(a, "prod-2 is offline") && has(a, "prod-2 ~ ›"));
 
     // The Terminal in a column on the right: gone on a Log Space without a Device, back on prod-2's.
     app.press("id:term-place").unwrap();
