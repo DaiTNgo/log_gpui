@@ -117,7 +117,8 @@ fn add_device_dialog() {
     let (_, ny2, nw, _) = bounds(&app, "set-name");
     let (_, hy, hw, _) = bounds(&app, "set-host");
     assert!(ny2 < hy && nw > hw - 1.0, "Name is a full-width row above Host: name {:?} host {:?}", (ny2, nw), (hy, hw));
-    assert!(has_part(&app, "A name for this Device"), "{:?}", texts(&app));
+    // A placeholder is not among the screen's texts: `text:` also matches an empty input's placeholder.
+    assert!(shows(&app, "text:A name for this Device"), "{:?}", texts(&app));
 
     // ---- Add with nothing typed: the dialog stays, the reason is on its foot (an empty Name is not it).
     app.press("id:add-dialog-add").unwrap();
@@ -196,7 +197,7 @@ fn add_device_dialog() {
     open_dialog(&mut app);
     app.press("id:set-kind-browser").unwrap();
     until(&mut app, "the Browser form", |a| shows(a, "id:set-browser-test"));
-    assert!(has_part(&app, "browser-9222"), "the placeholder says the default: {:?}", texts(&app));
+    assert!(shows(&app, "text:browser-9222"), "the placeholder says the default: {:?}", texts(&app));
     app.press("id:add-dialog-add").unwrap();
     until(&mut app, "the Browser added", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-browser-9222"));
     assert_eq!(saved("browser-9222").map(|d| (d.kind, d.port)), Some((Kind::Browser, 9222)));
