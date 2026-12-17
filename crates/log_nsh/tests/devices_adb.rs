@@ -61,7 +61,7 @@ fn adb_devices_in_the_dock() {
         std::env::set_var("LOG_NSH_DOWNLOAD_DIR", root.join("downloads"));
     }
     let mut store = Store::load();
-    for d in [adb("pixel", "R58Nunauth"), adb("tablet", "T1offline"), adb("old", "gone1"), adb("spare", "")] {
+    for d in [adb("pixel", "R58Nunauth"), adb("tablet", "T1offline"), adb("old", "gone1"), adb("spare", "S0spare")] {
         store.put(&d.name.clone(), &d).unwrap();
     }
     store.put("uart", &Device::new("uart", Kind::Serial)).unwrap();
