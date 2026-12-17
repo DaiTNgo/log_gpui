@@ -40,6 +40,9 @@ pub struct SpaceFile {
     /// A Live file's id and the place of its first line held among every
     /// line it held ([`Space::row_key`]); None in a Static Log Space.
     row_key: Option<(u64, i64)>,
+    /// A copy made by Copy as one file (`copy_one_file`): the Source File of
+    /// each of its lines, shown in the SOURCE column in place of `name`.
+    row_sources: Option<Arc<crate::copy_one_file::SourceMap>>,
 }
 
 /// The Log Format a Log Space reads its lines with (ADR-0022), and the
@@ -200,7 +203,7 @@ impl SpaceFile {
     /// A file already read (the lines a Live file holds), called `name`;
     /// `path` is what it is known by (`prod-2:/var/log/api/app.log`).
     pub fn read(name: String, path: PathBuf, parsed: ParsedFile) -> Self {
-        Self { source: Arc::from(name.as_str()), name, path, parsed, missing: false, mismatch: false, held: true, offset_us: 0, row_key: None }
+        Self { source: Arc::from(name.as_str()), name, path, parsed, missing: false, mismatch: false, held: true, offset_us: 0, row_key: None, row_sources: None }
     }
 
     /// It starts with a UTF-16 byte order mark: it has no lines, and the
@@ -224,11 +227,25 @@ impl SpaceFile {
 
     /// The same file, for another Log Space made from it.
     fn again(&self) -> Self {
-        Self { name: self.name.clone(), source: self.source.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch, held: self.held, offset_us: self.offset_us, row_key: self.row_key }
+        Self { name: self.name.clone(), source: self.source.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch, held: self.held, offset_us: self.offset_us, row_key: self.row_key, row_sources: self.row_sources.clone() }
     }
 
     pub fn line_count(&self) -> usize {
         self.parsed.len()
+    }
+
+    /// Its lines come with the Source File of each (a copy made by Copy as one file).
+    pub fn has_row_sources(&self) -> bool {
+        self.row_sources.is_some()
+    }
+
+    /// The Source File of line `line`: its own name, or the one its copy's `.sources` gives.
+    fn source_of(&self, line: usize) -> Arc<str> {
+        self.row_sources.as_ref().and_then(|m| m.name_of(line)).cloned().unwrap_or_else(|| self.source.clone())
+    }
+
+    fn source_name(&self, line: usize) -> &str {
+        self.row_sources.as_ref().and_then(|m| m.name_of(line)).map_or(self.name.as_str(), |n| &**n)
     }
 }
 
@@ -401,7 +418,11 @@ impl Space {
         let mut given: Vec<String> = names.iter().take(paths.len()).cloned().collect();
         let rest = file_names(&paths[given.len()..], &given);
         given.extend(rest);
-        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { source: Arc::from(name.as_str()), name, path, parsed, missing, mismatch: false, held: false, offset_us: 0, row_key: None }).collect();
+        let mut files: Vec<SpaceFile> = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { source: Arc::from(name.as_str()), name, path, parsed, missing, mismatch: false, held: false, offset_us: 0, row_key: None, row_sources: None }).collect();
+        // A copy of Copy as one file read alone: its `.sources` gives each line's Source File.
+        if let [one] = files.as_mut_slice() {
+            one.row_sources = crate::copy_one_file::load_for(&one.path, one.line_count());
+        }
         Ok(Self::of_with(name, files, reading, Some(alone_formats), buckets, labels))
     }
 
@@ -753,7 +774,7 @@ impl Space {
 
     /// Whether the rows come from more than one file (the SOURCE column shows).
     pub fn is_merged(&self) -> bool {
-        self.files.len() > 1
+        self.files.len() > 1 || self.files.iter().any(SpaceFile::has_row_sources)
     }
 
     /// Row `n`'s file (by place) and line in it.
@@ -771,8 +792,8 @@ impl Space {
 
     /// The name of row `n`'s file, from the view's rows: nothing is read.
     pub fn file_name(&self, n: usize) -> Option<&str> {
-        let (f, _) = self.at(n)?;
-        self.files.get(f).map(|f| f.name.as_str())
+        let (f, line) = self.at(n)?;
+        self.files.get(f).map(|f| f.source_name(line))
     }
 
     /// Row `n`'s file (its place in `files`) and line in that file (0-based).
@@ -809,10 +830,11 @@ impl Space {
             // (`entries_in`: only these lines, not the 256 around a line).
             let run = places[i..].iter().enumerate().take_while(|(k, p)| **p == Some((f, line + k))).count();
             let file = &self.files[f];
-            for e in file.parsed.entries_in(line..line + run) {
+            for (k, e) in file.parsed.entries_in(line..line + run).into_iter().enumerate() {
+                let source = file.source_of(line + k);
                 out.push(match e {
-                    Some(e) => ParsedRow::of(&e, file.source.clone()),
-                    None => ParsedRow { source: file.source.clone(), ..ParsedRow::default() },
+                    Some(e) => ParsedRow::of(&e, source),
+                    None => ParsedRow { source, ..ParsedRow::default() },
                 });
             }
             i += run;
@@ -1018,7 +1040,7 @@ impl Space {
         crate::probe::raw();
         let (f, line) = self.at(n)?;
         let file = &self.files[f];
-        Some((file.parsed.line(line).map(|t| t.to_string()).unwrap_or_default(), file.name.clone()))
+        Some((file.parsed.line(line).map(|t| t.to_string()).unwrap_or_default(), file.source_name(line).to_string()))
     }
 
     /// The first row whose clock is at or after `target` (ms since midnight),
