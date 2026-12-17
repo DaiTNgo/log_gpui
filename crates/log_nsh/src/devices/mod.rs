@@ -12,8 +12,10 @@ pub mod browser;
 pub mod cmds;
 pub mod dock;
 pub mod files;
+pub mod files_view;
 pub mod settings;
 pub mod tab;
+pub mod xfer;
 
 use crate::device::{self, ConnEvent, Device, FileEntry, Kind, ShellIn, Store};
 use crate::file::fmt_clock;
@@ -56,8 +58,8 @@ pub enum DPanel {
     Transfers,
 }
 
-/// An upload or a download.
-#[derive(Clone, PartialEq, Debug)]
+/// An upload or a download: one file, or a folder's files together.
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Transfer {
     pub id: u64,
     pub up: bool,
@@ -71,6 +73,13 @@ pub struct Transfer {
     pub saved: Option<PathBuf>,
     /// When it started (ms since the epoch): its speed.
     pub started_ms: u64,
+    /// A folder: its files ended so far, and how many it has.
+    pub files: Option<(usize, usize)>,
+    /// A folder: its files that failed.
+    pub failed: usize,
+    /// Its turn has not come yet ([`xfer::MAX_RUNNING`] files run at once).
+    pub waiting: bool,
+    pub cancelled: bool,
 }
 
 
@@ -85,10 +94,11 @@ impl Transfer {
     }
 
     pub fn pct(&self) -> u64 {
-        if self.finished && self.error.is_none() {
+        if self.finished && self.error.is_none() && !self.cancelled {
             100
         } else if self.total == 0 {
-            0
+            // A folder of empty files: by its files.
+            self.files.map_or(0, |(d, n)| if n == 0 { 0 } else { (d * 100 / n) as u64 })
         } else {
             (self.done * 100 / self.total).min(100)
         }
@@ -133,6 +143,19 @@ pub struct Rt {
     pub ticks: Vec<String>,
     /// The file whose ⋯ menu is open.
     pub menu: Option<String>,
+    /// The quick Filter: Some while its field shows.
+    pub filter: Option<String>,
+    /// The row the keys move (a full path), and where a Shift-click range starts.
+    pub cursor: Option<String>,
+    pub anchor: Option<String>,
+    /// Files whose name is taken where they go, asked about one by one.
+    pub clashes: Vec<xfer::ClashItem>,
+    /// A recursive Delete running: (done, of).
+    pub deleting: Option<(usize, usize)>,
+    /// Permissions… is open for these (`(full path, is folder)`).
+    pub perms: Option<Vec<(String, bool)>>,
+    /// Delete… asks about these (`(full path, is folder)`).
+    pub asking: Option<Vec<(String, bool)>>,
     /// The file or folder (its full path) whose new name is being typed.
     pub rename: Option<String>,
     /// Files are dragged over the list.
@@ -179,10 +202,21 @@ struct Side {
     /// The Files path field has the focus. Kept here, not in the panel: the
     /// panel is built again while the field keeps its focus.
     path_focus: bool,
+    /// The Files list was the last thing pressed: its keys (arrows, Space,
+    /// Delete…) act. A press in the Shell or a field ends it.
+    list_focus: bool,
 }
 
 thread_local! {
     static SIDE: RefCell<HashMap<String, Side>> = RefCell::new(HashMap::new());
+}
+
+pub(crate) fn set_list_focus(name: &str, on: bool) {
+    side(name, |s| s.list_focus = on);
+}
+
+pub(crate) fn list_focus(name: &str) -> bool {
+    side(name, |s| s.list_focus)
 }
 
 pub(crate) fn set_path_focus(name: &str, on: bool) {
@@ -213,6 +247,8 @@ pub struct Devs {
     /// Device Settings forms being edited, by the Device's saved name.
     pub drafts: Signal<BTreeMap<String, Device>>,
     pub next_transfer: Signal<u64>,
+    /// How Files sorts a listing and which columns it shows, for every Device.
+    pub fview: Signal<files_view::FilesView>,
     /// The Device whose row in the dock asks "Delete …?" (its menu's Delete Device…).
     pub deleting: Signal<Option<String>>,
     /// The "Follow output of a program…" card of This Computer's row (`this_computer`).
@@ -230,6 +266,7 @@ impl Devs {
             quick: signal(None),
             drafts: signal(BTreeMap::new()),
             next_transfer: signal(1),
+            fview: signal(files_view::FilesView::load()),
             deleting: signal(None),
             prog: crate::this_computer::Prog::new(),
             fb: crate::follow_browser::Fb::new(),
@@ -480,6 +517,23 @@ fn connected(w: Ws, name: &str, ms: Option<u64>, shell: bool, was_lost: bool) {
         rt.retries = 0;
         rt.lost_at.clear();
     });
+    // A Device whose connection is lost on its own (ADB: the device left
+    // adb's list) says so; an SSH one is lost when its Shell ends.
+    if let Some(d) = devs.get(name) {
+        if let Some(gone) = device::remote().lost_signal(&d) {
+            let n = name.to_string();
+            w.root.run(|| {
+                spawn(async move {
+                    gone.await;
+                    lost(w, &n);
+                })
+            });
+        }
+        // No Shell and no Files (ADB until Device Files): nothing more to start.
+        if !d.kind.has_shell() {
+            return;
+        }
+    }
     // Quiet, unless the Device's tab opened meanwhile.
     if !shell && !w.pages.with_untracked(|v| v.contains(&Page::Device(name.to_string()))) {
         return;
@@ -645,7 +699,7 @@ fn lost(w: Ws, name: &str) {
         return;
     }
     crate::activity::record("live-lost", "a device lost its connection".to_string());
-    log::warn!("device connection lost: shell ended and the Device does not answer (Device {name}): retrying");
+    log::warn!("device connection lost: the Device does not answer (Device {name}): retrying");
     side(name, |s| {
         s.shell = None;
         s.pid = None;
@@ -659,12 +713,17 @@ fn lost(w: Ws, name: &str) {
 }
 
 fn retry_later(w: Ws, name: &str) {
-    let asks = w.dev.get(name).is_some_and(|d| d.asks);
-    if asks || w.dev.rt_of(name).retries >= 5 {
+    let Some(d) = w.dev.get(name) else { return };
+    let retries = w.dev.rt_of(name).retries;
+    // An ADB device over USB waits as long as it is in use (plugged back
+    // any time); over Wi-Fi, the SSH backoff for about five minutes.
+    let usb = d.kind == Kind::Adb && d.host.trim().is_empty();
+    let limit = if d.kind == Kind::Adb && !usb { 12 } else { 5 };
+    if d.asks || (!usb && retries >= limit) {
         return;
     }
     let name = name.to_string();
-    let delay = Duration::from_secs(4 << w.dev.rt_of(&name).retries.min(3));
+    let delay = if usb { Duration::from_secs(2) } else { Duration::from_secs(4 << retries.min(3)) };
     w.root.run(|| {
         set_timeout(delay, move || {
             if w.dev.rt_of(&name).conn == Conn::Lost {
@@ -687,6 +746,9 @@ pub fn list(w: Ws, name: &str, path: &str) {
         if rt.dir != dir {
             rt.ticks.clear();
             rt.rename = None;
+            rt.filter = None;
+            rt.cursor = None;
+            rt.anchor = None;
         }
         rt.path = path.clone();
         rt.dir = dir.clone();
@@ -724,6 +786,11 @@ pub fn picked(rt: &Rt) -> Vec<String> {
     rt.ticks.clone()
 }
 
+/// The files of [`picked`]: what Follow and Open a copy read (a folder ticked is not read).
+pub fn picked_files(rt: &Rt) -> Vec<String> {
+    picked(rt).into_iter().filter(|p| !p.ends_with('/')).collect()
+}
+
 fn base(path: &str) -> String {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_string()
 }
@@ -746,68 +813,10 @@ pub fn copies_root() -> PathBuf {
     crate::picker::cache_dir().join(COPIES_FOLDER)
 }
 
-/// Runs one transfer in the background, its progress in Transfers.
+/// Runs one transfer in the background, its progress in Transfers: one
+/// file, queued behind those already copying ([`xfer`]).
 fn transfer(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, then: impl FnOnce(Result<PathBuf, String>) + 'static) {
-    let Some(d) = w.dev.get(name) else { return };
-    let id = w.dev.next_transfer.get();
-    w.dev.next_transfer.set(id + 1);
-    let what = if up {
-        format!("{} → {name}:{}", base(&local.display().to_string()), device::dir_of(&remote_path))
-    } else {
-        // The file as saved: a download may get another name than it has on the Device.
-        format!("{name}:{remote_path} → {}", local.display())
-    };
-    // Appended: the rows already there do not move (ticket 23, row 11).
-    w.dev.update(name, |rt| rt.transfers.push(Transfer { id, up, what, done: 0, total: 0, finished: false, error: None, saved: None, started_ms: now_ms() }));
-    let (ptx, mut prx) = mpsc::unbounded_channel::<(u64, u64)>();
-    let name = name.to_string();
-    w.root.run(|| {
-        let n2 = name.clone();
-        spawn(async move {
-            while let Some((done, total)) = prx.recv().await {
-                w.dev.update(&n2, |rt| {
-                    if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == id) {
-                        t.done = done;
-                        t.total = total;
-                    }
-                });
-            }
-        });
-        spawn(async move {
-            let l2 = local.clone();
-            let remote_for_log = remote_path.clone();
-            let r = blocking(move || {
-                // About ten writes a second at most: each one wakes every reader of `w.dev.rt`,
-                // and a bar does not need every 256 KB chunk. The last one always goes.
-                let last = std::sync::Mutex::new(None::<std::time::Instant>);
-                let progress = move |a: u64, b: u64| {
-                    let mut last = last.lock().unwrap();
-                    let now = std::time::Instant::now();
-                    if a < b && matches!(*last, Some(t) if now.duration_since(t) < Duration::from_millis(100)) {
-                        return;
-                    }
-                    *last = Some(now);
-                    let _ = ptx.send((a, b));
-                };
-                let remote = device::remote();
-                if up { remote.upload(&d, &l2, &remote_path, &progress) } else { remote.download(&d, &remote_path, &l2, &progress) }
-            })
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
-            if let Err(e) = &r {
-                let op = if up { "upload" } else { "download" };
-                log::warn!("{op} file failed: {remote_for_log} (Device {name}, local {}): {e}", local.display());
-            }
-            w.dev.update(&name, |rt| {
-                if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == id) {
-                    t.finished = true;
-                    t.error = r.as_ref().err().cloned();
-                    t.saved = (!up && r.is_ok()).then(|| local.clone());
-                }
-            });
-            then(r.map(|_| local));
-        })
-    });
+    xfer::file(w, name, up, local, remote_path, then);
 }
 
 /// Uploads files of this computer into the folder Files shows. Transfers does not take over the dock.
@@ -819,21 +828,7 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>) {
 /// Uploads files of this computer into the folder `dir` of the Device
 /// (ending in `/`); Files lists it again when it shows that folder.
 pub fn upload_to(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
-    let count = paths.len();
-    for p in paths {
-        let remote_path = format!("{dir}{}", base(&p.display().to_string()));
-        let n = name.to_string();
-        let d2 = dir.clone();
-        transfer(w, name, true, p, remote_path, move |_| {
-            if w.dev.rt_of(&n).dir == d2 {
-                list(w, &n, &w.dev.rt_of(&n).path);
-            }
-        });
-    }
-    w.dev.update(name, |rt| rt.dropping = false);
-    if count > 0 {
-        w.say(format!("Uploading {} to {name}:{dir}", crate::kit::plural(count, "file")));
-    }
+    xfer::upload(w, name, paths, dir);
 }
 
 /// The paths in the downloads folder that a download still running saves to:
@@ -870,17 +865,23 @@ pub fn download_ended(path: &Path) {
 /// Downloads to ~/Downloads, never over a file that is there: each file is
 /// saved under a name no file has yet, which the note says.
 pub fn download(w: Ws, name: &str, files: Vec<String>) {
-    let targets = download_targets(name, &files);
-    for (f, local) in files.into_iter().zip(targets) {
-        let (n, from) = (name.to_string(), f.clone());
-        transfer(w, name, false, local.clone(), f, move |r| {
-            download_ended(&local);
-            match r {
-                Ok(saved) => w.say(format!("Saved {n}:{from} as {}", crate::picker::tilde(&saved))),
-                Err(e) => w.say(format!("Could not download {}: {e}", base(&from))),
+    xfer::download(w, name, files, None);
+}
+
+/// Download to…: the files and folders go to a folder picked on this
+/// computer; a name already there is asked about.
+pub fn download_to(w: Ws, name: &str, files: Vec<String>) {
+    let n = name.to_string();
+    w.root.run(|| {
+        spawn(async move {
+            let dialog = nsh_core::file_dialog::OpenDialog::folders().title("Download to").button_label("Download here");
+            if let Ok(Some(mut paths)) = nsh_core::element::pick_paths(dialog).await {
+                if let Some(to) = paths.pop() {
+                    xfer::download(w, &n, files, Some(to));
+                }
             }
-        });
-    }
+        })
+    });
 }
 
 /// Follow: the files are followed live, in a new Live Log Space (`live`).
@@ -1252,21 +1253,229 @@ pub fn rename(w: Ws, name: &str, from: &str, to: &str) {
     });
 }
 
+/// Deletes files and folders (a folder with all it holds).
 pub fn delete(w: Ws, name: &str, files: Vec<(String, bool)>) {
+    xfer::delete(w, name, files);
+}
+
+/// Makes an empty file `fname` in the folder Files shows; a name already there is refused.
+pub fn new_file(w: Ws, name: &str, fname: &str) {
     let Some(d) = w.dev.get(name) else { return };
+    let fname = fname.trim().to_string();
+    if fname.is_empty() || fname.contains('/') || fname == "." || fname == ".." {
+        w.say(format!("“{fname}” is not a file name"));
+        return;
+    }
+    let path = format!("{}{fname}", w.dev.rt_of(name).dir);
     let n = name.to_string();
-    let count = files.len();
     w.root.run(|| {
         spawn(async move {
-            let r = blocking(move || files.iter().try_for_each(|(p, is_dir)| device::remote().delete(&d, p, *is_dir))).await.unwrap_or_else(|e| Err(e.to_string()));
+            let p2 = path.clone();
+            let r = blocking(move || device::remote().create_file(&d, &p2)).await.unwrap_or_else(|e| Err(e.to_string()));
             match r {
-                Ok(()) => w.say(format!("Deleted {count} on {n}")),
-                Err(e) => w.say(format!("Could not delete: {e}")),
+                Ok(()) => list(w, &n, &w.dev.rt_of(&n).path),
+                Err(e) => w.say(format!("Could not make {fname}: {e}")),
             }
-            w.dev.update(&n, |rt| rt.ticks.clear());
-            list(w, &n, &w.dev.rt_of(&n).path);
         })
     });
+}
+
+/// Home: lists the signed-in user's home folder (the Default Logs folder
+/// when the Device does not say where home is).
+pub fn go_home(w: Ws, name: &str) {
+    let Some(d) = w.dev.get(name) else { return };
+    let n = name.to_string();
+    w.root.run(|| {
+        spawn(async move {
+            let d2 = d.clone();
+            let home = blocking(move || device::remote().home_dir(&d2)).await.ok().and_then(Result::ok).unwrap_or_else(|| d.home());
+            list(w, &n, &home);
+        })
+    });
+}
+
+/// Open in Shell: types `cd '<dir>'` and Enter into the Device's Shell, then focuses it.
+pub fn cd_shell(w: Ws, name: &str, dir: &str) {
+    w.dev.update(name, |rt| {
+        rt.view = View::Shell;
+        rt.menu = None;
+    });
+    shell_input(name, ShellIn::Data(files_view::cd_line(dir).into_bytes()));
+    focus_term(name);
+}
+
+// ----- picking rows and the list's keys ------------------------------------------
+
+/// The rows Files shows, in their order (sorted, the Filter applied): the
+/// path each is ticked by (a folder's ends in `/`).
+pub fn shown_paths(w: Ws, name: &str) -> Vec<String> {
+    let v = w.dev.fview.get_untracked();
+    w.dev.rt_with(name, |rt| {
+        let Some(Ok(entries)) = &rt.entries else { return Vec::new() };
+        let filter = rt.filter.clone().unwrap_or_default();
+        files_view::sorted(entries, v)
+            .into_iter()
+            .filter(|e| files_view::kept(&e.name, &filter))
+            .map(|e| if e.is_dir { format!("{}{}/", rt.dir, e.name) } else { format!("{}{}", rt.dir, e.name) })
+            .collect()
+    })
+}
+
+fn toggle(rt: &mut Rt, key: &str) {
+    if let Some(i) = rt.ticks.iter().position(|t| t == key) {
+        rt.ticks.remove(i);
+    } else {
+        rt.ticks.push(key.to_string());
+    }
+}
+
+/// Ticks every row from `from` to `to` (as [`shown_paths`] orders them).
+fn tick_range(w: Ws, name: &str, from: &str, to: &str) {
+    let rows = shown_paths(w, name);
+    let (Some(a), Some(b)) = (rows.iter().position(|r| r == from), rows.iter().position(|r| r == to)) else { return };
+    let (a, b) = (a.min(b), a.max(b));
+    w.dev.update(name, |rt| {
+        for r in &rows[a..=b] {
+            if !rt.ticks.contains(r) {
+                rt.ticks.push(r.clone());
+            }
+        }
+    });
+}
+
+/// A press on the row ticked by `key` (a folder's ends in `/`): Cmd-click
+/// (Ctrl-click off the Mac) ticks it, Shift-click ticks the rows from the
+/// last one clicked; a plain press opens a folder, ticks a file.
+pub fn row_pressed(w: Ws, name: &str, key: &str, mods: nsh_core::keymap::Modifiers) {
+    set_list_focus(name, true);
+    let add = if cfg!(target_os = "macos") { mods.cmd } else { mods.ctrl } || mods.cmd;
+    let anchor = w.dev.rt_with(name, |rt| rt.anchor.clone().or_else(|| rt.cursor.clone()));
+    if mods.shift {
+        if let Some(a) = anchor {
+            tick_range(w, name, &a, key);
+            w.dev.update(name, |rt| rt.cursor = Some(key.to_string()));
+            return;
+        }
+    }
+    if key.ends_with('/') && !add {
+        list(w, name, key);
+        return;
+    }
+    w.dev.update(name, |rt| {
+        toggle(rt, key);
+        rt.cursor = Some(key.to_string());
+        rt.anchor = Some(key.to_string());
+    });
+}
+
+/// The checkbox of a row: ticks it or not, a folder too, opening nothing.
+pub fn tick_pressed(w: Ws, name: &str, key: &str) {
+    set_list_focus(name, true);
+    w.dev.update(name, |rt| {
+        toggle(rt, key);
+        rt.cursor = Some(key.to_string());
+        rt.anchor = Some(key.to_string());
+    });
+}
+
+/// Asks before deleting `paths` (a folder's ends in `/`).
+pub fn ask_delete(w: Ws, name: &str, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    w.dev.update(name, |rt| rt.asking = Some(paths.into_iter().map(|p| {
+        let dir = p.ends_with('/');
+        (p, dir)
+    }).collect()));
+}
+
+/// A key of the Files list (`up`, `shift+down`, `space`, …): acts only
+/// while the list was the last thing pressed. True: it acted.
+pub fn list_key(w: Ws, name: &str, key: &str) -> bool {
+    if !list_focus(name) || w.dev.rt_with(name, |rt| rt.conn != Conn::On || rt.view != View::Shell || !rt.dock || rt.panel != DPanel::Files) {
+        return false;
+    }
+    let rows = shown_paths(w, name);
+    let cursor = w.dev.rt_with(name, |rt| rt.cursor.clone());
+    let at = cursor.as_ref().and_then(|c| rows.iter().position(|r| r == c));
+    let step = |down: bool| -> Option<String> {
+        let i = match at {
+            None => 0,
+            Some(i) if down => (i + 1).min(rows.len().saturating_sub(1)),
+            Some(i) => i.saturating_sub(1),
+        };
+        rows.get(i).cloned()
+    };
+    match key {
+        "up" | "down" => {
+            if let Some(r) = step(key == "down") {
+                w.dev.update(name, |rt| {
+                    rt.cursor = Some(r.clone());
+                    rt.anchor = Some(r);
+                });
+            }
+        }
+        "shift+up" | "shift+down" => {
+            if let Some(r) = step(key == "shift+down") {
+                w.dev.update(name, |rt| {
+                    for k in cursor.iter().chain(Some(&r)) {
+                        if !rt.ticks.contains(k) {
+                            rt.ticks.push(k.clone());
+                        }
+                    }
+                    rt.cursor = Some(r);
+                });
+            }
+        }
+        "space" => {
+            let Some(c) = cursor else { return true };
+            w.dev.update(name, |rt| toggle(rt, &c));
+        }
+        "enter" => {
+            let Some(c) = cursor else { return true };
+            if c.ends_with('/') {
+                list(w, name, &c);
+            } else {
+                w.dev.update(name, |rt| toggle(rt, &c));
+            }
+        }
+        "backspace" => {
+            let dir = w.dev.rt_with(name, |rt| rt.dir.clone());
+            if dir != "/" {
+                list(w, name, &device::dir_of(dir.trim_end_matches('/')));
+            }
+        }
+        "delete" | "mod+backspace" => {
+            let picks = w.dev.rt_with(name, picked);
+            let paths = if picks.is_empty() { cursor.into_iter().collect() } else { picks };
+            ask_delete(w, name, paths);
+        }
+        "f2" => {
+            if let Some(c) = cursor {
+                w.dev.update(name, |rt| rt.rename = Some(c));
+            }
+        }
+        "mod+a" => w.dev.update(name, |rt| rt.ticks = rows.clone()),
+        "escape" => w.dev.update(name, |rt| {
+            rt.ticks.clear();
+            rt.anchor = None;
+        }),
+        "mod+c" => {
+            let picks = w.dev.rt_with(name, picked);
+            let paths = if picks.is_empty() { cursor.into_iter().collect() } else { picks };
+            if !paths.is_empty() {
+                let _ = set_clipboard_text(paths.join("\n"));
+                w.say(format!("Copied {}", crate::kit::plural(paths.len(), "path")));
+            }
+        }
+        "mod+f" => w.dev.update(name, |rt| {
+            if rt.filter.is_none() {
+                rt.filter = Some(String::new());
+            }
+        }),
+        _ => return false,
+    }
+    true
 }
 
 // ----- the Shell --------------------------------------------------------------
@@ -1372,6 +1581,7 @@ fn focus_term(name: &str) {
 /// ⌃C cancels); once a connection failed or was cancelled, Enter connects
 /// again; else it goes to the Device's shell.
 pub fn term_input(w: Ws, name: &str, data: &str) {
+    set_list_focus(name, false);
     let rt = w.dev.rt_of(name);
     match rt.conn {
         Conn::Connecting => {

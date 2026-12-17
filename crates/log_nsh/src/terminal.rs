@@ -121,16 +121,16 @@ fn shell_devices(file: Signal<Option<SharedSpace>>, info: Signal<HashMap<u64, cr
 }
 
 /// `name` when the Terminal can run on it: a Device of a Connection Type
-/// with a Shell (SSH, ADB; [`Kind::has_shell`]), not this Mac. Serial,
-/// Telnet and Browser have no Shell, so a Live Log Space that follows one has
-/// no Terminal. A name that is no saved Device (deleted since) keeps its Terminal.
+/// that runs commands (SSH, ADB; [`Kind::runs_commands`]), not this Mac.
+/// Serial, Telnet and Browser run none, so a Live Log Space that follows one
+/// has no Terminal. A name that is no saved Device (deleted since) keeps its Terminal.
 ///
-/// [`Kind::has_shell`]: crate::device::Kind::has_shell
+/// [`Kind::runs_commands`]: crate::device::Kind::runs_commands
 pub fn shell_device(name: &str, devices: &[Device]) -> Option<String> {
     if name == crate::os_words::LOCAL_DEVICE {
         return None;
     }
-    devices.iter().find(|d| d.name == name).is_none_or(|d| d.kind.has_shell()).then(|| name.to_string())
+    devices.iter().find(|d| d.name == name).is_none_or(|d| d.kind.runs_commands()).then(|| name.to_string())
 }
 
 /// The Terminal is there (its tab, ⌃`, its commands in the Command Palette)

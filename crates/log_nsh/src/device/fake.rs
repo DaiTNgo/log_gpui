@@ -56,6 +56,12 @@ pub struct FakeRemote {
     /// A file followed from now on reads on into its Rotated Files on Load
     /// more ([`FakeRemote::read_rotated`]).
     rotated: AtomicBool,
+    /// Permission bits set by [`Remote::chmod`] (others: 644 files, 755 folders).
+    perms: Mutex<HashMap<String, u32>>,
+    /// Symlinks, by their path (no `/` at the end), to what they point at.
+    links: Mutex<HashMap<String, String>>,
+    /// Files and folders [`Remote::delete`] and [`Remote::chmod`] refuse ("Permission denied").
+    refused: Mutex<std::collections::HashSet<String>>,
 }
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
@@ -95,6 +101,34 @@ impl FakeRemote {
             }
             d = dir_of(&d[..d.len() - 1]);
         }
+    }
+
+    /// Adds a symlink at `path` pointing at `target` (absolute, or relative to the link's folder).
+    pub fn link(&self, path: &str, target: &str) {
+        self.links.lock().unwrap().insert(path.trim_end_matches('/').to_string(), target.to_string());
+    }
+
+    /// Whether a file, a folder (`path` ending in `/`) or a link is at `path`.
+    pub fn has(&self, path: &str) -> bool {
+        let p = path.trim_end_matches('/');
+        self.files.lock().unwrap().contains_key(p) || self.dirs.lock().unwrap().contains(&format!("{p}/")) || self.links.lock().unwrap().contains_key(p)
+    }
+
+    /// What the file `path` holds.
+    pub fn content(&self, path: &str) -> Option<String> {
+        self.files.lock().unwrap().get(path).map(|b| String::from_utf8_lossy(b).into_owned())
+    }
+
+    /// The permission bits of `path` as [`Remote::list`] gives them.
+    pub fn perm_of(&self, path: &str) -> u32 {
+        let p = path.trim_end_matches('/');
+        let dir = self.dirs.lock().unwrap().contains(&format!("{p}/"));
+        self.perms.lock().unwrap().get(p).copied().unwrap_or(if dir { 0o755 } else { 0o644 })
+    }
+
+    /// [`Remote::delete`] and [`Remote::chmod`] of `path` fail from now on.
+    pub fn refuse(&self, path: &str) {
+        self.refused.lock().unwrap().insert(path.trim_end_matches('/').to_string());
     }
 
     /// Deletes a file (its folders stay).
@@ -286,6 +320,8 @@ impl FakeRemote {
         let (commands, command_rx) = async_channel::unbounded::<SourceCommand>();
         let all: Vec<String> = match what {
             Follow::File(p) => self.files.lock().unwrap().get(p).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
+            // A Logcat reads the fake file "logcat" (`grow("logcat", …)`).
+            Follow::Logcat(_) => self.files.lock().unwrap().get(crate::live::held::LOGCAT_KEY).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
             Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) => Vec::new(),
         };
         // A Device not signed in yet cannot be read: it says so, and reads on Reconnect.
@@ -512,15 +548,42 @@ impl Remote for FakeRemote {
             return Err(format!("No such folder: {dir}"));
         }
         let mut out: Vec<FileEntry> = Vec::new();
+        let files = self.files.lock().unwrap();
+        let entry = |path: &str, name: String, is_dir: bool, size: u64, modified: Option<u64>| FileEntry {
+            name,
+            is_dir,
+            size,
+            modified,
+            perm: Some(self.perms.lock().unwrap().get(path.trim_end_matches('/')).copied().unwrap_or(if is_dir { 0o755 } else { 0o644 })),
+            owner: Some("deploy".into()),
+            group: Some("adm".into()),
+            ..FileEntry::default()
+        };
         for d in dirs.iter() {
             if d.len() > dir.len() && d.starts_with(dir) && !d[dir.len()..d.len() - 1].contains('/') {
-                out.push(FileEntry { name: d[dir.len()..d.len() - 1].to_string(), is_dir: true, size: 0, modified: None });
+                out.push(entry(d, d[dir.len()..d.len() - 1].to_string(), true, 0, None));
             }
         }
-        for (p, c) in self.files.lock().unwrap().iter() {
+        for (p, c) in files.iter() {
             if dir_of(p) == dir {
-                out.push(FileEntry { name: p[dir.len()..].to_string(), is_dir: false, size: c.len() as u64, modified: Some(1_796_800_000) });
+                out.push(entry(p, p[dir.len()..].to_string(), false, c.len() as u64, Some(1_796_800_000)));
             }
+        }
+        for (p, target) in self.links.lock().unwrap().iter() {
+            if dir_of(p) != dir {
+                continue;
+            }
+            let to = if target.starts_with('/') { target.clone() } else { format!("{dir}{target}") };
+            let to = to.trim_end_matches('/');
+            let mut e = if let Some(c) = files.get(to) {
+                entry(p, p[dir.len()..].to_string(), false, c.len() as u64, Some(1_796_800_000))
+            } else {
+                let mut e = entry(p, p[dir.len()..].to_string(), dirs.contains(&format!("{to}/")), 0, None);
+                e.broken = !e.is_dir;
+                e
+            };
+            e.link = Some(target.clone());
+            out.push(e);
         }
         out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
         Ok(out)
@@ -528,17 +591,59 @@ impl Remote for FakeRemote {
 
     fn mkdir(&self, _d: &Device, path: &str) -> Result<(), String> {
         let p = if path.ends_with('/') { path.to_string() } else { format!("{path}/") };
-        self.dirs.lock().unwrap().push(p);
+        let mut dirs = self.dirs.lock().unwrap();
+        if dirs.contains(&p) {
+            return Err(format!("{} already exists", p.trim_end_matches('/')));
+        }
+        dirs.push(p);
         Ok(())
     }
 
+    /// A folder that still holds something is refused, as SFTP's rmdir does.
     fn delete(&self, _d: &Device, path: &str, is_dir: bool) -> Result<(), String> {
+        let bare = path.trim_end_matches('/');
+        if self.refused.lock().unwrap().contains(bare) {
+            return Err("Permission denied".into());
+        }
+        if self.links.lock().unwrap().remove(bare).is_some() {
+            return Ok(());
+        }
         if is_dir {
-            let p = if path.ends_with('/') { path.to_string() } else { format!("{path}/") };
+            let p = format!("{bare}/");
+            let full = self.files.lock().unwrap().keys().any(|f| f.starts_with(&p))
+                || self.dirs.lock().unwrap().iter().any(|d| d.len() > p.len() && d.starts_with(&p))
+                || self.links.lock().unwrap().keys().any(|l| l.starts_with(&p));
+            if full {
+                return Err("Directory not empty".into());
+            }
             self.dirs.lock().unwrap().retain(|d| d != &p);
         } else {
             self.files.lock().unwrap().remove(path);
         }
+        Ok(())
+    }
+
+    fn chmod(&self, _d: &Device, path: &str, mode: u32) -> Result<(), String> {
+        let bare = path.trim_end_matches('/');
+        if self.refused.lock().unwrap().contains(bare) {
+            return Err("Permission denied".into());
+        }
+        if !self.has(bare) {
+            return Err(format!("No such file: {bare}"));
+        }
+        self.perms.lock().unwrap().insert(bare.to_string(), mode & 0o7777);
+        Ok(())
+    }
+
+    fn home_dir(&self, d: &Device) -> Result<String, String> {
+        Ok(format!("/home/{}/", d.user))
+    }
+
+    fn create_file(&self, _d: &Device, path: &str) -> Result<(), String> {
+        if self.has(path) {
+            return Err(format!("{} already exists", path.rsplit('/').next().unwrap_or(path)));
+        }
+        self.put(path, "");
         Ok(())
     }
 
@@ -578,11 +683,18 @@ impl Remote for FakeRemote {
         Ok(())
     }
 
-    fn upload(&self, _d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+    fn upload(&self, _d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
         let bytes = std::fs::read(local).map_err(|e| e.to_string())?;
         let n = bytes.len() as u64;
         progress(n / 2, n);
-        std::thread::sleep(std::time::Duration::from_millis(self.upload_ms.load(Ordering::SeqCst)));
+        // Slept in steps: a Cancel ends it soon, and nothing is written.
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(self.upload_ms.load(Ordering::SeqCst));
+        while std::time::Instant::now() < until {
+            if stop.load(Ordering::SeqCst) {
+                return Err(CANCELLED.into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         self.files.lock().unwrap().insert(remote.to_string(), bytes);
         self.touch(remote);
         progress(n, n);

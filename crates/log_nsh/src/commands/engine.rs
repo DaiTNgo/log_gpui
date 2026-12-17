@@ -388,6 +388,10 @@ fn expand(w: Ws, line: &str, dev: Option<&Device>, depth: usize, agent: bool) ->
         }
         // The Device's own values go in first; what is typed fills what is left.
         let s = fill(&fill_device(raw, dev), &spec, args);
+        // The Android commands take the app from the Device (its Logcat's app).
+        if let Some(d) = dev.filter(|_| s.contains("{package}")) {
+            return Err(super::android::no_package(&d.name));
+        }
         if raw.starts_with('/') {
             out.extend(expand(w, &s, dev, depth + 1, agent)?);
         } else {

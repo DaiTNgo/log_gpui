@@ -8,16 +8,28 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot};
+use std::future::Future;
+use std::pin::Pin;
+use log_core::adb::Found;
 
 
 /// A file or folder on a Device.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct FileEntry {
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
     /// Seconds since the epoch.
     pub modified: Option<u64>,
+    /// The permission bits (`0o7777`), when the Device tells them.
+    pub perm: Option<u32>,
+    /// The owner's name, or its uid when no name is known.
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    /// Where a symlink points; None: not a link.
+    pub link: Option<String>,
+    /// A symlink that leads nowhere.
+    pub broken: bool,
 }
 
 /// What happens while a Device connects.
@@ -63,7 +75,10 @@ pub trait Remote: Send + Sync {
         let _ = (from, to);
         Err(format!("{} cannot rename files", d.name))
     }
-    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String>;
+    /// Writes the file `local` of this computer to `remote` on the Device.
+    /// `stop` turned on (Cancel): it ends soon with "Cancelled", and what
+    /// was written of `remote` so far is deleted.
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String>;
     /// Reads the file `remote` of the Device into `out`, from its first
     /// byte to its last. An error (the file is not there, the connection
     /// dropped halfway) may leave a part of it written.
@@ -120,7 +135,111 @@ pub trait Remote: Send + Sync {
         let _ = paths;
         Err(format!("{} cannot tell the sizes of its files", d.name))
     }
+
+    /// The devices adb sees, the whole list again each time it changes (the
+    /// Open picker's "Android devices", Settings' found list). None: this
+    /// Remote has no ADB.
+    fn discover(&self) -> Option<mpsc::UnboundedReceiver<Result<Vec<Found>, String>>> {
+        None
+    }
+
+    /// The apps installed on an ADB Device, third-party first.
+    fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        Err(format!("{} has no apps to list", d.name))
+    }
+
+    /// Resolves when the connection of `d` is lost, for a Device whose
+    /// connection is lost on its own (ADB: the device left adb's list).
+    /// None: lost is seen another way (SSH: its Shell ends).
+    fn lost_signal(&self, d: &Device) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
+        let _ = d;
+        None
+    }
+
+    /// What was read of an ADB Device when it connected.
+    fn adb_info(&self, d: &Device) -> Option<AdbInfo> {
+        let _ = d;
+        None
+    }
+
+    /// Sets the permission bits (`0o7777`) of the file or folder `path`.
+    fn chmod(&self, d: &Device, path: &str, mode: u32) -> Result<(), String> {
+        let _ = (path, mode);
+        Err(format!("{} cannot change permissions", d.name))
+    }
+
+    /// The signed-in user's home folder on the Device (ending in `/`).
+    fn home_dir(&self, d: &Device) -> Result<String, String> {
+        Err(format!("{} does not say where home is", d.name))
+    }
+
+    /// Makes an empty file at `path`; one already there is an error, never emptied.
+    fn create_file(&self, d: &Device, path: &str) -> Result<(), String> {
+        let _ = path;
+        Err(format!("{} cannot make files", d.name))
+    }
+
+    /// Whether something (a file, a folder, a link) is at `path`.
+    fn exists(&self, d: &Device, path: &str) -> Result<bool, String> {
+        let p = path.trim_end_matches('/');
+        if p.is_empty() {
+            return Ok(true);
+        }
+        let dir = dir_of(p);
+        let name = &p[dir.len().min(p.len())..];
+        Ok(self.list(d, &dir)?.iter().any(|e| e.name == name))
+    }
+
+    /// Everything under the folder `dir` (ending in `/`), each with its
+    /// path relative to `dir` (`sub/a.log`, a folder as `sub/`), a folder
+    /// before what it holds. A link to a folder is listed but not gone into.
+    fn walk(&self, d: &Device, dir: &str) -> Result<Vec<(String, FileEntry)>, String> {
+        let mut out = Vec::new();
+        let mut todo = vec![String::new()];
+        while let Some(rel) = todo.pop() {
+            let entries = self.list(d, &format!("{dir}{rel}"))?;
+            let mut sub = Vec::new();
+            for e in entries {
+                let path = if e.is_dir { format!("{rel}{}/", e.name) } else { format!("{rel}{}", e.name) };
+                if e.is_dir && e.link.is_none() {
+                    sub.push(path.clone());
+                }
+                out.push((path, e));
+            }
+            // Popped from the end: reversed, the first folder is walked first.
+            todo.extend(sub.into_iter().rev());
+        }
+        Ok(out)
+    }
 }
+
+/// [`Remote::download`] that ends with "Cancelled" soon after `stop` is
+/// turned on, leaving `local` as it was (the `.part` file goes).
+pub fn download_until(r: &dyn Remote, d: &Device, remote: &str, local: &Path, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
+    struct StopWriter<'a> {
+        out: &'a mut dyn std::io::Write,
+        stop: &'a AtomicBool,
+    }
+    impl std::io::Write for StopWriter<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.stop.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(std::io::Error::other(CANCELLED));
+            }
+            self.out.write(buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.out.flush()
+        }
+    }
+    if let Some(dir) = local.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let r = log_core::fs_util::write_whole_with(local, |out| r.read_file(d, remote, &mut StopWriter { out, stop }, progress).map_err(std::io::Error::other)).map_err(|e: std::io::Error| e.to_string());
+    if stop.load(std::sync::atomic::Ordering::SeqCst) && r.is_err() { Err(CANCELLED.into()) } else { r }
+}
+
+/// What a transfer stopped by Cancel ends with.
+pub const CANCELLED: &str = "Cancelled";
 
 /// A file's size in bytes and when it last changed (seconds since the
 /// epoch, when known): [`Remote::stat_many`].
@@ -148,6 +267,8 @@ pub enum Follow {
     /// A URL Pattern on the tabs of a Device Browser (as written, without a
     /// scheme): the Browser Console of every tab that matches is the log.
     UrlPattern(String),
+    /// The Logcat of an ADB Device: its buffers and app.
+    Logcat(LogcatSpec),
 }
 
 impl Follow {
@@ -160,14 +281,15 @@ impl Follow {
     /// Console source. It reads while a tab of its Log Space is open, keeps
     /// no older lines to Load more, and has no file to Download.
     pub fn is_stream(&self) -> bool {
-        matches!(self, Follow::Command(_)) || self.is_browser()
+        matches!(self, Follow::Command(_) | Follow::Logcat(_)) || self.is_browser()
     }
 
     /// What it is followed by: the path, the command, the tab's URL or the
-    /// URL Pattern.
+    /// URL Pattern; `logcat` for a Logcat.
     pub fn key(&self) -> &str {
         match self {
             Follow::File(s) | Follow::Command(s) | Follow::Tab(s) | Follow::UrlPattern(s) => s,
+            Follow::Logcat(_) => "logcat",
         }
     }
 }
@@ -180,7 +302,147 @@ pub fn set_remote(r: Arc<dyn Remote>) {
 }
 
 pub fn remote() -> Arc<dyn Remote> {
-    REMOTE.lock().unwrap().get_or_insert_with(|| Arc::new(SshRemote::new()) as Arc<dyn Remote>).clone()
+    REMOTE.lock().unwrap().get_or_insert_with(|| Arc::new(Router::new()) as Arc<dyn Remote>).clone()
+}
+
+/// The app's [`Remote`]: each Device to the one of its Connection Type.
+/// SSH (and Browser, whose tabs are read through its hub) to [`SshRemote`],
+/// ADB to [`AdbRemote`]; Serial and Telnet are not built.
+pub struct Router {
+    ssh: SshRemote,
+    adb: AdbRemote,
+    none: NotBuilt,
+}
+
+impl Router {
+    pub fn new() -> Self {
+        Router { ssh: SshRemote::new(), adb: AdbRemote::new(), none: NotBuilt }
+    }
+
+    pub fn adb(&self) -> &AdbRemote {
+        &self.adb
+    }
+
+    fn of(&self, d: &Device) -> &dyn Remote {
+        match d.kind {
+            Kind::Ssh | Kind::Browser => &self.ssh,
+            Kind::Adb => &self.adb,
+            Kind::Serial | Kind::Telnet => &self.none,
+        }
+    }
+}
+
+impl Default for Router {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A Connection Type not built yet (Serial, Telnet): every call says so.
+struct NotBuilt;
+
+fn not_built(d: &Device) -> String {
+    format!("{} is a {} Device: reading it is not built yet", d.name, d.kind.label())
+}
+
+impl Remote for NotBuilt {
+    fn connect(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) {
+        let _ = events.send(ConnEvent::Failed(not_built(d)));
+    }
+    fn disconnect(&self, _d: &Device) {}
+    fn list(&self, d: &Device, _dir: &str) -> Result<Vec<FileEntry>, String> {
+        Err(not_built(d))
+    }
+    fn mkdir(&self, d: &Device, _path: &str) -> Result<(), String> {
+        Err(not_built(d))
+    }
+    fn delete(&self, d: &Device, _path: &str, _is_dir: bool) -> Result<(), String> {
+        Err(not_built(d))
+    }
+    fn upload(&self, d: &Device, _local: &Path, _remote: &str, _progress: &(dyn Fn(u64, u64) + Sync), _stop: &AtomicBool) -> Result<(), String> {
+        Err(not_built(d))
+    }
+    fn read_file(&self, d: &Device, _remote: &str, _out: &mut dyn std::io::Write, _progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+        Err(not_built(d))
+    }
+    fn shell(&self, d: &Device, _cols: u32, _rows: u32) -> Result<Shell, String> {
+        Err(not_built(d))
+    }
+    fn shell_cwd(&self, _d: &Device, _pid: u32) -> Option<String> {
+        None
+    }
+}
+
+impl Remote for Router {
+    fn connect(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) {
+        self.of(d).connect(d, events)
+    }
+    fn disconnect(&self, d: &Device) {
+        self.of(d).disconnect(d)
+    }
+    fn list(&self, d: &Device, dir: &str) -> Result<Vec<FileEntry>, String> {
+        self.of(d).list(d, dir)
+    }
+    fn mkdir(&self, d: &Device, path: &str) -> Result<(), String> {
+        self.of(d).mkdir(d, path)
+    }
+    fn delete(&self, d: &Device, path: &str, is_dir: bool) -> Result<(), String> {
+        self.of(d).delete(d, path, is_dir)
+    }
+    fn rename(&self, d: &Device, from: &str, to: &str) -> Result<(), String> {
+        self.of(d).rename(d, from, to)
+    }
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
+        self.of(d).upload(d, local, remote, progress, stop)
+    }
+    fn read_file(&self, d: &Device, remote: &str, out: &mut dyn std::io::Write, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+        self.of(d).read_file(d, remote, out, progress)
+    }
+    fn download(&self, d: &Device, remote: &str, local: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+        self.of(d).download(d, remote, local, progress)
+    }
+    fn shell(&self, d: &Device, cols: u32, rows: u32) -> Result<Shell, String> {
+        self.of(d).shell(d, cols, rows)
+    }
+    fn shell_cwd(&self, d: &Device, pid: u32) -> Option<String> {
+        self.of(d).shell_cwd(d, pid)
+    }
+    fn exec(&self, d: &Device, command: &str, stop: &AtomicBool, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
+        self.of(d).exec(d, command, stop, out)
+    }
+    fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
+        self.of(d).follow(d, what, window)
+    }
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
+        self.of(d).follow_from(d, what, window, start)
+    }
+    fn stat_many(&self, d: &Device, paths: &[String]) -> Result<Vec<Option<FileStat>>, String> {
+        self.of(d).stat_many(d, paths)
+    }
+    fn chmod(&self, d: &Device, path: &str, mode: u32) -> Result<(), String> {
+        self.of(d).chmod(d, path, mode)
+    }
+    fn create_file(&self, d: &Device, path: &str) -> Result<(), String> {
+        self.of(d).create_file(d, path)
+    }
+    fn exists(&self, d: &Device, path: &str) -> Result<bool, String> {
+        self.of(d).exists(d, path)
+    }
+    fn walk(&self, d: &Device, dir: &str) -> Result<Vec<(String, FileEntry)>, String> {
+        self.of(d).walk(d, dir)
+    }
+    fn discover(&self) -> Option<mpsc::UnboundedReceiver<Result<Vec<Found>, String>>> {
+        self.adb.discover()
+    }
+    fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        self.of(d).packages(d)
+    }
+    fn lost_signal(&self, d: &Device) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
+        self.of(d).lost_signal(d)
+    }
+    fn adb_info(&self, d: &Device) -> Option<AdbInfo> {
+        self.of(d).adb_info(d)
+    }
 }
 
 /// The files of `dir` that a glob (the last part of `path`) picks.
@@ -209,7 +471,7 @@ mod tests {
 
     #[test]
     fn a_glob_reads_its_newest_files_first() {
-        let e = |n: &str, m: u64| FileEntry { name: n.into(), is_dir: false, size: 1, modified: Some(m) };
+        let e = |n: &str, m: u64| FileEntry { name: n.into(), is_dir: false, size: 1, modified: Some(m), ..Default::default() };
         let v = vec![e("a.log", 1), e("b.log", 3), e("c.txt", 9), e("d.log", 2)];
         assert_eq!(glob_newest("/var/log/*.log", &v, 2), (vec!["b.log".to_string(), "d.log".to_string()], 1));
         assert_eq!(glob_newest("/var/log/*.log", &v, 50).1, 0);

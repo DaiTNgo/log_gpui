@@ -291,7 +291,7 @@ fn look_here(files: &[String], dirs: &[String]) -> Found {
             rd.filter_map(Result::ok)
                 .filter_map(|e| {
                     let m = e.metadata().ok()?;
-                    Some(FileEntry { name: e.file_name().to_string_lossy().into_owned(), is_dir: m.is_dir(), size: m.len(), modified: secs(&m) })
+                    Some(FileEntry { name: e.file_name().to_string_lossy().into_owned(), is_dir: m.is_dir(), size: m.len(), modified: secs(&m), ..Default::default() })
                 })
                 .collect()
         });

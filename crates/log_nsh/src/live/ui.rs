@@ -190,7 +190,7 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
     let device = f.device.clone();
     let remote_file = match &f.what {
         Follow::File(p) => Some(p.clone()),
-        Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) => None,
+        Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) | Follow::Logcat(_) => None,
     };
     // A browser keeps no older lines: what left the Live Window is gone, so there is nothing to Load more or Open in full.
     let browser = f.what.is_browser();
@@ -605,7 +605,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             sep = false;
         }
         // A command's output, or a browser's console lines, held now.
-        Some(Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_)) => {
+        Some(Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) | Follow::Logcat(_)) => {
             out.push(Item {
                 sub: None,
                 label: "Save output as .log…",
@@ -654,6 +654,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             Follow::File(p) => super::held::key_of_path(p),
             Follow::Command(c) => super::command_name(c),
             Follow::Tab(_) | Follow::UrlPattern(_) => super::held::BROWSER_KEY.to_string(),
+            Follow::Logcat(_) => super::held::LOGCAT_KEY.to_string(),
         };
         out.push(Item {
             sub: None,
@@ -687,6 +688,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
                 Follow::File(p) => p.rsplit(['/', '\\']).next().unwrap_or(p).to_string(),
                 Follow::Command(c) => super::command_name(c),
                 Follow::Tab(_) | Follow::UrlPattern(_) => "browser-console".to_string(),
+                Follow::Logcat(_) => super::held::LOGCAT_KEY.to_string(),
             };
             crate::log_format_ui::file_format_items(w, std::path::Path::new(&key))
         }),
@@ -696,7 +698,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
     if let Some(f) = one {
         let (label, is_cmd, is_browser) = (
             f.label.clone(),
-            matches!(f.what, Follow::Command(_)),
+            matches!(f.what, Follow::Command(_) | Follow::Logcat(_)),
             f.what.is_browser(),
         );
         out.push(Item {
@@ -714,6 +716,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
                     Follow::Command(c) => c.clone(),
                     Follow::Tab(url) => url.clone(),
                     Follow::UrlPattern(p) => p.clone(),
+                    Follow::Logcat(spec) => log_core::remote::PresetFields::Logcat { buffers: spec.buffers_arg(), uid: None, lines: 1000 }.first_command().unwrap_or_default(),
                     Follow::File(_) => label.clone(),
                 };
                 let _ = set_clipboard_text(text_.clone());

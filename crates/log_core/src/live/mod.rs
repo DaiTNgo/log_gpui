@@ -12,7 +12,7 @@ pub mod remote;
 pub mod resume;
 pub mod source;
 pub mod splitter;
-mod supervisor;
+pub(crate) mod supervisor;
 
 pub(crate) use buffer::BreakMark;
 pub use browser_console::{BrowserConsoleSource, BrowserFollow, LatestUrl, TabClaims};

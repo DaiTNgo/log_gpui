@@ -4,6 +4,7 @@ use super::*;
 use crate::picker::config_dir;
 use log_core::live::{LineSource, RemoteCommandSource, RemoteFileSource, SourceHandle};
 use log_core::remote::browse;
+use russh_sftp::client::SftpSession;
 use log_core::remote::{ConnectError, Keychain, KnownHosts, RemoteHub, RemoteSession};
 use std::collections::HashMap;
 use std::path::Path;
@@ -39,11 +40,26 @@ fn strip_pid(buf: &mut Vec<u8>, pid: &AtomicU32) -> Option<Vec<u8>> {
     Some(after)
 }
 
+/// How long one Files request (a listing, a rename, a stat) may take on
+/// the shared SFTP session before the session counts as stuck.
+const BROWSE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The SFTP session Files keeps for one Device, and the connection it runs on.
+struct Browse {
+    on: std::sync::Weak<RemoteSession>,
+    sftp: Arc<SftpSession>,
+    /// uid and gid to names, read once from `/etc/passwd` and `/etc/group`.
+    users: Arc<HashMap<u32, String>>,
+    groups: Arc<HashMap<u32, String>>,
+}
+
 /// SSH through log_core's `RemoteHub`: one session per Device, shared by Files and the Shell.
 pub struct SshRemote {
     hub: Arc<RemoteHub>,
     /// Where each connecting Device's questions go (by Server name).
     asks: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ConnEvent>>>>,
+    /// The SFTP session of Files, by Server id: one per Device, not one per request.
+    browse: Mutex<HashMap<String, Browse>>,
 }
 
 impl SshRemote {
@@ -88,7 +104,7 @@ impl SshRemote {
                 let _ = req.reply.send(answer.blocking_recv().unwrap_or(None));
             }
         });
-        SshRemote { hub, asks }
+        SshRemote { hub, asks, browse: Mutex::default() }
     }
 
     fn session(&self, d: &Device) -> Result<Arc<RemoteSession>, String> {
@@ -96,6 +112,74 @@ impl SshRemote {
         let id = d.server_id.clone().ok_or("Not an SSH Device")?;
         self.hub.handle().block_on(self.hub.session_with(&store, &id, false)).map_err(|e| e.message())
     }
+
+    /// The Files SFTP session of `d`, opened when there is none or the
+    /// connection it ran on is gone. `fresh`: whether it was just opened.
+    async fn browse_sftp(&self, id: &str, s: &Arc<RemoteSession>) -> Result<(Arc<SftpSession>, bool), String> {
+        if let Some(b) = self.browse.lock().unwrap().get(id) {
+            if std::ptr::eq(b.on.as_ptr(), Arc::as_ptr(s)) {
+                return Ok((b.sftp.clone(), false));
+            }
+        }
+        let sftp = Arc::new(tokio::time::timeout(BROWSE_TIMEOUT, s.open_sftp()).await.map_err(|_| "Timed out opening SFTP".to_string())??);
+        let read = |path: &'static str| {
+            let sftp = sftp.clone();
+            async move { tokio::time::timeout(Duration::from_secs(3), sftp.read(path)).await.ok().and_then(Result::ok).map(|b| ids_to_names(&String::from_utf8_lossy(&b))).unwrap_or_default() }
+        };
+        let (users, groups) = (Arc::new(read("/etc/passwd").await), Arc::new(read("/etc/group").await));
+        self.browse.lock().unwrap().insert(id.to_string(), Browse { on: Arc::downgrade(s), sftp: sftp.clone(), users, groups });
+        Ok((sftp, true))
+    }
+
+    /// Runs `f` on the Files SFTP session of `d`. A request that fails on a
+    /// session kept from before, which no longer answers, is run once more
+    /// on a new one; a request that takes too long drops the session.
+    fn with_sftp<T, F, Fut>(&self, d: &Device, f: F) -> Result<T, String>
+    where
+        F: Fn(Arc<SftpSession>) -> Fut,
+        Fut: std::future::Future<Output = Result<T, String>>,
+    {
+        let s = self.session(d)?;
+        let id = d.server_id.clone().ok_or("Not an SSH Device")?;
+        self.hub.handle().block_on(async {
+            for _ in 0..2 {
+                let (sftp, fresh) = self.browse_sftp(&id, &s).await?;
+                match tokio::time::timeout(BROWSE_TIMEOUT, f(sftp.clone())).await {
+                    Ok(Ok(v)) => return Ok(v),
+                    Ok(Err(e)) => {
+                        // A refusal (no such file, permission) on a session that still answers is the answer.
+                        if fresh || tokio::time::timeout(Duration::from_secs(5), sftp.canonicalize(".")).await.is_ok_and(|r| r.is_ok()) {
+                            return Err(e);
+                        }
+                        self.browse.lock().unwrap().remove(&id);
+                    }
+                    Err(_) => {
+                        self.browse.lock().unwrap().remove(&id);
+                        return Err(format!("{} did not answer in {} s", d.name, BROWSE_TIMEOUT.as_secs()));
+                    }
+                }
+            }
+            Err(format!("Lost the SFTP session to {}", d.name))
+        })
+    }
+
+    /// The owner and group names `d`'s Server uses, by uid and gid.
+    fn names(&self, d: &Device) -> (Arc<HashMap<u32, String>>, Arc<HashMap<u32, String>>) {
+        let id = d.server_id.clone().unwrap_or_default();
+        self.browse.lock().unwrap().get(&id).map(|b| (b.users.clone(), b.groups.clone())).unwrap_or_default()
+    }
+}
+
+/// `name:x:id:…` lines (`/etc/passwd`, `/etc/group`) as id → name.
+fn ids_to_names(text: &str) -> HashMap<u32, String> {
+    text.lines()
+        .filter_map(|l| {
+            let mut f = l.split(':');
+            let name = f.next()?;
+            let id = f.nth(1)?.parse().ok()?;
+            (!name.is_empty() && !name.starts_with('#')).then(|| (id, name.to_string()))
+        })
+        .collect()
 }
 
 impl Default for SshRemote {
@@ -152,54 +236,102 @@ impl Remote for SshRemote {
 
     fn disconnect(&self, d: &Device) {
         if let Some(id) = &d.server_id {
+            self.browse.lock().unwrap().remove(id);
             self.hub.handle().block_on(self.hub.drop_session(id));
         }
     }
 
     fn list(&self, d: &Device, dir: &str) -> Result<Vec<FileEntry>, String> {
-        let s = self.session(d)?;
-        let dir = dir.to_string();
-        self.hub.handle().block_on(async move {
-            let sftp = s.open_sftp().await?;
-            let v = browse::list_dir(&sftp, &dir).await?;
-            Ok(v.into_iter().map(|e| FileEntry { name: e.name, is_dir: e.is_dir, size: e.size, modified: e.modified }).collect())
-        })
+        let v = self.with_sftp(d, |sftp| {
+            let dir = dir.to_string();
+            async move { browse::list_dir(&sftp, &dir).await }
+        })?;
+        let (users, groups) = self.names(d);
+        let name_of = |names: &HashMap<u32, String>, id: Option<u32>| id.map(|i| names.get(&i).cloned().unwrap_or_else(|| i.to_string()));
+        Ok(v.into_iter()
+            .map(|e| FileEntry {
+                owner: name_of(&users, e.uid),
+                group: name_of(&groups, e.gid),
+                name: e.name,
+                is_dir: e.is_dir,
+                size: e.size,
+                modified: e.modified,
+                perm: e.perm,
+                link: e.link,
+                broken: e.broken,
+            })
+            .collect())
     }
 
     fn mkdir(&self, d: &Device, path: &str) -> Result<(), String> {
-        let s = self.session(d)?;
-        let path = path.to_string();
-        self.hub.handle().block_on(async move {
-            let sftp = s.open_sftp().await?;
-            sftp.create_dir(path).await.map_err(|e| e.to_string())
+        self.with_sftp(d, |sftp| {
+            let path = path.to_string();
+            async move { sftp.create_dir(path).await.map_err(|e| e.to_string()) }
         })
     }
 
     fn delete(&self, d: &Device, path: &str, is_dir: bool) -> Result<(), String> {
-        let s = self.session(d)?;
-        let path = path.to_string();
-        self.hub.handle().block_on(async move {
-            let sftp = s.open_sftp().await?;
-            if is_dir { sftp.remove_dir(path).await } else { sftp.remove_file(path).await }.map_err(|e| e.to_string())
+        self.with_sftp(d, |sftp| {
+            let path = path.trim_end_matches('/').to_string();
+            async move { if is_dir { sftp.remove_dir(path).await } else { sftp.remove_file(path).await }.map_err(|e| e.to_string()) }
         })
     }
 
     /// SFTP rename, after making sure nothing is at `to`: some servers
     /// replace what is there (posix-rename), and a rename never overwrites.
     fn rename(&self, d: &Device, from: &str, to: &str) -> Result<(), String> {
-        let s = self.session(d)?;
-        let (from, to) = (from.to_string(), to.to_string());
-        self.hub.handle().block_on(async move {
-            let sftp = s.open_sftp().await?;
-            // lstat: a link at `to`, even one that leads nowhere, is something there.
-            if sftp.symlink_metadata(to.clone()).await.is_ok() {
-                return Err(format!("{to} already exists"));
+        self.with_sftp(d, |sftp| {
+            let (from, to) = (from.to_string(), to.to_string());
+            async move {
+                // lstat: a link at `to`, even one that leads nowhere, is something there.
+                if sftp.symlink_metadata(to.clone()).await.is_ok() {
+                    return Err(format!("{to} already exists"));
+                }
+                sftp.rename(from, to).await.map_err(|e| e.to_string())
             }
-            sftp.rename(from, to).await.map_err(|e| e.to_string())
         })
     }
 
-    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+    fn chmod(&self, d: &Device, path: &str, mode: u32) -> Result<(), String> {
+        self.with_sftp(d, |sftp| {
+            let path = path.trim_end_matches('/').to_string();
+            async move {
+                let attrs = russh_sftp::protocol::FileAttributes { permissions: Some(mode & 0o7777), ..russh_sftp::protocol::FileAttributes::empty() };
+                sftp.set_metadata(path, attrs).await.map_err(|e| e.to_string())
+            }
+        })
+    }
+
+    fn create_file(&self, d: &Device, path: &str) -> Result<(), String> {
+        use russh_sftp::protocol::OpenFlags;
+        self.with_sftp(d, |sftp| {
+            let path = path.to_string();
+            async move {
+                if sftp.symlink_metadata(path.clone()).await.is_ok() {
+                    return Err(format!("{} already exists", path.rsplit('/').next().unwrap_or(&path)));
+                }
+                let f = sftp.open_with_flags(path, OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE).await.map_err(|e| e.to_string())?;
+                drop(f);
+                Ok(())
+            }
+        })
+    }
+
+    fn home_dir(&self, d: &Device) -> Result<String, String> {
+        self.with_sftp(d, |sftp| async move {
+            let p = sftp.canonicalize(".").await.map_err(|e| e.to_string())?;
+            Ok(if p.ends_with('/') { p } else { format!("{p}/") })
+        })
+    }
+
+    fn exists(&self, d: &Device, path: &str) -> Result<bool, String> {
+        self.with_sftp(d, |sftp| {
+            let path = path.trim_end_matches('/').to_string();
+            async move { Ok(sftp.symlink_metadata(path).await.is_ok()) }
+        })
+    }
+
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
         use std::io::Read;
         use tokio::io::AsyncWriteExt;
         let s = self.session(d)?;
@@ -211,6 +343,13 @@ impl Remote for SshRemote {
             let mut buf = vec![0u8; 256 * 1024];
             let mut done = 0u64;
             loop {
+                if stop.load(Ordering::SeqCst) {
+                    let _ = out.shutdown().await;
+                    drop(out);
+                    // A half-written file is not left behind.
+                    let _ = sftp.remove_file(remote.to_string()).await;
+                    return Err(super::CANCELLED.to_string());
+                }
                 let n = file.read(&mut buf).map_err(|e| e.to_string())?;
                 if n == 0 {
                     break;
@@ -315,6 +454,7 @@ impl Remote for SshRemote {
             }
             .spawn(),
             Follow::Tab(_) | Follow::UrlPattern(_) => return Err(format!("{} is not a browser: a tab's console is read from a Device Browser", d.name)),
+            Follow::Logcat(_) => return Err(format!("{} is not an Android device: a Logcat is read from an ADB Device", d.name)),
             Follow::Command(command) => RemoteCommandSource {
                 hub,
                 servers,

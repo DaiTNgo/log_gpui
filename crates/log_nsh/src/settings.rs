@@ -387,6 +387,76 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                 .child(ui(unit).w(px(UNIT_W)).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())))
         }
         Kind::Theme => crate::theme_ui::control(w),
+        Kind::Folder { default } => view()
+            .flex_row()
+            .items_center()
+            .gap(px(sp::SM))
+            .child(
+                mono(move || {
+                    let v = s.prefs.with(|p| p.choice(key));
+                    SharedString::from(if v.is_empty() { default.to_string() } else { v })
+                })
+                .max_w(px(NUMBER_W * 2.0))
+                .truncate()
+                .text_size(px(font::MONO))
+                .text_color(rgb(pal::FG2.get()))
+                .test_id(&format!("set-{key}-path")),
+            )
+            .child(crate::devices::tab::button("Choose…", &format!("set-{key}-choose"), false, move || {
+                w.root.run(|| {
+                    spawn(async move {
+                        let dialog = nsh_core::file_dialog::OpenDialog::folders().title("Download folder").button_label("Choose");
+                        if let Ok(Some(mut paths)) = nsh_core::element::pick_paths(dialog).await {
+                            if let Some(p) = paths.pop() {
+                                set_value(w, key, p.display().to_string());
+                            }
+                        }
+                    })
+                });
+            })),
+        Kind::Path { default } => {
+            let found = signal(String::new());
+            // What is found now: the program, and a server already running.
+            w.root.run(|| {
+                spawn(async move {
+                    let line = blocking(crate::device::adb::found_line).await.unwrap_or_default();
+                    found.set(line);
+                })
+            });
+            view()
+                .flex_col()
+                .gap(px(sp::XXS))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(sp::SM))
+                        .child(
+                            mono(move || {
+                                let v = s.prefs.with(|p| p.choice(key));
+                                SharedString::from(if v.is_empty() { default.to_string() } else { v })
+                            })
+                            .max_w(px(NUMBER_W * 2.0))
+                            .truncate()
+                            .text_size(px(font::MONO))
+                            .text_color(rgb(pal::FG2.get()))
+                            .test_id(&format!("set-{key}-path")),
+                        )
+                        .child(crate::devices::tab::button("Choose…", &format!("set-{key}-choose"), false, move || {
+                            w.root.run(|| {
+                                spawn(async move {
+                                    let dialog = nsh_core::file_dialog::OpenDialog::files().title("ADB program").button_label("Choose");
+                                    if let Ok(Some(mut paths)) = nsh_core::element::pick_paths(dialog).await {
+                                        if let Some(p) = paths.pop() {
+                                            set_value(w, key, p.display().to_string());
+                                        }
+                                    }
+                                })
+                            });
+                        })),
+                )
+                .child(mono(move || SharedString::from(found.get())).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).test_id(&format!("set-{key}-found")))
+        }
         Kind::Choice { opts, .. } => {
             let mut seg = view().flex_row().p(px(sp::XXS)).rounded(px(radius::MD)).bg(rgb(pal::CHROME.get()));
             for &(id, label) in opts {

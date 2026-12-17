@@ -1,0 +1,186 @@
+## Context
+
+This change is the first half of what `adb-device` described (split on 2026-12-17; the second half is `adb-files`). Decisions 1 to 8 and 13 come from `adb-device`, revised where later decisions changed the ground; 9 to 12 are new, from walking through how a user reads Logcat.
+
+What is there today:
+
+- `device::Kind` has `Ssh`, `Adb`, `Serial`, `Telnet`, `Browser`. Device Settings saves, for ADB, `adb_serial`, `host` and `port` (5555 by default). `Device::address()`, `short()` and `copy_address()` already write an ADB Device as "USB · R58N123ABC" or "192.168.1.20:5555".
+- `Kind::built()` (`device/mod.rs`) is true only for SSH: Add Device greys ADB "not built yet", `devices.add` refuses it (ticket 04).
+- Everything that goes over the network is behind `device::Remote` (`device/remote.rs`); `device::remote()` gives `SshRemote` or, in tests, `FakeRemote`.
+- `RemoteCommandSource` (log_core) reads a command's output over an SSH exec channel with Runs, Generations, Restart, Restart on exit, Pause held at the source, Resume By Time for a preset and `supervise` for reconnecting. It takes a `RemoteHub` and a `ServerStore`: it only knows SSH.
+- The built-in Log Format "logcat" (`formats.rs`) reads `%{TIMESTAMP} %{INT:pid} %{INT:tid} %{LEVEL} %{DATA:module}: %{GREEDY:message}`; Auto-detect knows the threadtime form without a year (placeholder year 1972).
+- A Live Log Space may follow several Devices on one timeline, each with a manual Clock Offset (ADR-0031). The app never sets an offset by itself.
+- Serial, Telnet and Browser Device tabs show one "what to read" panel with Follow (`device-connection`, "Chọn thứ để đọc ở Device không có Device Files"). The this-computer change adds "Follow a browser…" to the Open picker: one step that reuses or makes a Device and follows.
+- Terminal Commands carry the Connection Types they run on (`types = ["adb"]`); a Command Set can be limited to some Devices.
+
+Constraints: cells show only text of the stored line (ADR-0007); the app never adds words to a command the user typed (L28) and never escalates (L9); macOS and a Windows 11 Cloud PC; tests do not need a phone.
+
+## Goals / Non-Goals
+
+**Goals:**
+- From a phone plugged in to its Logcat in a Live Log Space in one step, on macOS, Windows and Linux, over USB, Wi-Fi and with emulators, next to Android Studio without disturbing it.
+- Every state adb reports said in plain words with what to do.
+- Unplugging, Wi-Fi loss and adb server restarts need nothing from the user and lose no line the device still holds.
+- Logcat lines fill TIMESTAMP (with a real year), LEVEL, MODULE (the tag), pid and tid.
+- The Terminal and Terminal Commands work on ADB Devices, with a ready Command Set for the usual Android actions.
+- Testable with `FakeRemote` (UI) and a fake adb server (protocol).
+
+**Non-Goals:**
+- Device Files, Transfers, APK install, Device Shell (`adb-files`).
+- A process name or package column: logcat writes only the ids (ADR-0007). Reading one app by uid covers the need.
+- Shipping an `adb` program: a fixed version fights Android Studio's server (decision 3).
+- An adb server on another machine through an SSH Device (`adb-over-ssh`, later; decision 1 leaves the place for it).
+- Vendor-specific advice (Xiaomi, Huawei, Oppo): collected during the spike, written as words for the error that shows it, mostly in `adb-files` (install).
+- A full Logcat on Android older than 7 (decision 7).
+- Crash events, screenshots, screen recording, `logcat -L`, dropbox, collapsing repeated lines, alerts: tickets for later.
+
+## Decisions
+
+### 1. Talk to the local adb server; run the `adb` program only to start it and to pair
+
+As `adb-device` decision 1, unchanged in substance. The app speaks the protocol the `adb` program speaks to the server (AOSP `packages/modules/adb`: `SERVICES.TXT`, `protocol.txt`): a 4-hex-digit length and a service name, `OKAY` or `FAIL` and a message. Services used here: `host:version`, `host:devices-l`, `host:track-devices-l`, `host:connect:`, `host:transport:<serial>` then `shell,v2,raw:<cmd>`, `shell:`/`exec:` (older devices), `host-serial:<serial>:features`.
+
+Shelling out to `adb` for each call was rejected: a polled device list, a process per call and console windows on Windows, and an `adb` of another version kills Android Studio's server. Our own USB stack was rejected: the server already owns the USB devices and the user's keys.
+
+**New:** the server's address is a value handed to the client (`AdbServer { addr }`), read from `ADB_SERVER_SOCKET`, `ANDROID_ADB_SERVER_PORT`, else `127.0.0.1:5037`. Nothing else in the client assumes it is local, so `adb-over-ssh` can later hand it the local end of an SSH tunnel to another machine's server.
+
+The `adb_client` crate speaks the same protocol; the spike tries it (task 1.3) and it is used if it covers shell v2, `track-devices-l` and pairing without a USB stack. Otherwise the client is ours on tokio's `TcpStream`.
+
+### 2. Finding the `adb` program
+
+As `adb-device` decision 2: the ADB program setting; `$ANDROID_HOME/platform-tools`, `$ANDROID_SDK_ROOT/platform-tools`; the SDK's usual folder per OS; `/opt/homebrew/bin`, `/usr/local/bin` on macOS; then `PATH`. The first that answers `adb version` wins. `CREATE_NO_WINDOW` on Windows. If no server runs and no program is found: "adb was not found. Install Android SDK Platform-Tools, or set Settings › Live & remote › ADB program." If a server runs, no program is needed.
+
+No `adb` is shipped with the app.
+
+### 3. Never disturb another tool's server
+
+As `adb-device` decision 3: use whatever server answers `host:version`, whatever its version; `adb start-server` only when nothing answers; never `adb kill-server`. Before `adb pair`, if the program's version differs from the server's, ask: "Your adb (41) is not the running adb server (40): pairing restarts the server and drops Android Studio's devices. Pair anyway?". Pairing needs platform-tools 30 or newer; an older program is refused there with that reason. No version warning anywhere else.
+
+### 4. Which device is the Device
+
+As `adb-device` decision 4: by `adb_serial`; else the mDNS transport adb found for that serial (Wireless debugging); else `host:port`, after `host:connect` when needed. Reached by address with a serial saved, the app reads `getprop ro.serialno` and refuses another device, naming both. A Device with neither connects only when adb sees exactly one device and says which.
+
+### 5. Connecting and the states adb reports
+
+As `adb-device` decision 5, with one change: **`offline` waits** instead of failing after 30 s. While the Device is in use (its tab open or a source following it) the app waits for the transport to become `device`, saying "The device is offline: unplug it and plug it back, or restart Wireless debugging", as it waits for `unauthorized`. `authorizing` and `connecting` still fail after 30 s: they mean the handshake is stuck. Cancel stops the wait.
+
+| adb state | What the step says | What happens |
+|---|---|---|
+| `device` | — | `Ready` with the round trip of `shell,v2,raw:true` |
+| `unauthorized` | "Allow USB debugging on the device: unlock it and tap Allow" | waits for `device` |
+| `offline` | "The device is offline: unplug it and plug it back, or restart Wireless debugging" | waits for `device` |
+| `authorizing`, `connecting` | "Waiting for the device to answer" | waits 30 s, then Failed |
+| `no permissions` (Linux) | "This computer may not open the device: add a udev rule for it, or add yourself to the plugdev group" | Failed |
+| `recovery`, `sideload`, `bootloader`, `rescue` | "The device is in recovery mode" (etc.) | Failed |
+| not seen | USB: "Not plugged in, or USB debugging is off (Settings › Developer options)", on Windows adding "Windows may need the phone maker's USB driver". Wi-Fi: adb's words, and "Pair it first: Settings › Pair with code…" when it failed to authenticate | Failed |
+
+Steps are shown where the Device is being connected: in the Device tab's panel (decision 11), or on the picker row (decision 9). The status bar reads "Connected · USB · 4 ms" (Wi-Fi, Emulator).
+
+### 6. Losing and finding the device again
+
+As `adb-device` decision 6: one `host:track-devices-l` stream while any ADB Device is in use; a transport that leaves or stops being `device` turns the Device Lost and its sources draw a `Disconnected` Break; when adb shows it as `device` again everything carries on, nothing polled. USB waits as long as the Device is in use; Wi-Fi also sends `host:connect` with the SSH backoff and stops after 5 minutes. The adb server going away turns every ADB Device Lost; after 1 s the app connects again, starting a server only if none came back.
+
+### 7. Logcat: what is run, and how its lines become columns
+
+```
+logcat -v threadtime -v year -v zone -b <buffers> -T <count or time> [--uid=<uid>]
+```
+
+As `adb-device` decision 7 (year and zone; the built-in "logcat" format with `pid`, `tid`, MODULE; `--------- beginning of …` kept as written; Auto-detect learns the year form; buffers main, system, crash by default, events and radio offered; `--uid` with a `--pid` fallback re-run on each new process; Android 6 and older: no year, no app, no Resume By Time), with the clock paragraph revised for ADR-0031:
+
+- **Device's clock.** Times are as the device wrote them. A Live Log Space may hold a Logcat next to a server's log or another phone's Logcat, so the Logcat's Device has a Clock Offset like any Device, 0 by default, set only by the user. On connect the app compares the device's clock with this computer's (`date +%s.%N` against the round trip); when they differ by more than 1 s, Sources shows it next to that Device's offset ("pixel-7's clock is 3 min 12 s behind this computer"), as information. The app never sets the offset from it.
+
+**`-v uid` is not used**: it puts a uid column before the pid and the built-in format would no longer read the lines. The app reads one app by `--uid` instead.
+
+### 8. Logcat is a Remote Command written by a preset; one source for SSH and ADB
+
+As `adb-device` decision 8: `supervise` and `RemoteCommandSource` take a small transport trait (connect or wait, `exec_stream`, `is_closed`, end a run); `SshTransport` wraps what is there unchanged; `AdbTransport` runs over the adb server. `PresetFields::Logcat { buffers, package, lines }` renders the command; first Run `-T <Live Window>`; Resume By Time `-T <seconds>.<nanos>` with the boundary lines dropped; Restart on exit always on. Named `pixel-7:logcat` (`pixel-7:logcat · com.example.shop`), the command in its tooltip. `Follow::Logcat(LogcatSpec { buffers, package })`, saved as `SourceSpec::Logcat { device, buffers, package }`. Edit… changes buffers and app in place with a Break and a new Generation.
+
+### 9. Android devices in the Open picker: one step from plug-in to Logcat
+
+The Open picker gets a part "Android devices", after This computer, shown when the adb server answers or an ADB Device is saved. It lists, live from `host:track-devices-l`, one row per device adb sees: model, how it is reached (USB, Wi-Fi, Emulator), its state in words, the App field (decision 10) and "Follow logcat". A saved ADB Device that adb does not see now is listed greyed, "not plugged in".
+
+"Follow logcat" does, in order:
+1. Use the saved ADB Device whose serial is the device's (by mDNS name too). If none, save one: name from the model in kebab case ("pixel-7"; "pixel-7 2" when taken), serial, no address, Logcat defaults. It is an ordinary ADB Device afterwards.
+2. Connect it, showing the steps under the row. `unauthorized` shows "Allow USB debugging on the phone: unlock it and tap Allow" on the row and continues by itself once allowed.
+3. Follow its Logcat with the buffers of the Device and the app of the row, into the Live Log Space chosen in the picker's target (by default a new one named after the Device; an open Live Log Space may be picked, per ADR-0031).
+
+When adb is not running and no program is found, the part shows one line with the "adb was not found…" sentence and a link to the setting. When adb sees nothing: "adb sees no device. Plug one in with USB debugging on, or pair one over Wi-Fi." The same rows are reachable from the Command Palette ("Follow Android logcat…").
+
+*Why the picker and not only the Devices dock:* the dock lists saved Devices; a phone plugged in for the first time is not one yet. Add Device › Connect with ADB › pick › double click › tick › Follow is six steps; this is one, as Quick Connect and "Follow a browser…" do for their kinds.
+
+### 10. The app is chosen on the Logcat
+
+The App field appears wherever a Logcat is about to be followed or edited: the picker row, the ADB Device tab's Logcat (decision 11), and Edit… of a Logcat in Sources. It is a text field with suggestions: the packages installed on the device (`cmd package list packages -3`, third-party only, then all when typed text matches none), fetched once per connect and on focus after an install. Empty means every app.
+
+Device Settings › Logcat keeps the **default app** and default buffers: what a new Logcat of that Device starts with. Changing the default does not touch Logcats already followed. The default app is also the Device Variable `package`, so the Android Command Set (decision 12) and the user's own commands use the same value; editing either edits both.
+
+### 11. The ADB Device tab before Device Files
+
+Until `adb-files`, a connected ADB Device's tab shows the "what to read" panel that Serial, Telnet and Browser have:
+- **Logcat**: buffers (ticks), App (decision 10), the last few lines it would read, and Follow.
+- **Command**: a command box with recent commands, the last few lines of the chosen one, and Follow, read as a Remote Command (`pixel-7$ dumpsys battery`).
+- The bottom bar: target Log Space and Follow; the connect steps above the panel while connecting; no Open a copy.
+
+`adb-files` replaces this panel with Device Files (with Logcat as its first row) beside a Device Shell.
+
+### 12. Terminal, Terminal Commands and the Android Command Set
+
+- **`!` and Terminal Commands:** `Remote::exec` through `shell,v2,raw:<command>`: stdout and stderr apart, and the exit status. Without shell v2: `shell:`, both mixed, no exit status, and the Terminal says once "pixel-7 (Android 6) gives no exit status". The device's shell is Android's `sh` (mksh, toybox).
+- **Remote Commands over ADB** run through the same source as a Logcat (decision 8), exactly as typed. The SSH check against raising privileges applies, with `su` counted like `sudo`.
+- **Android Command Set.** When the first ADB Device is saved (by Add Device or by decision 9) and no Command Set named "Android" exists, the app writes one into the user's own commands, limited to Connection Type ADB:
+  - `/app-restart`: `am force-stop {package} && monkey -p {package} -c android.intent.category.LAUNCHER 1`
+  - `/app-stop`: `am force-stop {package}`
+  - `/logcat-clear`: `logcat -c` with `ask` (it empties the device's buffers for every reader)
+
+  They are ordinary user commands: editable, deletable, renamable; once deleted the Set is not made again. Not built-in commands, because built-in names cannot be hidden or taken by the user. A command that needs `{package}` on a Device without it says "pixel-7 has no package: set the app in its Logcat settings".
+
+*Why a Command Set and not buttons:* the OpenLog description asked for buttons (clear logcat, restart app); Terminal Commands already are named actions with Shortcuts, chips, MCP and "Run on", so a button would be a second way to do the same.
+
+### 13. One `Remote`, routed by Connection Type
+
+`device::remote()` routes SSH to `SshRemote`, ADB to `AdbRemote`, Serial and Telnet to "not built yet". `Kind::built()` and `Device::supported()` become true for ADB: Add Device no longer greys it. `Remote` gains `discover(kind)` (the devices adb sees, as a stream) and `packages(d)` with defaults. `AdbRemote::list`, `upload`, `read_file`, `shell` answer "comes with Device Files" until `adb-files`.
+
+### 14. Saved data
+
+- `device::Extra` gets `logcat_buffers: Vec<String>` (empty: main, system, crash), `serde(default)`. The default app is the Device Variable `package`.
+- `saved.rs` `SourceSpec::Logcat { device, buffers, package }`.
+- `prefs.rs` `Kind::Path` for ADB program.
+
+## Spike results
+
+Run 2026-12-17 against `adb` 1.0.41 (platform-tools 37.0.0) and an Android 16 (API 36) arm64 emulator, through a Python script speaking the protocol (no cargo build). Recordings: `crates/log_core/src/adb/testdata/` (`index.txt` names each service); sample lines: `crates/log_core/src/parser/testdata/logcat_year_zone.txt`.
+
+- **Replies.** A host service answers `OKAY` + 4-hex length + payload (`host:version` → `0029` = 41), or `FAIL` + 4-hex length + message (`device 'NOPE123' not found`, `unknown host service 'no-such-service'`). `host:transport:<serial>` answers a bare `OKAY`, then the next service is sent on the same socket and answers its own `OKAY`.
+- **`host:devices-l` / `track-devices-l`.** One line per device: serial, padding, state, then `product:` `model:` `device:` `transport_id:`. While a device is `offline` or `authorizing` the line may carry only `transport_id:` (no model). `track-devices-l` sends the whole list on every change, length-prefixed, an empty list as `0000`. An emulator reboot gave: device → offline → (empty) → offline → authorizing → offline → device, with a new `transport_id`. So a device is known by its serial, never by its transport id, and its model is kept from the last line that had it.
+- **features** (Android 16): `shell_v2,cmd,stat_v2,ls_v2,fixed_push_mkdir,apex,abb,fixed_push_symlink_timestamp,abb_exec,remount_shell,track_app,sendrecv_v2,…`.
+- **Shell v2 packets:** `[id u8][len u32 LE][data]`; ids 0 stdin, 1 stdout, 2 stderr, 3 exit (one byte), 4 close stdin, 5 window size. `exit 3` → `03 01000000 03`. Closing stdin is id **4** (sending id 3 is ignored: `cat` never ends). A PTY shell (`shell,v2,pty,…`) starts at size `0 0` until a window size packet. `shell:` (v1) mixes stdout and stderr with no exit status.
+- **Logcat layout** with `-v threadtime -v year -v zone`: `2026-12-17 08:36:07.701 +0700  1251  1918 I TrustedTime: …`. The tag is padded with spaces before ` :` when short (`W HWUI    : Image decoding…`): MODULE must be trimmed. `--------- beginning of main` lines come first. An unknown buffer fails on stderr with exit status 1 (`logcat: Unknown -b buffer 'nope'.`).
+- **`-T <seconds>.<nanos>`** is accepted and returns the lines since that instant (`logcat --help`: `'MM-DD hh:mm:ss.mmm…'`, `'YYYY-MM-DD hh:mm:ss.mmm…'` or `'sssss.mmm…'`). **`--uid=1000`** is accepted. **`date +%s.%N`** gives nanoseconds. `cmd package list packages -U <pkg>` answers `package:<name> uid:<uid>` and also matches longer names starting with it (`com.android.settings.auto_generated_rro_product__`): the exact name must be picked from the answer.
+- **Not checked yet:** Android 7, 10 and 14 (no system images on this machine; they need a download), a USB phone (unauthorized, unplug), `no permissions` on Linux. The client is written to the protocol above and the old-version fallbacks of decision 7 stay as designed until checked.
+- **`adb_client` crate (4.0.1):** synchronous (`std::net::TcpStream`), tracks with `host:track-devices` (not `-l`), shell v2 without window size, and brings its own RSA/bigint stack even without `usb`. Not used: the client is ours on tokio (decision 1).
+- **Vendor ROMs:** none met (emulator only).
+
+## Risks / Trade-offs
+
+- **[Protocol is not a public API]** → stable for a decade; fake-server tests pin it; env-gated tests catch a change.
+- **[`--uid`, `-T <epoch>` not on every Android]** → the spike notes from which version; older ones fall back and say so.
+- **[Wireless debugging changes its port]** → a Device saved by serial is found by mDNS without the port.
+- **[logd drops lines while the device is away]** → the Break says from when it resumed; lines the device no longer holds are gone.
+- **[Device clock jumps back]** → `resume.rs` stops dropping after 1,000 older lines and draws "device clock went back, lines may be repeated".
+- **[Vendor ROMs]** some (Huawei, Honor) log little below a level unless a hidden setting is on; the spike records what can be detected, and the Logcat says it reads few lines rather than guessing why.
+- **[The picker creates Devices]** a user who follows many phones gets many saved Devices → they are named after the model and listed in the dock like any; Delete works.
+- **[Android Command Set appears unasked]** → only once, only when an ADB Device is first saved, and it is the user's to edit or delete.
+- **[Windows Cloud PC]** has no USB phone and often cannot reach a phone's Wi-Fi → until `adb-over-ssh`, ADB there works for devices on its network or with `ADB_SERVER_SOCKET` set by hand.
+
+## Migration Plan
+
+- `devices.json`: new fields default to empty; an ADB Device saved before connects with what it has.
+- `RemoteCommandSource` and `supervise` change their inputs, not their behaviour: the SSH tests pass unchanged before ADB uses them (task 3.1).
+- Rollback: remove the change; ADB greys again; a Log Space with a Logcat opens without it.
+- Archive before `adb-files`: both add requirements to `adb-device` and modify `device-connection`'s "Device ADB".
+
+## Open Questions
+
+- Should "Android devices" also list devices adb sees in the Devices dock itself (unsaved, greyed), or is the picker enough?
+- Is a Logcat of several apps worth it? `--uid` takes a list.

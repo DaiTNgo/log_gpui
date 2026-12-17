@@ -579,7 +579,7 @@ mod tests {
     #[test]
     fn cells_show_their_text_whether_or_not_it_is_in_the_line() {
         // A Log Format with fields: every cell a stretch of the line.
-        let format = log_core::log_format::LogFormat { id: "api".into(), name: "api".into(), template: "%{TIMESTAMP:timestamp} %{LEVEL:level} %{INT:pid} %{NOTSPACE:module} %{GREEDY:message}".into(), globs: Vec::new() };
+        let format = log_core::log_format::LogFormat { id: "api".into(), name: "api".into(), template: "%{TIMESTAMP:timestamp} %{LEVEL:level} %{INT:pid} %{NOTSPACE:module} %{GREEDY:message}".into(), globs: Vec::new(), telemetry: None };
         let g = tempfile_path::Guard::new("2026-12-08 10:00:01.000 INFO 42 checkout api one\n");
         let e = crate::formats::parsed_as(&g.path, Some(&format)).unwrap().entry(0).unwrap();
         let r = ParsedRow::of(&e, Arc::from("api.log"));

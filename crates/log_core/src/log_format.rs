@@ -39,6 +39,12 @@ const TIMESTAMP_RE: &str = concat!(
     r"|[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2})"
 );
 
+/// The built-in "logcat" format (log_nsh `formats.rs`): `logcat -v
+/// threadtime`, with or without `-v year -v zone`. A short tag is padded with
+/// spaces before its colon (`W HWUI    : …`): MODULE is read without them.
+pub const LOGCAT_TEMPLATE: &str =
+    r"%{TIMESTAMP:timestamp} %{INT:pid} %{INT:tid} %{LEVEL:level} (?<module>[^:]*[^\s:])%{DATA}: %{GREEDY:message}";
+
 /// Most memory a compiled template may take.
 const SIZE_LIMIT: usize = 2 << 20;
 
@@ -50,6 +56,9 @@ pub struct LogFormat {
     /// File name globs (`access*.log`) the format applies to on its own.
     #[serde(default)]
     pub globs: Vec<String>,
+    /// How its lines are read as telemetry (spans, log records), if at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<crate::telemetry::TelemetrySpec>,
 }
 
 /// Why a template cannot be used, and which part of it is wrong.
@@ -394,7 +403,7 @@ impl LogFormatStore {
     /// Add a format; returns its id.
     pub fn add(&mut self, name: &str, template: &str, globs: Vec<String>) -> String {
         let id = self.fresh_id();
-        self.formats.push(LogFormat { id: id.clone(), name: name.trim().to_string(), template: template.to_string(), globs });
+        self.formats.push(LogFormat { id: id.clone(), name: name.trim().to_string(), template: template.to_string(), globs, telemetry: None });
         id
     }
 
@@ -473,7 +482,7 @@ mod alone_format_tests {
     use super::*;
 
     fn lib() -> Vec<LogFormat> {
-        let f = |id: &str| LogFormat { id: id.into(), name: id.into(), template: "%{TIMESTAMP:timestamp} %{GREEDY:message}".into(), globs: vec![format!("{id}*.log")] };
+        let f = |id: &str| LogFormat { id: id.into(), name: id.into(), template: "%{TIMESTAMP:timestamp} %{GREEDY:message}".into(), globs: vec![format!("{id}*.log")], telemetry: None };
         vec![f("api"), f("worker")]
     }
 
@@ -508,5 +517,44 @@ mod alone_format_tests {
         let gone = FormatChoice::Format("gone".into());
         assert_eq!(name(alone_format(&lib, Some(&gone), Some(&lib[0]))), Some("api"));
         assert_eq!(alone_format(&lib, Some(&gone), None), None);
+    }
+}
+
+#[cfg(test)]
+mod logcat_template_tests {
+    use super::*;
+
+    /// The built-in logcat format reads lines recorded on an Android 16
+    /// emulator (`logcat -v threadtime -v year -v zone`), and the old form.
+    #[test]
+    fn logcat_template_reads_device_lines() {
+        let f = compile_template(LOGCAT_TEMPLATE).unwrap();
+        let field = |line: &str, name: &str| f.read(line).map(|m| line[m[name].clone()].to_string());
+        let sample = include_str!("parser/testdata/logcat_year_zone.txt");
+        let mut read = 0;
+        for line in sample.lines() {
+            if line.starts_with("---------") {
+                assert!(f.read(line).is_none(), "{line}");
+                continue;
+            }
+            let m = f.read(line).unwrap_or_else(|| panic!("not read: {line}"));
+            let module = &line[m["module"].clone()];
+            assert_eq!(module, module.trim(), "{line}");
+            read += 1;
+        }
+        assert!(read > 30);
+        let hwui = "2026-12-17 08:36:07.717 +0700  1231  1273 W HWUI    : Image decoding logging dropped!";
+        assert_eq!(field(hwui, "timestamp").unwrap(), "2026-12-17 08:36:07.717 +0700");
+        assert_eq!(field(hwui, "pid").unwrap(), "1231");
+        assert_eq!(field(hwui, "tid").unwrap(), "1273");
+        assert_eq!(field(hwui, "level").unwrap(), "W");
+        assert_eq!(field(hwui, "module").unwrap(), "HWUI");
+        assert_eq!(field(hwui, "message").unwrap(), "Image decoding logging dropped!");
+        let colon = "2026-12-17 08:36:07.891 +0700   626  2107 I Telecom : PhoneAccountRegistrar: Modify account";
+        assert_eq!(field(colon, "module").unwrap(), "Telecom");
+        assert_eq!(field(colon, "message").unwrap(), "PhoneAccountRegistrar: Modify account");
+        let old = "09-05 12:34:56.789  1234  5678 E AndroidRuntime: FATAL EXCEPTION: main";
+        assert_eq!(field(old, "module").unwrap(), "AndroidRuntime");
+        assert_eq!(field(old, "message").unwrap(), "FATAL EXCEPTION: main");
     }
 }

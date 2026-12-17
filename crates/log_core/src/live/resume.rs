@@ -43,15 +43,36 @@ fn precision(preset: &PresetFields) -> Precision {
     match preset {
         PresetFields::Journal { .. } => Precision::Second,
         PresetFields::Docker { .. } | PresetFields::Kube { .. } => Precision::Nano,
+        // logcat writes milliseconds and takes `-T <seconds>.<millis>`.
+        PresetFields::Logcat { .. } => Precision::Nano,
     }
 }
 
 /// The time at the start of a line of this preset's output, if it has one:
 /// `2026-10-19T10:02:03.123456+0700` (journalctl `short-iso-precise`) or
 /// `2026-10-19T03:02:03.123456789Z` (Docker and kubectl `--timestamps`).
-pub(crate) fn parse_timestamp(_preset: &PresetFields, line: &str) -> Option<Timestamp> {
+pub(crate) fn parse_timestamp(preset: &PresetFields, line: &str) -> Option<Timestamp> {
+    if let PresetFields::Logcat { .. } = preset {
+        return parse_logcat(line);
+    }
     let token = line.split_whitespace().next()?;
     parse_rfc3339(token)
+}
+
+/// `2026-12-17 08:36:07.701 +0700  1251  1918 I Tag: …` (`logcat -v
+/// threadtime -v year -v zone`): the first three tokens.
+fn parse_logcat(line: &str) -> Option<Timestamp> {
+    use chrono::{DateTime, Timelike};
+    let mut parts = line.split_whitespace();
+    let (date, time, zone) = (parts.next()?, parts.next()?, parts.next()?);
+    let text = format!("{date} {time} {zone}");
+    let dt = DateTime::parse_from_str(&text, "%Y-%m-%d %H:%M:%S%.f %z").ok()?;
+    let nanosecond = i128::from(dt.nanosecond());
+    Some(Timestamp {
+        nanos: i128::from(dt.timestamp()) * 1_000_000_000 + nanosecond,
+        text,
+        seconds_of_day: dt.num_seconds_from_midnight(),
+    })
 }
 
 fn parse_rfc3339(token: &str) -> Option<Timestamp> {
@@ -188,9 +209,12 @@ impl ResumePoint {
             return None;
         }
         let last = self.last.as_ref()?;
-        let since = match precision(&self.preset) {
-            Precision::Second => format!("@{}", last.epoch_seconds()),
-            Precision::Nano => last.text.clone(),
+        let since = match (&self.preset, precision(&self.preset)) {
+            (PresetFields::Logcat { .. }, _) => {
+                format!("{}.{:03}", last.epoch_seconds(), last.nanos.rem_euclid(1_000_000_000) / 1_000_000)
+            }
+            (_, Precision::Second) => format!("@{}", last.epoch_seconds()),
+            (_, Precision::Nano) => last.text.clone(),
         };
         Some(self.preset.render(&Start::Since(since)))
     }
@@ -331,6 +355,44 @@ mod tests {
         assert_eq!(rp.filter(Stream::Stdout, same), Verdict::Drop);
         // A third copy is new output.
         assert_eq!(rp.filter(Stream::Stdout, same), Verdict::Keep);
+    }
+
+    fn logcat_preset() -> PresetFields {
+        PresetFields::Logcat { buffers: "main,system,crash".into(), uid: None, lines: 100 }
+    }
+
+    #[test]
+    fn logcat_lines_resume_from_the_last_time() {
+        let sample = include_str!("../parser/testdata/logcat_year_zone.txt");
+        let lines: Vec<&str> = sample.lines().collect();
+        let mut rp = ResumePoint::new(logcat_preset());
+        // `--------- beginning of main` has no time: it is not a mark.
+        assert!(parse_timestamp(&rp.preset, lines[0]).is_none());
+        for l in &lines {
+            rp.record(Stream::Stdout, l);
+        }
+        let last = lines.iter().rev().find_map(|l| parse_logcat(l)).unwrap();
+        let cmd = rp.command().unwrap();
+        let since = format!("{}.{:03}", last.epoch_seconds(), last.nanos.rem_euclid(1_000_000_000) / 1_000_000);
+        assert_eq!(cmd, format!("logcat -v threadtime -v year -v zone -b main,system,crash -T {since}"));
+        // logcat sends the lines of that millisecond again: they are dropped,
+        // a newer one is kept.
+        rp.begin_resume();
+        let same: Vec<&&str> = lines.iter().filter(|l| parse_logcat(l).is_some_and(|t| t.nanos == last.nanos)).collect();
+        assert!(!same.is_empty());
+        for l in same {
+            assert_eq!(rp.filter(Stream::Stdout, l), Verdict::Drop, "{l}");
+        }
+        assert_eq!(rp.filter(Stream::Stdout, "2099-01-01 00:00:00.000 +0700  1  1 I X: new"), Verdict::Keep);
+    }
+
+    #[test]
+    fn logcat_time_with_its_zone() {
+        let t = parse_logcat("2026-12-17 08:36:07.701 +0700  1251  1918 I TrustedTime: x").unwrap();
+        let utc = parse_rfc3339("2026-12-17T01:36:07.701Z").unwrap();
+        assert_eq!(t.nanos, utc.nanos);
+        assert_eq!(t.seconds_of_day, 8 * 3600 + 36 * 60 + 7);
+        assert!(parse_logcat("12-17 08:36:07.701  1251  1918 I X: no year").is_none());
     }
 
     #[test]

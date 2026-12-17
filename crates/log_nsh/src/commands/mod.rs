@@ -10,6 +10,7 @@
 //! written to its file at once ([`store`]) and taken back with ⌘Z (the files
 //! as they were, [`restore`]). The Terminal reads the files again.
 
+pub mod android;
 pub mod dock;
 pub mod engine;
 pub mod model;

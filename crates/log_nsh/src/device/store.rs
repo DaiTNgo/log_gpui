@@ -89,6 +89,7 @@ impl Store {
             d.browser_path = e.browser_path.clone();
             d.agents = e.agents;
             d.variables = e.variables.clone();
+            d.logcat_buffers = e.logcat_buffers.clone();
             out.push(d);
         }
         out.sort_by_key(|d| d.name.to_lowercase());
@@ -155,6 +156,7 @@ impl Store {
                 browser_path: d.browser_path.clone(),
                 agents: d.agents,
                 variables: d.variables.clone(),
+                logcat_buffers: d.logcat_buffers.clone(),
             });
         }
         self.save()

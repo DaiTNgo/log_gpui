@@ -1602,7 +1602,7 @@ mod tests {
     }
 
     fn lib() -> Vec<LogFormat> {
-        let f = |id: &str, name: &str, template: &str, glob: &str| LogFormat { id: id.into(), name: name.into(), template: template.into(), globs: vec![glob.into()] };
+        let f = |id: &str, name: &str, template: &str, glob: &str| LogFormat { id: id.into(), name: name.into(), template: template.into(), globs: vec![glob.into()], telemetry: None };
         vec![
             f("api", "api", "%{TIMESTAMP:timestamp} %{LEVEL:level} %{INT:pid} %{NOTSPACE:module} %{GREEDY:message}", "api*.log"),
             f("worker", "worker", "%{TIMESTAMP:timestamp} [%{DATA:thread}] %{LEVEL:level} %{GREEDY:message}", "worker*.log"),

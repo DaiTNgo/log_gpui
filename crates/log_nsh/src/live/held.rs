@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 
 /// The `format_key` of every Browser Console source.
 pub const BROWSER_KEY: &str = "browser-console";
+/// The key every Logcat's Log Format is kept by: the built-in "logcat"
+/// format's glob (`logcat*`) picks it on its own.
+pub const LOGCAT_KEY: &str = "logcat";
 
 /// The `format_key` of a followed file at `path` on a Device: its name.
 pub fn key_of_path(path: &str) -> String {
@@ -249,6 +252,7 @@ impl LiveFile {
             Follow::Command(c) => super::command_name(c),
             // One key for every browser source: a Log Format chosen for one is for all.
             Follow::Tab(_) | Follow::UrlPattern(_) => BROWSER_KEY.to_string(),
+            Follow::Logcat(_) => LOGCAT_KEY.to_string(),
         }
     }
 
@@ -284,6 +288,7 @@ impl LiveFile {
             Follow::Command(c) => format!("{}$ {c}", self.device),
             Follow::Tab(url) => format!("{} › {}", self.device, crate::device::browser_url::host_path(url)),
             Follow::UrlPattern(p) => format!("{} › {}", self.device, crate::device::browser_url::pattern_text(p)),
+            Follow::Logcat(spec) => spec.name(&self.device),
         }
     }
 

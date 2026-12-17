@@ -15,7 +15,7 @@ use super::source::{
     SourceHandle, SourceStatus, remote_channels,
 };
 use super::splitter::LineSplitter;
-use super::supervisor::{Served, Supervised, supervise, wait_for_command};
+use super::supervisor::{Served, SshConnector, Supervised, supervise, wait_for_command};
 use crate::remote::browse::{dirname, join};
 use crate::remote::compress::{AsyncBridge, decoder};
 use crate::remote::rotated::{RotatedFile, list_rotated};
@@ -311,7 +311,7 @@ impl RemoteFileSource {
             events: &events,
             commands: &commands,
         };
-        supervise(&self.hub, &self.servers, &events, &mut live).await;
+        supervise(&SshConnector { hub: &self.hub, servers: &self.servers }, &events, &mut live).await;
     }
 
     /// What an error that ends serving means. Callers look at `Missing`
@@ -785,7 +785,7 @@ struct FileLive<'a> {
     commands: &'a Inbox,
 }
 
-impl Supervised for FileLive<'_> {
+impl Supervised<RemoteSession> for FileLive<'_> {
     fn server_id(&self) -> &str {
         &self.src.server_id
     }

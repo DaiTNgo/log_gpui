@@ -37,6 +37,9 @@ pub enum ConnectError {
     AgentRejected { server_name: String, detail: String },
     Network(String),
     Other(String),
+    /// Cannot go on until the user acts (an ADB device in recovery, no adb
+    /// to be found): not tried again by itself.
+    Stopped(String),
 }
 
 impl ConnectError {
@@ -49,7 +52,7 @@ impl ConnectError {
             ConnectError::SignInRequired { server_name, .. } => format!("Sign-in required: {server_name}"),
             ConnectError::AgentUnavailable { path, .. } => format!("ssh-agent not available at {path}"),
             ConnectError::AgentRejected { detail, .. } => format!("Authentication failed: {detail}"),
-            ConnectError::Network(e) | ConnectError::Other(e) => e.clone(),
+            ConnectError::Network(e) | ConnectError::Other(e) | ConnectError::Stopped(e) => e.clone(),
         }
     }
 }

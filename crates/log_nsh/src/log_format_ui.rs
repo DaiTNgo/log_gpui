@@ -441,6 +441,7 @@ fn live_key(f: &crate::live::FileInfo) -> String {
         Follow::File(p) => crate::live::held::key_of_path(p),
         Follow::Command(c) => crate::live::command_name(c),
         Follow::Tab(_) | Follow::UrlPattern(_) => crate::live::held::BROWSER_KEY.to_string(),
+        Follow::Logcat(_) => crate::live::held::LOGCAT_KEY.to_string(),
     }
 }
 
@@ -728,7 +729,7 @@ pub fn save(w: Ws, page: &str) -> bool {
     w.fmt.note.set(String::new());
     let before = files_to_read(w, &d);
     let files = count_files(w, &d);
-    let id = match formats::save(LogFormat { id: d.id.clone(), name: name.clone(), template: d.template.clone(), globs: formats::globs_of(&d.globs) }) {
+    let id = match formats::save(LogFormat { id: d.id.clone(), name: name.clone(), template: d.template.clone(), globs: formats::globs_of(&d.globs), telemetry: formats::library().into_iter().find(|f| f.id == d.id).and_then(|f| f.telemetry) }) {
         Ok(id) => id,
         Err(e) => {
             w.say(format!("Could not save {name}: {e}"));

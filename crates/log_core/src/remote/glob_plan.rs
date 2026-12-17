@@ -167,11 +167,11 @@ mod tests {
     }
 
     fn file(name: &str, modified: u64) -> DirEntry {
-        DirEntry { name: name.into(), is_dir: false, size: 10, modified: Some(modified) }
+        DirEntry { name: name.into(), is_dir: false, size: 10, modified: Some(modified), ..Default::default() }
     }
 
     fn dir(name: &str) -> DirEntry {
-        DirEntry { name: name.into(), is_dir: true, size: 0, modified: Some(1) }
+        DirEntry { name: name.into(), is_dir: true, size: 0, modified: Some(1), ..Default::default() }
     }
 
     fn path(name: &str) -> String {
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn empty_files_are_added() {
-        let entries = [DirEntry { name: "new.log".into(), is_dir: false, size: 0, modified: Some(1) }];
+        let entries = [DirEntry { name: "new.log".into(), is_dir: false, size: 0, modified: Some(1), ..Default::default() }];
         assert_eq!(Env::new().plan(&glob("*.log"), &[], &entries, 50).add, [path("new.log")]);
     }
 
@@ -391,7 +391,7 @@ mod tests {
     fn another_folder_removes_every_file_and_adds_the_new_folders_matches() {
         let mut new = glob("*.log");
         new.dir = "/var/log/app2".into();
-        let entries = [DirEntry { name: "x.log".into(), is_dir: false, size: 1, modified: Some(1) }];
+        let entries = [DirEntry { name: "x.log".into(), is_dir: false, size: 1, modified: Some(1), ..Default::default() }];
         let files = [space_file("a.log", true, false)];
         let plan = edit_plan(&glob("*.log"), &new, &["a.log"], &files, &entries, 50);
         assert_eq!(names(&plan.remove), ["a.log"]);

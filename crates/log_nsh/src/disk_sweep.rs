@@ -29,7 +29,7 @@ pub fn kept(spaces: &[SpaceEntry]) -> HashSet<PathBuf> {
             // A plain path into the Device copies folder counts too.
             SourceSpec::Local(p) => drop(keep.insert(p.clone())),
             SourceSpec::RemoteCopy { data_path, .. } => drop(keep.insert(data_path.clone())),
-            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => {}
+            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } | SourceSpec::Logcat { .. } => {}
         }
     }
     keep
