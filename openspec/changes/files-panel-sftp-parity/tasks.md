@@ -68,7 +68,7 @@
 - [x] 7c.1 Menu chuột phải mở tại con trỏ (⋯ vẫn mở dưới nút); mục mặc định đứng đầu và in đậm
 - [x] 7c.2 Chuột phải chỗ trống: menu của thư mục đang xem (New folder, New file, Upload here…, Refresh, Copy path, Open in Shell); click chỗ trống bỏ chọn
 - [x] 7c.3 Rename, New folder, New file sửa ngay trên dòng; Enter lưu, Esc huỷ, click ra ngoài lưu Rename và huỷ New; lỗi trùng tên dưới ô; bỏ ô tên phía trên danh sách
-- [x] 7c.4 Delete?, trùng tên, Permissions thành dialog nổi giữa panel Files (Enter = nút chính, Esc = Cancel), Shell vẫn dùng được; hộp trùng tên ghi size và giờ sửa của hai bản
+- [x] 7c.4 Delete?, trùng tên, Permissions (bỏ ở 7d.1) thành dialog nổi giữa panel Files (Enter = nút chính, Esc = Cancel), Shell vẫn dùng được; hộp trùng tên ghi size và giờ sửa của hai bản
 - [x] 7c.5 Back/Forward theo Device (Alt+←/→, ⌘[ ⌘]); lên thư mục cha, Back, Forward thì chọn và cuộn tới thư mục vừa rời
 - [x] 7c.6 Ô đường dẫn: breadcrumb khi không focus, ⌘L hoặc click để sửa; chỉ list khi Enter; gợi ý thư mục con và Tab hoàn tất; glob vẫn làm mờ ngay
 - [x] 7c.7 Phím: type-ahead, F5/⌘R, Home/End, PageUp/PageDown, Alt+↑; Ctrl/⌘+Space thay Space; Backspace lên thư mục cha chỉ trên Windows và Linux
@@ -76,8 +76,21 @@
 - [x] 7c.9 Double-click và Enter trên file là Open a copy (không Follow); mục in đậm đầu menu file là Open a copy; sửa test của 7b.2
 - [x] 7c.10 "Follow logs in it (*.log)" thay "Pick every log in it" trong menu thư mục
 - [x] 7c.11 Download nhanh trùng tên đặt `app (1).log`; Retry cho dòng Failed (chỉ file lỗi); "Show in Finder/Explorer" cho download đã xong
-- [x] 7c.12 Permissions đệ quy: thư mục nhận đúng mode, file bỏ execute trừ file vốn chạy được; ghi chú trong hộp
+- [x] 7c.12 (bỏ ở 7d.1) Permissions đệ quy: thư mục nhận đúng mode, file bỏ execute trừ file vốn chạy được; ghi chú trong hộp
 - [x] 7c.13 Tests: menu chỗ trống, sửa trên dòng (Enter, Esc, trùng tên), Back và chọn thư mục vừa rời, Enter mới list, type-ahead, Backspace trên Mac, sort giảm dần, double-click file mở Open a copy, tên `app (1).log`, Retry chỉ file lỗi, chmod đệ quy kiểu X
+
+## 7d. Sau UX review lần hai
+
+- [x] 7d.1 Bỏ hộp Permissions… (mục menu, dialog, `xfer::chmod`, `deep_mode`, `parse_octal`); cột Permissions vẫn giữ; `Remote::chmod` giữ cho Edit…
+- [x] 7d.2 Upload và Download trên toolbar có icon kèm chữ
+- [x] 7d.3 ⌥Space trên Mac thêm hoặc bỏ dòng (bên cạnh ⌘Space)
+- [x] 7d.4 PageUp/PageDown đi số dòng danh sách đang hiện, trừ một (chiều cao từ `on_layout`)
+- [x] 7d.5 Setting "Follow from Files": Live Log Space mới, hoặc Live Log Space mới nhất đang mở của Device; áp cho Follow và "Follow logs in it"
+- [x] 7d.6 Hộp trùng tên: Keep both là nút chính (Enter), Overwrite phải bấm chuột
+- [x] 7d.7 Nút × trên từng dòng Transfers (dòng đang chạy thì huỷ rồi bỏ); không có Pause
+- [x] 7d.8 Setting "Files copied at once" (1 tới 8, mặc định 4) thay hằng số 4
+- [x] 7d.9 Tests: chữ trên toolbar, ⌥Space, Follow vào Log Space đang mở, Enter = Keep both, × trên dòng chờ và dòng xong, 3 file cùng lúc
+- [x] 7d.10 Không layout shift: ô Filter mở trong dòng đường dẫn; Deleting… và Waiting for *.log nằm trong dòng gợi ý cao cố định; test đo vị trí danh sách
 
 ## 8. Drag out to Finder/Explorer (depends on nsh)
 

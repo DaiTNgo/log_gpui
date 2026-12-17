@@ -1,43 +1,44 @@
 # Device Files: UX từng phần để review
 
-Mô tả hành vi **đang có trong code** (`crates/log_nsh/src/devices/files.rs`, `mod.rs`, `xfer.rs`) sau change `files-panel-sftp-parity`. Mỗi phần có sơ đồ và mục **Cần bạn xem**: những chỗ tôi tự quyết, hoặc chưa chắc là đúng ý bạn.
+Mô tả hành vi **đang có trong code** (`crates/log_nsh/src/devices/files.rs`, `mod.rs`, `xfer.rs`) sau change `files-panel-sftp-parity`, tính tới nhóm 7d (review lần hai), cùng Edit… của change `files-edit-in-editor`. Mỗi phần có sơ đồ, mục **Đã chốt** ghi các câu hỏi của lần review trước đã được trả lời thế nào, và mục **Còn mở** cho những gì chưa quyết.
 
-> **Đã chốt (2026-12-17):** các đề xuất trả lời phần "Cần bạn xem" đã được ghi vào change này: proposal mục C, design Decision 13, specs, và tasks nhóm 7c. Tree (phần 13) chưa làm.
-
-Danh sách hiện vẫn **phẳng** (một thư mục mỗi lần), chưa phải tree mở tại chỗ. Phần 13 ghi lại cách tree sẽ hoạt động nếu thêm sau.
+Danh sách vẫn **phẳng** (mỗi lần một thư mục), chưa phải tree mở tại chỗ. Phần 13 ghi lại cách tree sẽ hoạt động nếu sau này thêm.
 
 ---
 
 ## 1. Bố cục panel
 
-Từ trên xuống. Các hộp ở giữa chỉ hiện khi cần, và đẩy danh sách xuống.
+Từ trên xuống:
 
 ```mermaid
 flowchart TB
-    TB["Toolbar: Upload · Download · New folder · New file · Delete | Open in Shell · Follow Shell folder · Refresh"]
-    PR["Path row: Up · Home · ô đường dẫn · Filter toggle"]
-    HINT["Một dòng gợi ý: ô đường dẫn làm gì, hoặc glob đang làm gì"]
-    BOX["Hộp tạm thời, mỗi lúc thường chỉ một: New folder · New file · Rename · Delete? · Deleting… · Name taken · Permissions"]
-    FIL["Filter row, khi bật"]
+    TB["Toolbar: Upload và Download có chữ · icon New folder, New file, Delete | Open in Shell · Follow Shell folder · Refresh"]
+    PR["Path row: Back · Forward · Up · Home · breadcrumb hoặc ô đường dẫn · 🔍, hoặc ô Filter ngay tại chỗ"]
+    HINT["Một dòng cao cố định: Deleting… N/M · Stop, hoặc Waiting for *.log in … · Cancel, nếu không thì gợi ý"]
     HEAD["Header: Name · Permissions · Owner · Size · Modified · Columns"]
-    LIST["Danh sách các dòng: thả file từ máy vào đây để upload"]
+    LIST["Danh sách: thả file từ máy vào đây để upload; dòng đang đổi tên hoặc tạo mới là một ô chữ"]
     SEL["Thanh chọn: N selected · Clear | Open a copy · Follow N files"]
-    TB --> PR --> HINT --> BOX --> FIL --> HEAD --> LIST --> SEL
+    TB --> PR --> HINT --> HEAD --> LIST --> SEL
 ```
 
-Cạnh Files còn có panel **Transfers** (nút ở footer của dock, có chấm khi đang chạy, và chip "↑↓ N transfers" trên status bar khi Transfers không hiện).
+Delete? và trùng tên là **dialog nổi giữa panel Files** (phần 11). Chúng không đẩy danh sách xuống.
 
-**Cần bạn xem**
-- Hộp hỏi (Delete, trùng tên, Permissions) nằm trong panel, không phải dialog nổi. Ưu: không che Shell. Nhược: làm danh sách nhảy xuống. Bạn muốn giữ, hay dùng dialog nổi như MobaXterm?
-- Toolbar chỉ có icon (tooltip ghi tên). Có cần chữ cho Upload và Download không?
+Cạnh Files có panel **Transfers**: mở bằng nút ở footer của dock, nút có chấm khi đang chạy. Khi Transfers không hiện, status bar có chip "↑↓ N transfers".
+
+**Đã chốt**
+- Hộp hỏi thành dialog nổi; Shell bên cạnh vẫn dùng được.
+- Ô tên phía trên danh sách đã bỏ: Rename, New folder và New file sửa ngay trên dòng.
+- Upload và Download có icon kèm chữ; các nút khác vẫn là icon có tooltip.
+- Không có dòng nào chèn vào phía trên danh sách: ô Filter mở trong dòng đường dẫn, còn Deleting… và Waiting for *.log hiện trong dòng gợi ý cao cố định. Danh sách không nhảy (có test đo vị trí).
+- Giữ hai ô riêng: ô đường dẫn (glob, để chọn file đọc) và ô Filter (để tìm bằng mắt).
 
 ---
 
 ## 2. Selection và con trỏ dòng
 
-Hai thứ tách nhau:
-- **Selection** (nền màu nhấn): những dòng mà lệnh sẽ nhắm tới, file lẫn thư mục.
-- **Con trỏ dòng** (viền trái): dòng mà bàn phím đang đứng.
+Ba thứ tách nhau:
+- **Selection** (nền màu nhấn): những dòng mà lệnh sẽ nhắm tới, gồm cả file lẫn thư mục.
+- **Con trỏ dòng** (viền trái): dòng mà bàn phím đang đứng. Danh sách tự cuộn tới con trỏ khi nó đổi.
 - **Anchor**: điểm bắt đầu của Shift-click và Shift+↑↓.
 
 ```mermaid
@@ -47,104 +48,161 @@ stateDiagram-v2
     state "Chọn nhiều dòng" as Many
 
     [*] --> NoSel
-    NoSel --> One: click, hoặc ↑↓
-    One --> One: click dòng khác, hoặc ↑↓
+    NoSel --> One: click, ↑↓, Home, End, gõ chữ
+    One --> One: click dòng khác, ↑↓, gõ chữ
     One --> Many: Cmd-click, Shift-click, Shift+↑↓, ⌘A
     Many --> One: click không phím bổ trợ
-    Many --> Many: Cmd-click, Space
+    Many --> Many: Cmd-click, ⌘Space, ⌥Space
     Many --> One: chuột phải vào dòng ngoài selection
-    One --> NoSel: Esc, Clear, Space trên dòng đó
-    Many --> NoSel: Esc, Clear
+    One --> NoSel: Esc, Clear, click chỗ trống, ⌘Space trên dòng đó
+    Many --> NoSel: Esc, Clear, click chỗ trống
     One --> NoSel: chuyển thư mục
     Many --> NoSel: chuyển thư mục
+    NoSel --> One: lên thư mục cha, Back, Forward chọn sẵn thư mục vừa rời
 ```
 
-- Chọn không đọc gì qua mạng, nên ↑↓ vừa di con trỏ vừa chọn (giống Explorer và Finder).
-- Gõ đầy đủ đường dẫn một file vào ô đường dẫn thì file đó được chọn.
+- Chọn không đọc gì qua mạng, nên ↑↓ vừa di con trỏ vừa chọn, giống Explorer và Finder.
+- Gõ đầy đủ đường dẫn một file vào ô đường dẫn rồi Enter thì file đó được chọn.
 - Glob trong ô đường dẫn tạo một selection riêng (mọi file khớp); file không khớp bị làm mờ.
+- Tạo hoặc đổi tên xong thì dòng đó được chọn.
 
-**Cần bạn xem**
-- Chuyển thư mục thì **mất selection**. Đó là chuẩn, nhưng nghĩa là không chọn được file ở hai thư mục rồi Follow cùng lúc (phải dùng glob). Chấp nhận được không?
-- Space trên dòng đang là selection duy nhất thì bỏ chọn nó (về "không chọn gì"). Hay Space nên luôn giữ ít nhất một dòng?
+**Đã chốt**
+- Chuyển thư mục thì mất selection, như các file manager khác. Muốn đọc file ở nhiều thư mục thì dùng glob.
+- Space trơn không làm gì; ⌘Space (Ctrl+Space ngoài Mac) thêm hoặc bỏ dòng dưới con trỏ.
+- Trên Mac có thêm ⌥Space, vì Spotlight thường giữ ⌘Space. Không dùng Ctrl+Space trên Mac: macOS dùng nó để đổi bộ gõ.
 
 ---
 
-## 3. Chuột trên một dòng
+## 3. Chuột trên một dòng và chỗ trống
 
 ```mermaid
 flowchart TD
-    P["Nhấn chuột trên một dòng"] --> R{"Chuột phải?"}
+    P["Nhấn chuột"] --> WH{"Trên một dòng?"}
+    WH -- "không, chỗ trống" --> ER{"Chuột phải?"}
+    ER -- có --> DM["Menu của thư mục đang xem, tại con trỏ; selection giữ nguyên"]
+    ER -- không --> CLR["Bỏ selection"]
+    WH -- có --> R{"Chuột phải?"}
     R -- có --> IN{"Dòng đang trong selection?"}
-    IN -- có --> M1["Mở menu cho cả selection"]
-    IN -- không --> M2["Chọn riêng dòng này, rồi mở menu của nó"]
+    IN -- có --> M1["Menu cho cả selection, tại con trỏ"]
+    IN -- không --> M2["Chọn riêng dòng này, rồi mở menu của nó tại con trỏ"]
     R -- không --> D{"Double-click, không phím bổ trợ?"}
     D -- có --> K{"Thư mục hay file?"}
     K -- thư mục --> OPEN["Vào thư mục"]
-    K -- "file nén .gz .zip ..." --> COPY["Open a copy"]
-    K -- file --> FOL["Follow riêng file này trong Live Log Space mới"]
+    K -- file --> SSH{"Device SSH, file không nén?"}
+    SSH -- có --> EDIT["Edit…: mở bằng editor của máy, lưu là upload"]
+    SSH -- không --> COPY["Open a copy riêng file này: Static Log Space"]
     D -- không --> S{"Phím bổ trợ?"}
     S -- Shift --> RANGE["Chọn khoảng từ anchor tới dòng này"]
     S -- "Cmd trên Mac, Ctrl trên Windows" --> TOG["Thêm hoặc bỏ dòng này"]
     S -- không --> ONLY["Chỉ chọn dòng này"]
 ```
 
-- Nút **⋯** ở cuối dòng làm đúng như chuột phải.
+- Nút **⋯** ở cuối dòng mở cùng menu đó, nhưng hiện ngay dưới nút.
 - Double-click chỉ tác động lên **dòng được click**, không lên cả selection.
+- Follow không còn đi qua double-click. Muốn Follow thì dùng nút trên thanh chọn hoặc menu.
+- File lớn hơn giới hạn của Edit… thì hỏi trước: Open a copy, hoặc Edit anyway.
 
-**Cần bạn xem**
-- Double-click file = **Follow** (đọc liên tục, tạo Live Log Space mới). MobaXterm thì mở bằng editor. Có nên là "Open a copy" (đọc một lần) thay vì Follow, hay cho chọn trong Settings như WinSCP?
-- Follow từ double-click luôn tạo **Live Log Space mới** và nhảy sang đó. Có nên thêm vào Live Log Space đang mở của Device này nếu đã có?
-- Menu chuột phải hiện ở chỗ nút ⋯ của dòng, không hiện tại con trỏ chuột. Có cần hiện tại con trỏ không?
+**Đã chốt**
+- Double-click file không Follow: Device SSH thì Edit…, còn lại Open a copy.
+- Menu chuột phải hiện tại con trỏ.
+- Có menu chỗ trống, và click chỗ trống thì bỏ chọn.
+- Follow vào đâu là một setting, "Follow from Files" (phần 4).
 
 ---
 
-## 4. Menu của dòng (chuột phải hoặc ⋯)
+## 4. Các menu
+
+Mục mặc định, tức lệnh của double-click, đứng đầu và in đậm.
 
 ```mermaid
 flowchart LR
-    subgraph Folder["Thư mục"]
-        F1["Open"] --> F2["Open in Shell, chỉ SSH"] --> F3["Upload here…"] --> F4["Upload a folder here…"]
-        F4 --> F5["Pick every log in it: *.log"] --> F6["Download"] --> F7["Download to…"] --> F8["Copy path"] --> F9["Rename… F2"]
+    subgraph Folder["Menu thư mục"]
+        F1["Open, in đậm"] --> F2["Open in Shell, chỉ SSH"] --> F3["Follow logs in it: *.log"]
+        F3 --> F4["Upload here…"] --> F5["Upload a folder here…"]
+        F5 --> F6["Download"] --> F7["Download to…"] --> F8["Copy path"] --> F9["Rename… F2"]
     end
-    subgraph File["File"]
-        G1["Follow in a Log Space, hoặc Follow N files"] --> G2["Open a copy, hoặc Open N as copies"]
+    subgraph File["Menu file"]
+        G0["Edit…, in đậm, chỉ SSH"] --> G1["Open a copy, in đậm khi không có Edit…; hoặc Open N as copies"] --> G2["Follow in a Log Space, hoặc Follow N files"]
         G2 --> G3["Download"] --> G4["Download to…"] --> G5["Copy path"] --> G6["Rename… F2"]
     end
-    Folder --> C["Permissions…, chỉ SSH"]
-    File --> C
-    C --> X["Delete…, màu đỏ"]
+    Folder --> X["Delete…, màu đỏ"]
+    File --> X
+    subgraph Empty["Menu chỗ trống: thư mục đang xem"]
+        E1["New folder"] --> E2["New file"] --> E3["Upload here…"] --> E4["Refresh ⌘R hoặc F5"] --> E5["Copy path"] --> E6["Open in Shell, chỉ SSH"]
+    end
 ```
 
-- Các lệnh nhắm tới **cả selection** nếu dòng nằm trong đó, ngược lại chỉ dòng đó.
-- Follow bỏ qua file nén và thư mục; Open a copy bỏ qua thư mục.
+- Lệnh trong menu của dòng nhắm tới **cả selection** nếu dòng nằm trong đó; nếu không thì chỉ dòng đó.
+- Follow bỏ qua file nén và thư mục; khi chỉ có file nén, mục Follow bị làm mờ. Open a copy bỏ qua thư mục.
 - Rename và Copy path luôn chỉ cho dòng của menu.
+- Không có Permissions…: đổi quyền bằng `chmod` trong Shell. Cột Permissions vẫn để xem.
 
-**Cần bạn xem**
-- Menu của một **thư mục** không có Follow. Có nên có "Follow *.log in it" (Follow liên tục theo glob, tự nhận file mới) thay cho "Pick every log in it" (chỉ điền glob vào ô đường dẫn)?
-- Thiếu so với MobaXterm: "Open with…" (editor ngoài), "Properties" (kích thước cả thư mục), middle-click dán đường dẫn vào Shell. Cái nào bạn cần?
+Follow vào đâu, theo setting **Follow from Files** (Settings › Live & remote › Devices):
+
+```mermaid
+flowchart TD
+    FO["Follow, Follow N files, Follow logs in it"] --> SET{"Follow from Files?"}
+    SET -- "A new Live Log Space, mặc định" --> NEW["Live Log Space mới"]
+    SET -- "The open Live Log Space of the Device" --> OPEN{"Có Live Log Space đang mở tab và theo dõi Device này?"}
+    OPEN -- có --> JOIN["Thêm vào cái mới nhất trong số đó"]
+    OPEN -- không --> NEW
+```
+
+"Follow logs in it":
+
+```mermaid
+flowchart TD
+    FL["Follow logs in it trên một thư mục"] --> HAS{"Thư mục đã có file .log?"}
+    HAS -- có --> LG["Mở Live Log Space theo dõi glob dir/*.log; file .log mới xuất hiện sau cũng được đọc"]
+    HAS -- chưa --> WT["Dòng Waiting for *.log in dir… · Cancel trong Files"]
+    WT --> LOOK["Xem lại thư mục mỗi Look for new files every, mặc định 5 s"]
+    LOOK --> FOUND{"Có file .log?"}
+    FOUND -- có --> LG
+    FOUND -- chưa --> LOOK
+    WT -- Cancel --> STOP["Thôi chờ"]
+    WT -- "mất kết nối" --> STOP
+```
+
+**Đã chốt**
+- "Follow logs in it" thay cho "Pick every log in it".
+- Thư mục chưa có `.log` thì chờ ngay trong Files, không mở Live Log Space rỗng (module live xoá Live Log Space không có file).
+- Bỏ hộp Permissions… (lưới Read/Write/Execute, ô Octal, Apply to everything inside).
+- Có setting "Follow from Files".
+
+**Còn mở**
+- So với MobaXterm vẫn thiếu: "Open with…" (mở bằng editor ngoài, change `files-edit-in-editor` riêng), "Properties" (kích thước cả thư mục), middle-click dán đường dẫn vào Shell.
 
 ---
 
 ## 5. Bàn phím
 
-Chỉ có tác dụng khi **danh sách là thứ được nhấn gần nhất**. Gõ vào Shell, ô đường dẫn hay ô Filter thì phím thuộc về ô đó.
+Các phím chỉ có tác dụng khi **danh sách là thứ được nhấn gần nhất**: chúng chỉ được gắn lúc đó. Phím gõ trong Shell, ô đường dẫn hay ô Filter, kể cả chữ cái, thuộc về ô đó.
 
 ```mermaid
 flowchart LR
     subgraph Move["Di chuyển và chọn"]
         K1["↑ ↓: di con trỏ và chọn"]
         K2["Shift+↑ ↓: chọn rộng ra từ anchor"]
-        K3["Space: thêm hoặc bỏ dòng dưới con trỏ"]
-        K4["⌘A: chọn mọi dòng đang hiện"]
-        K5["Esc: bỏ chọn"]
+        K3["Home, End: dòng đầu, dòng cuối"]
+        K4["PageUp, PageDown: số dòng đang hiện, trừ một"]
+        K5["Gõ chữ: tới tên bắt đầu bằng các chữ gõ trong 1 giây, không phân biệt hoa thường"]
+        K6["⌘Space, ⌥Space trên Mac: thêm hoặc bỏ dòng dưới con trỏ"]
+        K7["⌘A: chọn mọi dòng đang hiện"]
+        K8["Esc: bỏ chọn, đóng menu, huỷ ô tên"]
+    end
+    subgraph Nav["Đi lại"]
+        N1["Enter, ⌘↓: lệnh mặc định"]
+        N2["⌘↑, Alt+↑: lên thư mục cha"]
+        N3["Backspace: lên thư mục cha, chỉ Windows và Linux"]
+        N4["⌘[ ⌘] trên Mac, Alt+← → nơi khác: Back, Forward"]
+        N5["⌘R trên Mac, F5: Refresh"]
+        N6["⌘L: sửa đường dẫn"]
     end
     subgraph Act["Hành động"]
-        A1["Enter, ⌘↓: lệnh mặc định"]
-        A2["Backspace, ⌘↑: lên thư mục cha"]
-        A3["Delete, ⌘⌫: hỏi xoá"]
-        A4["F2: đổi tên dòng dưới con trỏ"]
-        A5["⌘C: copy đường dẫn các dòng đã chọn"]
-        A6["⌘F: mở Filter"]
+        A1["Delete, ⌘⌫: hỏi xoá"]
+        A2["F2: đổi tên dòng dưới con trỏ"]
+        A3["⌘C: copy đường dẫn các dòng đã chọn"]
+        A4["⌘F: mở Filter"]
     end
 ```
 
@@ -154,33 +212,56 @@ Lệnh mặc định của Enter:
 flowchart TD
     E["Enter"] --> Q{"Selection là đúng một thư mục?"}
     Q -- có --> O["Vào thư mục đó"]
-    Q -- không --> F["Follow các file đã chọn; file nén thì Open a copy; thư mục bị bỏ qua"]
+    Q -- không --> ONE{"Đúng một file?"}
+    ONE -- có --> D["Như double-click: Edit… trên SSH, nếu không thì Open a copy"]
+    ONE -- không --> F["Open a copy các file đã chọn; thư mục bị bỏ qua"]
 ```
 
-**Cần bạn xem**
-- Trên Mac, Return = mở (không đổi tên như Finder), đổi tên bằng F2. Đồng ý không?
-- Chưa có: gõ chữ cái đầu để nhảy tới dòng (type-ahead), F5 để Refresh, Home/End, PageUp/PageDown. Thêm không?
+Khi một dialog đang mở, Enter là nút chính và Esc là Cancel; các phím khác của danh sách không làm gì.
+
+**Đã chốt**
+- Trên Mac, Return là mở; đổi tên bằng F2.
+- Có type-ahead, Refresh, Home/End, PageUp/PageDown.
+- Trên Mac, Backspace không làm gì.
 - ⌘O không dùng ở đây vì là phím Open của cả app.
+- PageUp/PageDown đi theo chiều cao thật của danh sách.
 
 ---
 
-## 6. Ô đường dẫn, Up, Home
+## 6. Ô đường dẫn, Back, Forward, Up, Home
 
 ```mermaid
 flowchart TD
-    T["Gõ vào ô đường dẫn"] --> W{"Gõ gì?"}
-    W -- "thư mục, kết thúc bằng /" --> L["Liệt kê thư mục đó ngay khi gõ"]
-    W -- "glob, ví dụ /var/log/api/*.log" --> G["Liệt kê thư mục, chọn mọi file khớp, làm mờ file không khớp; dòng gợi ý đổi"]
-    W -- "đường dẫn một file" --> E{"Nhấn Enter?"}
-    E -- có --> S["Vào thư mục chứa file và chọn file đó"]
-    E -- không --> N["Chưa làm gì"]
-    UP["Up"] --> P["Thư mục cha; tắt ở /"]
-    HO["Home"] --> H["Thư mục home trên server; nếu Device không cho biết thì về Default Logs"]
+    BC["Breadcrumb: / › var › log › api ›"] -- "bấm một đoạn" --> GO["Tới thư mục đó"]
+    BC -- "bấm chỗ trống của ô, hoặc ⌘L" --> ED["Ô chữ, cả đường dẫn được chọn"]
+    ED --> W{"Gõ gì?"}
+    W -- "glob trong thư mục đang xem" --> G["Chọn ngay mọi file khớp, làm mờ file không khớp"]
+    W -- "thư mục hoặc thư mục khác" --> SG["Gợi ý thư mục con khớp đoạn cuối; thư mục khác được list sau 300 ms"]
+    SG -- Tab --> CP["Điền thư mục gợi ý đầu tiên, thêm /"]
+    ED -- Enter --> NAV["Tới đó: thư mục thì list, file thì chọn, glob thì chọn file khớp"]
+    ED -- Esc --> RS["Trả lại đường dẫn lúc bắt đầu sửa"]
+    ED -- "click ra ngoài" --> BC
+    NAV --> BC
 ```
 
-**Cần bạn xem**
-- Gõ thư mục thì liệt kê ngay khi gõ, không chờ Enter. Trên mạng chậm có thể gây nhiều lần list. Có nên chờ Enter?
-- Chưa có breadcrumb (bấm từng đoạn của đường dẫn để nhảy). MobaXterm cũng không có. Thêm không?
+```mermaid
+flowchart LR
+    UP["Up, ⌘↑, Alt+↑"] --> PAR["Thư mục cha, tắt ở /"]
+    BK["Back"] --> PREV["Thư mục trước"]
+    FW["Forward"] --> NEXT["Thư mục mà Back vừa rời"]
+    HO["Home"] --> H["Home trên server; Device không cho biết thì về Default Logs"]
+    PAR --> LEFT["Thư mục vừa rời được chọn sẵn và cuộn tới, nếu nó nằm trong danh sách"]
+    PREV --> LEFT
+    NEXT --> LEFT
+```
+
+- Lịch sử Back/Forward nhớ tối đa 50 thư mục cho mỗi Device, trong lần chạy app này.
+- Mọi lần chuyển thư mục khác Back/Forward đều thêm vào lịch sử, kể cả khi Files đi theo thư mục của Shell.
+
+**Đã chốt**
+- Chỉ chuyển thư mục khi nhấn Enter, không list theo từng chữ gõ.
+- Có breadcrumb, gợi ý thư mục con, Tab để hoàn tất tên.
+- Click ra ngoài khi đang sửa thì giữ nguyên chữ đã gõ (để glob vừa gõ vẫn còn khi bấm Follow); chỉ Esc mới trả lại.
 
 ---
 
@@ -188,27 +269,29 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    FT["Nút Filter hoặc ⌘F"] --> FI["Ô Filter: chỉ hiện tên có chứa chuỗi, không phân biệt hoa thường"]
+    FT["Nút 🔍 hoặc ⌘F"] --> FI["Ô Filter mở tại chỗ nút 🔍, trong dòng đường dẫn: chỉ hiện tên có chứa chuỗi, không phân biệt hoa thường"]
     FI --> FE["Esc hoặc nút X: đóng Filter"]
     FI --> FN["Không còn dòng nào: ghi No names contain …"]
-    SH["Bấm tên cột"] --> S1["Sort theo cột đó, tăng dần"]
-    S1 --> S2["Bấm lần nữa: giảm dần"]
+    SH["Bấm tên cột"] --> S1["Name: A tới Z trước. Size, Modified: lớn nhất, mới nhất trước"]
+    S1 --> S2["Bấm lần nữa: đảo chiều"]
     S2 --> S3["Thư mục luôn ở trên"]
     CM["Nút Columns ở header"] --> C1["Bật hoặc tắt Permissions, Owner"]
 ```
 
-- Filter không đổi selection và không đổi ô đường dẫn; chuyển thư mục thì Filter tự đóng.
+- Filter không đổi selection và không đổi ô đường dẫn. Chuyển thư mục thì Filter tự đóng.
 - Sort và cột được lưu, dùng chung cho mọi Device.
 
-**Cần bạn xem**
-- Filter khác glob: Filter chỉ để tìm bằng mắt, glob để chọn file đọc. Hai ô riêng có gây rối không?
-- Cột Permissions hiện dạng `-rw-r--r--`. Có muốn dạng octal `644` cho gọn?
+**Đã chốt**
+- Size và Modified bấm lần đầu là giảm dần.
+- Cột Permissions giữ dạng `-rw-r--r--`, không đổi sang octal.
+
+**Còn mở**
 
 ---
 
 ## 8. Upload và trùng tên
 
-Lối vào: nút Upload (hộp chọn file; trên Mac chọn được cả thư mục), "Upload here…" và "Upload a folder here…" trong menu thư mục, hoặc thả file và thư mục từ máy lên danh sách.
+Lối vào: nút Upload (hộp chọn file; trên Mac chọn được cả thư mục), "Upload here…" ở menu thư mục và menu chỗ trống, "Upload a folder here…" ở menu thư mục, hoặc thả file và thư mục từ máy lên danh sách.
 
 ```mermaid
 flowchart TD
@@ -219,18 +302,20 @@ flowchart TD
     MG --> C2{"File bên trong trùng?"}
     C2 -- không --> Q
     C2 -- có --> ASK
-    C -- "file trùng" --> ASK["Hộp hỏi: file đã có trong thư mục"]
-    ASK --> O["Overwrite"] --> Q
-    ASK --> SK["Skip: bỏ file đó"]
-    ASK --> KB["Keep both: đổi thành name (1).ext"] --> Q
+    C -- "file trùng" --> ASK["Dialog: file đã có, với size và giờ sửa của bản There và bản New"]
+    ASK -- "Keep both, hoặc Enter" --> KB["Đổi thành name (1).ext"] --> Q
+    ASK -- "Overwrite, chỉ bằng chuột" --> Q
+    ASK -- "Skip, hoặc Esc" --> SK["Bỏ file đó"]
     ASK -.->|Apply to all N| ALL["Dùng câu trả lời cho mọi file còn trùng"]
 ```
 
-- File không trùng vẫn chạy trong lúc hộp đang hỏi.
+- File không trùng vẫn chạy trong lúc dialog đang hỏi.
 
-**Cần bạn xem**
-- Thư mục trùng thì gộp mà không hỏi (MobaXterm cũng vậy). Có muốn hỏi một lần cho thư mục không?
-- Keep both đặt tên `name (1).ext`. Có muốn kiểu khác, ví dụ thêm giờ: `name-20261217-1530.ext`?
+**Đã chốt**
+- Thư mục trùng thì gộp mà không hỏi, như MobaXterm.
+- Keep both đặt `name (1).ext`.
+- Dialog ghi size và giờ sửa của cả hai bản.
+- Keep both là nút chính (Enter), nên Enter không bao giờ ghi đè.
 
 ---
 
@@ -239,74 +324,82 @@ flowchart TD
 ```mermaid
 flowchart TD
     D["Download: nút toolbar hoặc menu"] --> W1{"Thư mục hay file?"}
-    W1 -- file --> A["Lưu vào Download folder; trùng tên thì tự đặt: prod-2-app.log, rồi prod-2-app.log-2; không hỏi"]
+    W1 -- file --> A["Lưu vào Download folder; trùng tên thì tự đặt app (1).log, app (2).log; không hỏi"]
     W1 -- thư mục --> B["Tải cả cây vào Download folder, dưới một tên còn trống: logs, rồi logs (1)"]
     DT["Download to…: menu"] --> PK["Chọn thư mục trên máy"] --> C{"Tên đã có ở đó?"}
     C -- không --> Q["Vào hàng đợi"]
-    C -- có --> ASK["Hộp hỏi như upload: Overwrite, Skip, Keep both"]
+    C -- có --> ASK["Dialog như upload: Overwrite, Skip, Keep both"]
 ```
 
-- Download folder đặt trong Settings › Live & remote › Devices (mặc định `~/Downloads`).
-- Kéo dòng ra Finder hoặc Explorer **chưa làm được**: nsh chưa cho kéo file ra ngoài app.
+- Download folder đặt trong Settings › Live & remote › Devices, mặc định `~/Downloads`.
+- Download một Remote File từ Live Log Space (Open in full) vẫn đặt tên theo quy tắc cũ: thêm tên Device ở đầu.
+- Kéo dòng ra Finder hoặc Explorer **chưa làm được**, vì nsh chưa cho kéo file ra ngoài app (nhóm task 8).
 
-**Cần bạn xem**
-- Download nhanh không bao giờ hỏi, còn Download to… thì hỏi. Có nhất quán đủ không?
-- Download nhanh đặt tên theo quy tắc sẵn có của app: giữ tên gốc (`app.log`); đã có thì thêm tên Device ở đầu (`prod-2-app.log`); vẫn trùng thì thêm số (`prod-2-app.log-2`). Còn Keep both (khi upload hay Download to…) đặt `app (1).log`. Hai kiểu khác nhau: có nên thống nhất?
+**Đã chốt**
+- Download nhanh từ Files dùng `app (1).log`, cùng kiểu với Keep both.
+
+- Download từ Live Log Space giữ kiểu tên cũ (`prod-2-app.log`), vì đổi thì đụng spec device-connection.
 
 ---
 
 ## 10. Hàng đợi Transfers
 
-Mỗi Device chạy tối đa 4 file cùng lúc, còn lại chờ. Một thư mục là **một dòng**, ghi tiến độ theo file và theo byte.
+Mỗi Device chạy cùng lúc nhiều nhất **Files copied at once** file (Settings › Live & remote › Devices, 1 tới 8, mặc định 4), còn lại chờ. Một thư mục là **một dòng**, ghi tiến độ theo file và theo byte.
 
 ```mermaid
 stateDiagram-v2
     state "Waiting" as W
     state "Đang chạy: 42% · 3/10 files · 1.2/2.9 MB · 800 KB/s" as R
-    state "Uploaded hoặc Saved" as OK
-    state "Failed: lý do, hoặc 2 of 10 files failed" as F
+    state "Uploaded hoặc Saved, kèm Show in Finder khi là download" as OK
+    state "Failed: lý do, hoặc 2 of 10 files failed, kèm Retry" as F
     state "Cancelled · 3/10 files" as C
 
     [*] --> W: thêm vào hàng đợi
     W --> R: có chỗ trong 4 file
     R --> OK: xong hết
     R --> F: có file lỗi
+    F --> W: Retry, chỉ các file lỗi, cùng dòng
     W --> C: Cancel
     R --> C: Cancel, file đang dở bị bỏ
-    OK --> [*]: Clear
-    F --> [*]: Clear
-    C --> [*]: Clear
+    W --> [*]: ×, huỷ rồi bỏ dòng
+    R --> [*]: ×, huỷ rồi bỏ dòng
+    OK --> [*]: × hoặc Clear finished
+    F --> [*]: × hoặc Clear finished
+    C --> [*]: × hoặc Clear finished
 ```
 
 - File đã chép xong trước khi Cancel thì vẫn giữ; file upload dở bị xoá trên server.
+- Retry không chép lại file đã xong. Retry chỉ nhớ trong lần chạy này: mở lại app thì dòng Failed không còn Retry.
 - Dòng thư mục cập nhật tối đa khoảng 10 lần mỗi giây.
 
-**Cần bạn xem**
-- Chưa có Retry cho dòng Failed, và chưa có Pause. Cần không?
-- 4 file cùng lúc là cố định. Có cần đặt được trong Settings?
+Vì sao có giới hạn: mọi transfer của một Device đi chung một kết nối SSH với Shell và các file đang Follow. Chép quá nhiều file cùng lúc làm Shell và log live chậm đi, và nhiều server giới hạn số kênh một kết nối được mở (OpenSSH mặc định `MaxSessions 10`).
+
+**Đã chốt**
+- Có Retry cho dòng Failed.
+- Không có Pause; mỗi dòng có nút × để bỏ (dòng đang chạy thì huỷ trước).
+- Số file cùng lúc đặt được trong Settings.
 
 ---
 
-## 11. Delete và Permissions
+## 11. Delete và dialog nổi
+
+Delete? và trùng tên mở thành dialog nổi giữa panel Files: phần còn lại của panel mờ đi và không nhận click. Enter là nút chính, Esc là Cancel. Shell bên cạnh vẫn dùng được, và phím gõ trong Shell vẫn thuộc về Shell.
 
 ```mermaid
 flowchart TD
     DEL["Delete…, phím Delete, nút toolbar"] --> CNT["Đếm trước nội dung thư mục"]
-    CNT --> ASK["Delete old/ (2 files, 1 folder) from prod-2? It cannot be undone."]
-    ASK -- Cancel --> X["Không làm gì"]
-    ASK -- Delete --> RUN["Xoá file trước, rồi thư mục từ trong ra; hiện Deleting… 12/40 và nút Stop"]
+    CNT --> ASK["Dialog: Delete old/ (2 files, 1 folder) from prod-2? It cannot be undone."]
+    ASK -- "Cancel, hoặc Esc" --> X["Không làm gì"]
+    ASK -- "Delete, hoặc Enter" --> RUN["Xoá file trước, rồi thư mục từ trong ra; dòng Deleting… 12/40 và nút Stop trong panel"]
     RUN --> RES{"Có mục không xoá được?"}
     RES -- không --> DONE["Danh sách làm mới"]
     RES -- có --> NOTE["Báo: N items not deleted: lý do đầu tiên"]
-
-    PER["Permissions…, chỉ SSH"] --> BOX["Lưới Read, Write, Execute cho Owner, Group, Others và ô Octal, hai bên đi cùng nhau"]
-    BOX --> DEEP["Với thư mục: Apply to everything inside"]
-    BOX --> AP["Apply: đặt cùng một mode cho mọi dòng của menu"]
 ```
 
-**Cần bạn xem**
-- Xoá là xoá hẳn, không có thùng rác. Server không có trash nên không làm được, chỉ có hộp hỏi. Đủ an toàn chưa?
-- "Apply to everything inside" đặt **cùng một mode** cho cả file lẫn thư mục (ví dụ 755 làm mọi file thành chạy được). Có muốn tách mode file và mode thư mục như WinSCP (thêm X: chỉ thư mục mới có execute)?
+**Đã chốt**
+- Dialog nổi thay cho hộp trong panel.
+- Không còn hộp Permissions…; đổi quyền bằng `chmod` trong Shell.
+- Xoá là xoá hẳn (server không có thùng rác); dialog hỏi trước là đủ.
 
 ---
 
@@ -314,26 +407,34 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    NF["New folder hoặc New file"] --> NI["Ô tên hiện dưới path row, có focus sẵn"]
-    NI -- Enter --> MK["Tạo; tên đã có thì báo already exists, không ghi đè"]
-    NI -- Cancel --> NX["Đóng"]
-    RN["Rename… hoặc F2"] --> RI["Ô tên, tên cũ được chọn sẵn"]
-    RI -- Enter --> RD["Đổi tên; tên đã có thì báo, không ghi đè"]
-    RI -- Esc --> RX["Giữ nguyên"]
-    OS["Open in Shell: toolbar hoặc menu thư mục"] --> CD["Gõ cd vào Shell như người dùng gõ, rồi focus Shell"]
+    NF["New folder hoặc New file: toolbar hoặc menu chỗ trống"] --> NI["Dòng mới ở đầu danh sách, ô chữ có sẵn New folder hoặc untitled.txt"]
+    RN["Rename…, F2"] --> RI["Tên trên dòng thành ô chữ; chọn sẵn phần tên, không chọn đuôi"]
+    NI --> K{"Người dùng"}
+    RI --> K
+    K -- Enter --> OK{"Tên hợp lệ và chưa có?"}
+    OK -- có --> DONE["Tạo hoặc đổi tên; dòng đó được chọn"]
+    OK -- không --> ERR["Báo dưới ô: name already exists; ô vẫn mở"]
+    K -- Esc --> CAN["Huỷ: dòng mới biến mất, tên cũ giữ nguyên"]
+    K -- "click ra ngoài" --> OUT{"Đang Rename hay New?"}
+    OUT -- Rename --> OK
+    OUT -- New --> CAN
+    OS["Open in Shell: toolbar, menu thư mục, menu chỗ trống"] --> CD["Gõ cd vào Shell như người dùng gõ, rồi focus Shell"]
     FC["Follow Shell folder: nút bật tắt"] --> FS["Khi Shell cd sang đâu, Files đi theo; không theo chiều ngược lại"]
 ```
 
-**Cần bạn xem**
-- Ô tên mới (New folder, New file) chỉ đóng bằng nút Cancel, chưa nhận Esc như ô Rename. Nên thêm Esc không?
-- Đổi tên ở một ô phía trên danh sách, không sửa ngay trên dòng như Explorer. Có cần sửa trên dòng không?
-- Follow Shell folder: MobaXterm bật mặc định từ v25.2. Bạn muốn bật mặc định không?
+- Tên vừa bị từ chối thì click ra ngoài không thử lại; Esc huỷ.
+
+**Đã chốt**
+- Sửa ngay trên dòng như Explorer; Esc dùng được cho cả New và Rename.
+
+**Còn mở**
+- **Follow Shell folder** là nút bật/tắt trên toolbar. Khi bật, mỗi lần bạn `cd` trong Shell, Files tự chuyển sang thư mục đó (chiều ngược lại thì không: đổi thư mục trong Files không gõ `cd` vào Shell; muốn vậy thì dùng Open in Shell). Hiện nút **tắt** sẵn. MobaXterm bật sẵn từ v25.2. Bạn muốn bật sẵn không?
 
 ---
 
 ## 13. Nếu sau này thêm tree (chưa làm)
 
-Báo cáo khuyên chưa thêm. Đây là cách nó sẽ hoạt động nếu thêm, để bạn quyết.
+Báo cáo nghiên cứu khuyên chưa thêm. Đây là cách nó sẽ hoạt động nếu thêm, để bạn quyết.
 
 ```mermaid
 flowchart TD
@@ -346,7 +447,7 @@ flowchart TD
 ```
 
 - Ưu: chọn file ở nhiều thư mục trong một selection rồi Follow cùng lúc.
-- Nhược: mỗi lần mở là một lần list qua mạng; tính năng Follow Shell folder và ô đường dẫn khó hiểu hơn khi có nhiều thư mục mở cùng lúc.
+- Nhược: mỗi lần mở là một lần list qua mạng; Follow Shell folder, breadcrumb và Back/Forward khó hiểu hơn khi nhiều thư mục mở cùng lúc.
 
-**Cần bạn xem**
-- Có cần tree không, hay glob và "Follow *.log in it" là đủ?
+**Còn mở**
+- **Tree** nghĩa là danh sách mở thư mục con ngay tại chỗ (như cây thư mục bên trái của VS Code hay Explorer), thay vì mỗi lần chỉ thấy một thư mục như bây giờ. Lợi ích chính: chọn file ở nhiều thư mục cùng lúc rồi Follow một lần. Hiện có thể làm việc đó bằng glob (`/var/log/*/app.log`) hoặc "Follow logs in it". Có cần tree không?

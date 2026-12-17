@@ -124,15 +124,6 @@ pub fn perm_text(mode: u32, is_dir: bool, is_link: bool) -> String {
     s
 }
 
-/// An octal mode as typed (`640`, `0755`), when it is one.
-pub fn parse_octal(text: &str) -> Option<u32> {
-    let t = text.trim();
-    if t.is_empty() || t.len() > 4 || !t.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
-        return None;
-    }
-    u32::from_str_radix(t, 8).ok()
-}
-
 /// `name` with ` (1)` (or the next number free) before its extension:
 /// what Keep both saves as. `taken` says whether a name is already there.
 pub fn keep_both_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
@@ -165,25 +156,9 @@ pub fn free_local(to: &Path, name: &str) -> PathBuf {
     to.join(keep_both_name(name, |c| to.join(c).exists()))
 }
 
-/// The mode Permissions gives what is inside a folder when "Apply to
-/// everything inside" is on, as `chmod -R u=…,g=…,o=…X` does: a folder
-/// gets `mode`; a file loses the execute bits unless it could already run
-/// (`now`, its mode when known).
-pub fn deep_mode(mode: u32, is_dir: bool, now: Option<u32>) -> u32 {
-    if is_dir || now.is_some_and(|m| m & 0o111 != 0) { mode } else { mode & !0o111 }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn deep_mode_runs_only_what_ran() {
-        assert_eq!(deep_mode(0o755, true, Some(0o700)), 0o755);
-        assert_eq!(deep_mode(0o755, false, Some(0o644)), 0o644);
-        assert_eq!(deep_mode(0o755, false, Some(0o744)), 0o755);
-        assert_eq!(deep_mode(0o775, false, None), 0o664);
-    }
 
     fn e(name: &str, is_dir: bool, size: u64, modified: u64) -> FileEntry {
         FileEntry { name: name.into(), is_dir, size, modified: Some(modified), ..FileEntry::default() }
@@ -232,9 +207,6 @@ mod tests {
         assert_eq!(perm_text(0o4755, false, false), "-rwsr-xr-x");
         assert_eq!(perm_text(0o1777, true, false), "drwxrwxrwt");
         assert_eq!(perm_text(0o777, false, true), "lrwxrwxrwx");
-        assert_eq!(parse_octal("0640"), Some(0o640));
-        assert_eq!(parse_octal("648"), None);
-        assert_eq!(parse_octal(""), None);
     }
 
     #[test]

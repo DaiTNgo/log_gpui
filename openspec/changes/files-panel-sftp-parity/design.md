@@ -126,7 +126,7 @@ Xoá thư mục bằng cách đi cây qua SFTP, xoá file trước rồi thư m�
 
 - Cách khác: `exec("rm -rf '<path>'")`. Nhanh hơn với cây lớn, nhưng phải quote đường dẫn, phụ thuộc shell của server, và không cho tiến độ hay huỷ. Bỏ. Để lại Open Question nếu cây quá lớn.
 
-### 9. Permissions…
+### 9. Permissions… (bỏ ở 7d, xem Decision 14)
 
 Hộp thoại có lưới 3×3 checkbox (Read/Write/Execute × Owner/Group/Others) và ô octal hai chiều (sửa bên này thì bên kia đổi theo). Với thư mục có thêm "Apply to everything inside". App dùng `setstat` chỉ với trường permissions. Lỗi của từng file được gom lại và hiện số file lỗi.
 
@@ -160,7 +160,7 @@ Nguyên tắc: khi Files khác Explorer, Finder, WinSCP hay MobaXterm mà không
 
 - **Menu tại con trỏ.** Chuột phải mở menu ở vị trí chuột; ⋯ mở dưới nút. Chuột phải chỗ trống mở menu của thư mục đang xem (New folder, New file, Upload here…, Refresh, Copy path, Open in Shell). Thay cho Implementation note của Decision 3.
 - **Sửa trên dòng.** Rename đổi ô tên của dòng thành ô sửa, chọn sẵn tên không gồm đuôi. New folder và New file chèn một dòng mới ("New folder", "untitled.txt") ở chế độ sửa. Enter lưu, Esc hoặc click ra ngoài huỷ (New) hoặc lưu (Rename, như Explorer). Lỗi "already exists" hiện dưới ô sửa, ô vẫn mở.
-- **Dialog nổi.** Delete?, trùng tên và Permissions là dialog nổi giữa panel Files, chặn chuột và phím của Files nhưng không chặn Shell. Bỏ hộp trong panel ở Decision 7 và 9; tiến độ "Deleting… 12/40" vẫn là một dòng trong panel vì không cần trả lời.
+- **Dialog nổi.** Delete? và trùng tên (Permissions đến 7d) là dialog nổi giữa panel Files, chặn chuột và phím của Files nhưng không chặn Shell. Bỏ hộp trong panel ở Decision 7 và 9; tiến độ "Deleting… 12/40" vẫn là một dòng trong panel vì không cần trả lời.
 - **Lịch sử.** Mỗi Device giữ một danh sách thư mục đã đi (Back/Forward), không lưu qua lần mở app. Lên thư mục cha, Back hay Forward thì chọn và cuộn tới thư mục vừa rời.
 - **Ô đường dẫn.** Liệt kê qua mạng chỉ khi Enter (bỏ liệt kê khi gõ). Khi gõ, gợi ý thư mục con lấy từ danh sách đã có của thư mục cha, chỉ list thêm khi gõ qua `/` và chờ 300 ms. Glob trong thư mục đang xem làm mờ ngay vì không cần list. Không focus thì là breadcrumb; click vào chữ hoặc ⌘L để sửa.
 - **Phím.** Thêm type-ahead (gõ trong 1 s nối thành tiền tố, không phân biệt hoa thường), F5/⌘R, Home/End, PageUp/PageDown, Alt+↑, Alt+←/→, ⌘[ ⌘]. Space trơn bỏ, thay bằng Ctrl/⌘+Space. Backspace lên thư mục cha chỉ trên Windows và Linux. Enter vẫn là mở trên cả Mac (không đổi tên như Finder), vì mở là việc chính của app.
@@ -169,7 +169,7 @@ Nguyên tắc: khi Files khác Explorer, Finder, WinSCP hay MobaXterm mà không
 - **Follow logs in it.** Follow glob `<thư mục>/*.log` (file mới khớp cũng được đọc), dùng đường Follow glob đã có.
 - **Tên khi Download nhanh trùng.** `app (1).log`, cùng luật với Keep both. Thay cho "giữ luật đặt tên hiện có" ở Decision 7: thêm tên Device ở đầu không ai đoán được.
 - **Retry và Show in folder.** Retry xếp lại đúng các file lỗi của dòng (thư mục thì chỉ file lỗi). Show in Finder/Explorer dùng API mở thư mục của hệ điều hành và chọn file.
-- **Permissions đệ quy.** Thư mục nhận đúng mode; file nhận mode bỏ các bit execute, trừ file vốn có execute (như `chmod -R u=..,g=..,o=..X`). Hộp ghi "Execute applies to folders and to files that already run".
+- **Permissions đệ quy (bỏ ở 7d).** Thư mục nhận đúng mode; file nhận mode bỏ các bit execute, trừ file vốn có execute (như `chmod -R u=..,g=..,o=..X`). Hộp ghi "Execute applies to folders and to files that already run".
 
 ## Risks / Trade-offs
 
@@ -195,19 +195,26 @@ What the code does where it differs from the decisions above:
 - **Home:** `Remote::home_dir` (SFTP `canonicalize(".")`). When the Device does not say, it falls back to the Default Logs folder.
 - **Download folder:** a new setting kind, `prefs::Kind::Folder`, under Settings › Live & remote › Devices.
 - **Decision 13 (7c):**
-  - ⌘Space is bound as the spec says, but macOS gives it to Spotlight unless the user changed that; Shift-click and Cmd-click still add rows.
-  - PageUp and PageDown move 12 rows, not the height of the list.
+  - ⌘Space is bound as the spec says, but macOS gives it to Spotlight unless the user changed that; ⌥Space does the same (7d).
   - Back and Forward also have buttons in the path row, beside Up and Home.
-  - In the name-taken dialog, Enter is Overwrite (its main button) and Esc is Skip.
+  - In the name-taken dialog, Esc is Skip; Enter is Keep both since 7d.
   - "Follow logs in it" follows the Live Glob `<dir>/*.log` through the same code as the Open picker. A folder with no `.log` file yet is waited on in Files (a "Waiting for *.log in …" row with Cancel), looked at every "Look for new files every"; the first `.log` opens the Live Log Space. No empty Live Log Space is made: the live module removes a Live Log Space that has no file, and a saved Live Glob that matches nothing does not open either. Losing the connection stops the wait.
   - The breadcrumb's suggestions list the folders of the folder shown from its listing; another folder is listed 300 ms after it is typed. Tab takes the first suggestion.
   - A name refused on a row is not tried again when the field loses the focus; Esc (in the field, or on the list) cancels it.
   - Quick Download from Files names a copy `app (1).log`. Download of a Remote File in a Live Log Space keeps the Device-prefix rule.
   - Retry is kept in memory only: after the app restarts, a failed row has no Retry.
+- **Decision 14 (7d, second UX review):**
+  - Permissions… is gone: its menu item, its dialog, `xfer::chmod` and the recursive X rule. Permissions are changed with `chmod` in the Shell. The Permissions column stays, read only. `Remote::chmod` stays: Edit… keeps a file's mode when it uploads.
+  - Upload and Download show their word beside the icon; the other toolbar buttons stay icons.
+  - ⌥Space adds or takes a row on the Mac, beside ⌘Space. Ctrl+Space is left alone: macOS uses it to switch the input source.
+  - PageUp and PageDown move the rows the list shows less one: its height comes from `on_layout` of its scroll view. Before the first layout, 12.
+  - "Follow from Files" (Settings › Live & remote › Devices): a new Live Log Space (the default), or the newest Live Log Space with a tab open that follows that Device, a new one when there is none. It applies to Follow, Follow N files and Follow logs in it.
+  - The name-taken dialog's main button is Keep both: Enter never overwrites; Overwrite takes a click.
+  - Each Transfer row has ×: a finished row goes; a running or waiting one is cancelled first (the files already copied stay), then goes. No Pause.
+  - "Files copied at once" (1 to 8, 4 by default) replaces the constant 4: every copy shares the Device's connection with the Shell and the live files, and servers cap the channels one connection opens (OpenSSH's MaxSessions is 10).
 - **Upload:** the dialog picks files and folders on macOS. Elsewhere the dialog picks files only, so a folder's ⋯ menu has "Upload a folder here…", and dropping folders works everywhere.
 
 ## Open Questions
 
 - Có nên cho `rm -rf` qua exec như một lựa chọn khi cây quá lớn (ví dụ trên 10.000 entry) không?
 - nsh là repo người dùng tự sửa được, hay phải chờ upstream có API kéo ra ngoài?
-- Có cần cột Permissions dạng octal (`640`) thay cho `-rw-r-----` để tiết kiệm chỗ không?

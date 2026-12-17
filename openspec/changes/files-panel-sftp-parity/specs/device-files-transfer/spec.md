@@ -12,11 +12,15 @@ Thả một thư mục từ máy lên danh sách Device Files, hoặc chọn th�
 - **THEN** các file còn lại không được chép, dòng ghi "Cancelled · 12/40 files", và các file đã chép vẫn còn
 
 ### Requirement: Hàng đợi Transfer
-Mỗi Device SHALL chạy tối đa 4 file cùng lúc. Các file còn lại SHALL ghi "Waiting" và tự chạy khi có chỗ trống. Huỷ một file đang chờ SHALL bỏ nó khỏi hàng đợi.
+Mỗi Device SHALL chạy cùng lúc nhiều nhất số file của setting "Files copied at once" (Settings › Live & remote › Devices, từ 1 tới 8, mặc định 4), vì mọi Transfer dùng chung kết nối của Device với Shell và các file đang Follow. Các file còn lại SHALL ghi "Waiting" và tự chạy khi có chỗ trống. Huỷ một file đang chờ SHALL bỏ nó khỏi hàng đợi. Mỗi dòng Transfer SHALL có nút ×: dòng đã xong thì chỉ bỏ dòng đó khỏi danh sách; dòng đang chạy hoặc đang chờ thì huỷ trước rồi bỏ dòng. Transfers SHALL NOT có Pause.
 
 #### Scenario: Upload mười file
-- **WHEN** người dùng thả 10 file lên Files
+- **WHEN** người dùng thả 10 file lên Files, với "Files copied at once" là 4
 - **THEN** 4 Transfer đang chạy, 6 Transfer ghi "Waiting"
+
+#### Scenario: Bỏ một dòng
+- **WHEN** người dùng bấm × trên một dòng đang ghi "Waiting"
+- **THEN** file đó không được chép, và dòng biến khỏi Transfers
 
 ### Requirement: Nơi lưu khi download
 Settings SHALL có "Download folder", mặc định `~/Downloads`. Download nhanh (nút trên thanh công cụ, ⋯ › Download) SHALL lưu vào Download folder mà không hỏi, và khi tên đã có SHALL đặt `<tên> (1).<đuôi>`, hoặc số kế tiếp, như trình duyệt. "Download to…" SHALL mở hộp chọn thư mục của hệ điều hành rồi lưu vào thư mục được chọn.
@@ -30,7 +34,7 @@ Settings SHALL có "Download folder", mặc định `~/Downloads`. Download nhan
 - **THEN** file được lưu ở `~/work/logs/app.log.1`
 
 ### Requirement: Hỏi khi trùng tên
-Khi upload, hoặc khi "Download to…", mà tên đích đã có, Files SHALL hiện dialog nổi "<tên> already exists in <thư mục>" ghi size và giờ sửa của cả bản đang có lẫn bản mới, với Overwrite, Skip, Keep both, kèm ô "Apply to all" khi lô còn file trùng khác. Keep both SHALL đặt tên `<tên> (1).<đuôi>`, hoặc số kế tiếp nếu tên đó cũng đã có. Một thư mục trùng tên SHALL được gộp, và các file trùng bên trong được hỏi tiếp. Chưa trả lời thì không file trùng nào được chép, còn các file không trùng vẫn chạy.
+Khi upload, hoặc khi "Download to…", mà tên đích đã có, Files SHALL hiện dialog nổi "<tên> already exists in <thư mục>" ghi size và giờ sửa của cả bản đang có lẫn bản mới, với Keep both (nút chính, Enter), Overwrite và Skip (Esc), kèm ô "Apply to all" khi lô còn file trùng khác. Overwrite SHALL cần bấm chuột, để Enter không bao giờ ghi đè. Keep both SHALL đặt tên `<tên> (1).<đuôi>`, hoặc số kế tiếp nếu tên đó cũng đã có. Một thư mục trùng tên SHALL được gộp, và các file trùng bên trong được hỏi tiếp. Chưa trả lời thì không file trùng nào được chép, còn các file không trùng vẫn chạy.
 
 #### Scenario: Upload đè config
 - **WHEN** người dùng thả `config.yaml` lên `/srv/app/` nơi đã có `config.yaml`, rồi chọn Overwrite
@@ -64,14 +68,3 @@ Delete… trên một thư mục SHALL xoá thư mục cùng mọi thứ bên tr
 #### Scenario: Một file bị từ chối
 - **WHEN** một file trong `old/` không có quyền xoá
 - **THEN** các file khác bị xoá, `old/` còn lại, và Files ghi "1 item not deleted: Permission denied"
-
-### Requirement: Permissions
-Với SSH, menu ⋯ SHALL có "Permissions…". Mục này mở một hộp có lưới Read/Write/Execute cho Owner, Group, Others và ô octal. Đổi một bên SHALL làm bên kia đổi theo. Với thư mục, hộp SHALL có "Apply to everything inside". Khi áp vào bên trong, thư mục SHALL nhận đúng mode, còn file SHALL nhận mode bỏ các bit execute, trừ file vốn đã có execute (như `chmod X`), và hộp SHALL ghi rằng execute chỉ áp cho thư mục và file vốn chạy được. Apply SHALL đặt quyền cho mọi dòng của menu (cả selection nếu dòng nằm trong đó). Lỗi SHALL được gom lại thành một dòng báo.
-
-#### Scenario: 755 cho cả thư mục không làm log thành chạy được
-- **WHEN** người dùng đặt `755` cho `logs/` với Apply to everything inside
-- **THEN** các thư mục bên trong là `drwxr-xr-x`, và `app.log` là `-rw-r--r--`
-
-#### Scenario: Cho group đọc file log
-- **WHEN** người dùng mở Permissions… ở `app.log` (`600`), tick Group › Read rồi Apply
-- **THEN** ô octal ghi `640`, và cột Permissions của `app.log` thành `-rw-r-----`

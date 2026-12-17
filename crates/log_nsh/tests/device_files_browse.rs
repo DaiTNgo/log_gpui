@@ -75,6 +75,8 @@ fn device_files_browse() {
         std::env::set_var("LOG_NSH_DOWNLOAD_DIR", root.join("downloads"));
     }
     seed(&root);
+    // Follow from Files: the Device's open Live Log Space (checked last).
+    std::fs::write(root.join("cfg/settings.tsv"), "filesFollow\topen\n").unwrap();
     let fake = FakeRemote::new();
     // Sizes: worker.log biggest, app.log smallest; written in this order, so access.log is newest.
     fake.put("/var/log/api/app.log", "a\n");
@@ -106,6 +108,8 @@ fn device_files_browse() {
     app.press("id:dev-prod-2").unwrap();
     until(&mut app, "connected", |a| has(a, "Connected · 38 ms"));
     until(&mut app, "listed", |a| shows(a, "id:dev-file-app.log") && shows(a, "id:dev-file-worker.log"));
+    // Upload and Download say their word in the toolbar.
+    assert!(has(&app, "Upload") && has(&app, "Download"), "{:?}", texts(&app));
 
     // ---- Sorting: by name first, folders first; Size starts largest first, twice the other way.
     let names = ["old/", "access.log", "app.log", "worker.log"];
@@ -125,8 +129,12 @@ fn device_files_browse() {
     settle(&mut app, 150);
 
     // ---- The quick Filter narrows the list, selects nothing, and says when nothing is left.
+    // It opens in the path row: the list does not move (no layout shift).
+    let list_top = |a: &Headless| a.screen().layout("id:dev-drop-target").unwrap().expect("the list").bounds.origin.y.0;
+    let top = list_top(&app);
     app.press("id:dev-files-filter-toggle").unwrap();
     until(&mut app, "filter field", |a| shows(a, "id:dev-files-filter"));
+    assert_eq!(list_top(&app), top, "the Filter opening moves the list");
     app.type_text("id:dev-files-filter", "WORKER").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:dev-file-worker.log") && shows(&app, "id:dev-file-worker.log.1"));
@@ -137,6 +145,7 @@ fn device_files_browse() {
     until(&mut app, "nothing left", |a| shows(a, "id:dev-files-filter-none"));
     app.press("id:dev-files-filter-close").unwrap();
     until(&mut app, "all back", |a| shows(a, "id:dev-file-app.log") && !shows(a, "id:dev-files-filter"));
+    assert_eq!(list_top(&app), top, "the Filter closing moves the list");
 
     // ---- Symlinks: the link icon, and where it points in its label.
     assert!(shows(&app, "id:dev-link-current.log"), "a link has its mark");
@@ -231,6 +240,13 @@ fn device_files_browse() {
     app.press_key("mod+space").unwrap();
     settle(&mut app, 150);
     assert!(has(&app, "1 selected: current.log"), "⌘Space takes the cursor's row out: {:?}", texts(&app));
+    // On the Mac ⌥Space does it too (⌘Space is often Spotlight's).
+    app.press_key("alt+space").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "2 selected: current.log, worker.log"), "⌥Space puts it back: {:?}", texts(&app));
+    app.press_key("alt+space").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "1 selected: current.log"), "{:?}", texts(&app));
     // Home and End: the first row and the last.
     app.press_key("end").unwrap();
     settle(&mut app, 150);
@@ -376,7 +392,9 @@ fn device_files_browse() {
     app.right_click("id:dev-file-archive").unwrap();
     until(&mut app, "the folder's menu", |a| shows(a, "id:dev-m-follow-logs"));
     app.press("id:dev-m-follow-logs").unwrap();
+    let top = list_top(&app);
     until(&mut app, "waiting", |a| has(a, "Waiting for *.log in /var/log/api/archive/…"));
+    assert_eq!(list_top(&app), top, "waiting moves the list");
     app.press("id:dev-waiting-cancel").unwrap();
     until(&mut app, "cancelled", |a| !shows(a, "id:dev-waiting-logs"));
     app.right_click("id:dev-file-archive").unwrap();
@@ -392,6 +410,17 @@ fn device_files_browse() {
         settle(&mut app, 50);
     }
     assert!(has_part(&app, "Following new.log of prod-2"), "{:?}", texts(&app));
+
+    // ---- Follow from Files set to the open Live Log Space: app.log joins the one new.log opened.
+    assert!(has_part(&app, "a new Live Log Space"), "the first Follow had none to join: {:?}", texts(&app));
+    app.press("id:tab-page-device-prod-2").unwrap();
+    settle(&mut app, 200);
+    until(&mut app, "api listed again", |a| shows(a, "id:dev-file-app.log"));
+    app.press("id:dev-file-app.log").unwrap();
+    settle(&mut app, 150);
+    app.press("id:dev-follow").unwrap();
+    until(&mut app, "joined", |a| has_part(a, "Following app.log of prod-2 in "));
+    assert!(!has_part(&app, "Following app.log of prod-2 in a new Live Log Space"), "{:?}", texts(&app));
 
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -12,7 +12,7 @@ Header của danh sách Device Files SHALL có Name, Size và Modified bấm đ�
 - **THEN** danh sách vẫn sắp theo Size
 
 ### Requirement: Lọc nhanh
-Device Files SHALL có ô Filter, mở bằng icon kính lúp ở header hoặc ⌘F khi danh sách có focus. Ô này SHALL chỉ hiện những dòng có tên chứa chuỗi đã gõ, không phân biệt hoa thường. Filter SHALL NOT chọn dòng nào và SHALL NOT đổi ô đường dẫn. Esc trong ô Filter SHALL xoá nó, và chuyển sang thư mục khác SHALL xoá Filter. Khi không còn dòng nào khớp, danh sách SHALL ghi "No names contain “<chuỗi>”".
+Device Files SHALL có ô Filter, mở bằng icon kính lúp ở cuối dòng đường dẫn hoặc ⌘F khi danh sách có focus. Ô Filter SHALL mở ngay trong dòng đường dẫn, thế chỗ icon kính lúp, để danh sách SHALL NOT dịch chuyển khi Filter mở hay đóng. Dòng ngay dưới đường dẫn SHALL có chiều cao cố định, và các trạng thái "Deleting… N/M" (có Stop) và "Waiting for *.log in …" (có Cancel) SHALL hiện trong dòng đó thay vì chèn thêm dòng phía trên danh sách. Ô này SHALL chỉ hiện những dòng có tên chứa chuỗi đã gõ, không phân biệt hoa thường. Filter SHALL NOT chọn dòng nào và SHALL NOT đổi ô đường dẫn. Esc trong ô Filter SHALL xoá nó, và chuyển sang thư mục khác SHALL xoá Filter. Khi không còn dòng nào khớp, danh sách SHALL ghi "No names contain “<chuỗi>”".
 
 #### Scenario: Lọc trong thư mục log
 - **WHEN** người dùng gõ `worker` vào Filter ở `/var/log/api/`
@@ -81,7 +81,7 @@ Dòng của Device Files SHALL NOT có checkbox. Click vào một dòng, file ha
 - **THEN** chỉ `access.log` còn được chọn, và menu của nó hiện ra
 
 ### Requirement: Bàn phím trong danh sách
-Khi danh sách Device Files có focus, danh sách SHALL có con trỏ dòng và nhận các phím: ↑/↓ di con trỏ và chọn riêng dòng đó; Shift+↑/↓ mở rộng selection từ dòng neo; Ctrl+Space (⌘Space trên Mac) thêm hoặc bỏ dòng dưới con trỏ, và Space trơn SHALL NOT làm gì; Home/End tới dòng đầu, dòng cuối; PageUp/PageDown đi một trang; gõ chữ SHALL nhảy tới dòng đầu tiên có tên bắt đầu bằng các chữ gõ trong vòng 1 giây, không phân biệt hoa thường; Enter (cả ⌘↓) mở thư mục nếu selection là đúng một thư mục, còn lại thì Open a copy các file đã chọn, như double-click; Alt+↑ và ⌘↑ lên một thư mục, và trên Windows và Linux Backspace cũng vậy (trên Mac Backspace SHALL NOT làm gì); Alt+←/→ (⌘[ / ⌘] trên Mac) đi Back/Forward; F5 (⌘R trên Mac) làm mới; Delete và ⌘⌫ mở hộp Delete…; F2 đổi tên dòng dưới con trỏ; ⌘A chọn mọi dòng đang hiện; Esc bỏ selection; ⌘C copy đường dẫn các dòng đã chọn, mỗi đường dẫn một dòng. Các phím này SHALL NOT có tác dụng khi focus đang ở Device Shell, ô đường dẫn hay ô Filter.
+Khi danh sách Device Files có focus, danh sách SHALL có con trỏ dòng và nhận các phím: ↑/↓ di con trỏ và chọn riêng dòng đó; Shift+↑/↓ mở rộng selection từ dòng neo; Ctrl+Space (⌘Space trên Mac, và ⌥Space vì Spotlight thường giữ ⌘Space) thêm hoặc bỏ dòng dưới con trỏ, và Space trơn SHALL NOT làm gì; Home/End tới dòng đầu, dòng cuối; PageUp/PageDown đi số dòng mà danh sách đang hiện, trừ một; gõ chữ SHALL nhảy tới dòng đầu tiên có tên bắt đầu bằng các chữ gõ trong vòng 1 giây, không phân biệt hoa thường; Enter (cả ⌘↓) mở thư mục nếu selection là đúng một thư mục, còn lại thì Open a copy các file đã chọn, như double-click; Alt+↑ và ⌘↑ lên một thư mục, và trên Windows và Linux Backspace cũng vậy (trên Mac Backspace SHALL NOT làm gì); Alt+←/→ (⌘[ / ⌘] trên Mac) đi Back/Forward; F5 (⌘R trên Mac) làm mới; Delete và ⌘⌫ mở hộp Delete…; F2 đổi tên dòng dưới con trỏ; ⌘A chọn mọi dòng đang hiện; Esc bỏ selection; ⌘C copy đường dẫn các dòng đã chọn, mỗi đường dẫn một dòng. Các phím này SHALL NOT có tác dụng khi focus đang ở Device Shell, ô đường dẫn hay ô Filter.
 
 #### Scenario: Xoá bằng bàn phím
 - **WHEN** danh sách có focus, con trỏ ở `tmp.log`, và người dùng nhấn Delete
@@ -125,7 +125,7 @@ Rename… (F2) SHALL biến tên của dòng thành ô sửa ngay trên dòng, c
 - **THEN** dòng "New folder" biến mất, và không có gì được tạo trên Device
 
 ### Requirement: Dialog nổi cho các câu hỏi
-Hộp Delete?, hộp trùng tên và hộp Permissions SHALL là dialog nổi giữa panel Files, không phải hộp chen vào panel. Khi dialog mở, danh sách SHALL NOT nhận chuột hay phím, nhưng Device Shell SHALL vẫn dùng được. Enter SHALL chọn nút chính, Esc SHALL là Cancel. Tiến độ "Deleting… 12/40" kèm Stop SHALL là một dòng trong panel vì không cần trả lời.
+Hộp Delete? và hộp trùng tên SHALL là dialog nổi giữa panel Files, không phải hộp chen vào panel. Khi dialog mở, danh sách SHALL NOT nhận chuột hay phím, nhưng Device Shell SHALL vẫn dùng được. Enter SHALL chọn nút chính, Esc SHALL là Cancel. Tiến độ "Deleting… 12/40" kèm Stop SHALL là một dòng trong panel vì không cần trả lời.
 
 #### Scenario: Hỏi xoá không làm nhảy danh sách
 - **WHEN** người dùng nhấn Delete ở `tmp.log`
@@ -159,3 +159,17 @@ Với một Device SSH đã kết nối, list, mkdir, rename, delete, chmod, t�
 #### Scenario: Duyệt nhiều thư mục liên tiếp
 - **WHEN** người dùng mở lần lượt 5 thư mục trên một Device
 - **THEN** chỉ có một subsystem sftp được mở cho các lần liệt kê đó
+
+### Requirement: Upload và Download có chữ
+Trên thanh công cụ của Device Files, Upload và Download SHALL có icon kèm chữ "Upload", "Download". Các nút khác (New folder, New file, Delete, Open in Shell, Follow Shell folder, Refresh) SHALL là icon có tooltip.
+
+#### Scenario: Thấy ngay nút tải lên
+- **WHEN** người dùng mở Files của "prod-2"
+- **THEN** thanh công cụ có nút ghi "Upload" và nút ghi "Download"
+
+### Requirement: Follow từ Files vào đâu
+Setting "Follow from Files" (Settings › Live & remote › Devices) SHALL có hai lựa chọn: "A new Live Log Space" (mặc định) và "The open Live Log Space of the Device". Với lựa chọn thứ hai, Follow, "Follow N files" và "Follow logs in it" trong Device Files SHALL thêm file vào Live Log Space mới nhất đang có tab mở và đang theo dõi Device đó; không có Live Log Space nào như vậy thì SHALL tạo cái mới.
+
+#### Scenario: Thêm vào Log Space đang mở
+- **WHEN** "Follow from Files" là "The open Live Log Space of the Device", Live Log Space "prod-2" đang mở và theo dõi `new.log` của prod-2, và người dùng chọn `app.log` rồi bấm Follow
+- **THEN** `app.log` được thêm vào "prod-2", không có Live Log Space mới

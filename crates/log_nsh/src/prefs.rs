@@ -106,7 +106,7 @@ pub const PERF_MONITOR_OPTS: &[(&str, &str)] = &[("off", "Off"), ("fps", "Frame 
 pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortable", "Comfortable")];
 
 /// Every setting, page by page.
-pub const DEFS: [Def; 25] = [
+pub const DEFS: [Def; 27] = [
     def(SetPage::Appearance, "theme", "Theme", "all windows", "The colors of every window, light or dark. Moving through the list shows each one; Esc goes back.", Kind::Theme, true),
     def(SetPage::Appearance, "perfMonitor", "Performance Monitor", "all windows", "Measure how fast the app draws, to find what is slow. Frame rate: a small pill with the frames a second. Panel: the readings and the frame-cost trace. While on, the app's log gets one nsh::fps line a second. Off measures nothing. Starting with NSH_FPS set shows it whatever this says.", Kind::Choice { def: "off", opts: PERF_MONITOR_OPTS }, true),
     def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines.", Kind::Switch(true), true),
@@ -123,6 +123,8 @@ pub const DEFS: [Def; 25] = [
     Def { group: "Live Globs", ..def(SetPage::Live, "globFiles", "Files per Live Glob", "", "The most files one Live Glob reads at once. Past it, the newest-changed files win and the status bar says how many wait.", Kind::Number { def: 50, unit: "files" }, true) },
     def(SetPage::Live, "globScan", "Look for new files every", "", "How often a Live Glob checks its folder for files that start to match.", Kind::Number { def: 5, unit: "s" }, true),
     Def { group: "Devices", ..def(SetPage::Live, DOWNLOAD_DIR, "Download folder", "Device Files", "Where Download saves the files and folders of a Device. Download to… still asks each time.", Kind::Folder { default: "~/Downloads" }, true) },
+    def(SetPage::Live, FILES_FOLLOW, "Follow from Files", "Device Files", "Where Follow in Device Files puts the files: always a new Live Log Space, or the Live Log Space with an open tab that already follows that Device (the newest), a new one when there is none.", Kind::Choice { def: "new", opts: FILES_FOLLOW_OPTS }, true),
+    def(SetPage::Live, XFER_AT_ONCE, "Files copied at once", "per Device", "How many files Upload and Download copy at the same time on one Device, from 1 to 8; the others wait. Every copy shares the Device's connection with its Shell and its live files: more makes them slower.", Kind::Number { def: 4, unit: "files" }, true),
     def(SetPage::Live, EDITOR, "Editor", "Device Files", "What Edit… opens a file of a Device with: a command such as code, subl or notepad++, given the file's path as its last argument. Empty: the default app of this computer for that kind of file. Each save is uploaded to the Device as you save.", Kind::Command { default: "the default app of this computer" }, true),
     Def { group: "ADB", ..def(SetPage::Live, ADB_PROGRAM, "ADB program", "ADB Devices", "The adb program that starts the adb server when none runs. Empty: the one of the Android SDK (ANDROID_HOME, the usual SDK folder) or on the PATH. A server already running is used as it is.", Kind::Path { default: "found on its own" }, true) },
     def(SetPage::Memory, "warmBudget", "Warm Tab Budget", "all tabs", "Memory tabs you left may keep so they come back at once. 0 turns it off: a tab stops holding lines as soon as you leave it.", Kind::Number { def: 512, unit: "MB" }, false),
@@ -136,6 +138,15 @@ pub const DEFS: [Def; 25] = [
 
 /// Where Device Files downloads to (Settings › Live & remote); empty: `~/Downloads`.
 pub const DOWNLOAD_DIR: &str = "downloadDir";
+
+/// Where Follow in Device Files puts the files (Settings › Live & remote ›
+/// Devices): `new`, or `open` (the Device's open Live Log Space).
+pub const FILES_FOLLOW: &str = "filesFollow";
+pub const FILES_FOLLOW_OPTS: &[(&str, &str)] = &[("new", "A new Live Log Space"), ("open", "The open Live Log Space of the Device")];
+
+/// How many files copy at once on one Device (Settings › Live & remote ›
+/// Devices), 1 to 8.
+pub const XFER_AT_ONCE: &str = "xferAtOnce";
 
 /// The command Edit… opens a Device's file with (Settings › Live & remote ›
 /// Devices); empty: the default app of this computer.

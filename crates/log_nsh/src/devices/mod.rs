@@ -80,7 +80,7 @@ pub struct Transfer {
     pub files: Option<(usize, usize)>,
     /// A folder: its files that failed.
     pub failed: usize,
-    /// Its turn has not come yet ([`xfer::MAX_RUNNING`] files run at once).
+    /// Its turn has not come yet ("Files copied at once" run at once).
     pub waiting: bool,
     pub cancelled: bool,
     /// An Edit… in progress (`edit`): a row that stays while the file is edited,
@@ -183,8 +183,6 @@ pub struct Rt {
     pub clashes: Vec<xfer::ClashItem>,
     /// A recursive Delete running: (done, of).
     pub deleting: Option<(usize, usize)>,
-    /// Permissions… is open for these (`(full path, is folder)`).
-    pub perms: Option<Vec<(String, bool)>>,
     /// Delete… asks about these (`(full path, is folder)`).
     pub asking: Option<Vec<(String, bool)>>,
     /// A name typed on a row of the list: a new name, or a new folder's or file's.
@@ -257,9 +255,16 @@ struct Side {
     dialog: Option<(std::rc::Rc<dyn Fn()>, std::rc::Rc<dyn Fn()>)>,
     /// When a row was last pressed: the list's empty space does not take that press too.
     row_press_ms: u64,
+    /// The height of the Files list's viewport, as last laid out: a page of PageUp and PageDown.
+    list_h: f32,
 }
 
-/// The open dialog of `name` (Delete?, a name taken, Permissions): what
+/// The Files list of `name` was laid out `h` high.
+pub(crate) fn set_list_height(name: &str, h: f32) {
+    side(name, |s| s.list_h = h);
+}
+
+/// The open dialog of `name` (Delete?, a name taken): what
 /// Enter and Esc do while it shows.
 pub(crate) fn set_dialog(name: &str, ok: impl Fn() + 'static, cancel: impl Fn() + 'static) {
     side(name, |s| s.dialog = Some((std::rc::Rc::new(ok), std::rc::Rc::new(cancel))));
@@ -1084,10 +1089,10 @@ pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
     if files.is_empty() {
         return;
     }
-    // Follow: the files are read live, in a new Live Log Space.
+    // Follow: the files are read live, in a new Live Log Space or the Device's open one (Settings).
     if follow {
         w.dev.update(name, |rt| rt.ticks.clear());
-        crate::live::follow(w, name, files.into_iter().map(device::Follow::File).collect(), None, None);
+        crate::live::follow(w, name, files.into_iter().map(device::Follow::File).collect(), follow_into(w, name), None);
         return;
     }
     let dir = copies_dir(name);
@@ -1666,6 +1671,16 @@ pub fn answer_big(w: Ws, name: &str, edit_it: bool) {
     }
 }
 
+/// Where Follow from Files goes on the Device `name`: None (a new Live Log
+/// Space), or with "Follow from Files" set to the open Live Log Space, the
+/// newest one with a tab open that follows something on this Device.
+pub fn follow_into(w: Ws, name: &str) -> Option<u64> {
+    if w.set.prefs.with_untracked(|p| p.choice(crate::prefs::FILES_FOLLOW)) != "open" {
+        return None;
+    }
+    crate::live::spaces(w).into_iter().map(|(id, _)| id).filter(|id| crate::live::follows_on(w, *id, name) && w.loaded_space_untracked(*id).is_some()).max()
+}
+
 /// Follow logs in it: follows the glob `<dir>*.log` as a Live Glob, the
 /// files that match now and those that start to match. A folder with no
 /// `.log` file yet is waited on ([`wait_logs`]): Files says so, with Cancel.
@@ -1706,7 +1721,7 @@ fn look_for_logs(w: Ws, name: &str, dir: String, first: bool) {
                         return;
                     }
                     w.dev.update(&n, |rt| rt.waiting_logs.retain(|x| *x != dir));
-                    crate::live::picker::follow_glob(w, &n, now, None, None, None, pat);
+                    crate::live::picker::follow_glob(w, &n, now, follow_into(w, &n), None, None, pat);
                 }
                 Err(e) => {
                     w.dev.update(&n, |rt| rt.waiting_logs.retain(|x| *x != dir));
@@ -1835,20 +1850,21 @@ pub fn empty_pressed(w: Ws, name: &str) {
     });
 }
 
-/// Permissions… for `items` (`(full path, is folder)`).
-pub fn open_perms(w: Ws, name: &str, items: Vec<(String, bool)>) {
-    set_list_focus(w.dev, name, true);
-    w.dev.update(name, |rt| rt.perms = Some(items));
-}
-
-/// Whether a dialog of Files shows (Delete?, a name taken, Permissions,
+/// Whether a dialog of Files shows (Delete?, a name taken,
 /// what Edit… asks).
 pub fn dialog_open(rt: &Rt) -> bool {
-    rt.asking.is_some() || rt.perms.is_some() || !rt.clashes.is_empty() || !rt.edit_asks.is_empty() || rt.big.is_some()
+    rt.asking.is_some() || !rt.clashes.is_empty() || !rt.edit_asks.is_empty() || rt.big.is_some()
 }
 
-/// The rows a PageUp or PageDown moves.
+/// The rows a PageUp or PageDown moves before the list is laid out.
 const PAGE_ROWS: usize = 12;
+
+/// The rows a PageUp or PageDown moves: those the list shows, less one
+/// (the row at the edge stays in sight), as Explorer and Finder do.
+fn page_rows(name: &str) -> usize {
+    let h = side(name, |s| s.list_h);
+    if h <= 0.0 { PAGE_ROWS } else { ((h / crate::kit::size::ROW_H).floor() as usize).saturating_sub(1).max(1) }
+}
 /// Letters typed within this long go to a name together.
 const TYPE_AHEAD_MS: u64 = 1000;
 
@@ -1923,7 +1939,7 @@ pub fn list_key(w: Ws, name: &str, key: &str) -> bool {
             select_only(w, name, &r);
         }
     };
-    let page = PAGE_ROWS as isize;
+    let page = page_rows(name) as isize;
     match key {
         // Selecting reads nothing, so the selection follows the cursor.
         "up" => to(moved(-1), false),
@@ -1934,7 +1950,7 @@ pub fn list_key(w: Ws, name: &str, key: &str) -> bool {
         "end" => to(rows.last().cloned(), false),
         "pageup" => to(moved(-page), false),
         "pagedown" => to(moved(page), false),
-        "mod+space" | "ctrl+space" => {
+        "mod+space" | "ctrl+space" | "alt+space" => {
             let Some(c) = cursor else { return true };
             w.dev.update(name, |rt| {
                 toggle(rt, &c);

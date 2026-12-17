@@ -19,11 +19,10 @@ Device Files (dock phải của tab Device SSH) hiện chỉ đủ để chọn 
 **B. Truyền file và quyền**
 
 - **Upload và download cả thư mục.** Thả thư mục lên danh sách, chọn thư mục trong hộp Upload, hoặc tick thư mục rồi Download. Mỗi thư mục là một dòng Transfer có tiến độ tổng (số file và số byte), huỷ một lần là huỷ hết.
-- **Hàng đợi Transfer.** Mỗi Device chạy tối đa 4 file cùng lúc, phần còn lại ghi "Waiting". Hiện nay mọi file chạy cùng lúc.
+- **Hàng đợi Transfer.** Mỗi Device chạy cùng lúc nhiều nhất "Files copied at once" file (Settings, 1 tới 8, mặc định 4), phần còn lại ghi "Waiting". Mỗi dòng có nút ×. Hiện nay mọi file chạy cùng lúc.
 - **Chọn nơi lưu.** Có "Download to…" (spec đã có, code chưa làm) và setting "Download folder" (mặc định `~/Downloads`).
 - **Hỏi khi trùng tên** lúc upload hoặc "Download to…": Overwrite, Skip, Keep both, kèm ô "Apply to all". Download nhanh vào Download folder vẫn tự đặt tên khác như hiện nay.
 - **Kéo file và thư mục từ Files ra Finder hoặc Explorer** để tải về chỗ thả. Phần này cần nsh hỗ trợ kéo ra ngoài app (xem design).
-- **Permissions…** trong menu ⋯: hộp thoại rwx cho owner, group, others, có ô octal và tuỳ chọn "Apply to everything inside" cho thư mục.
 - **New file** trên thanh công cụ: tạo file trống, không ghi đè file đã có.
 
 **C. Hành vi quen thuộc (sau UX review, xem `ux-review.md`)**
@@ -32,15 +31,15 @@ Người dùng đến từ Explorer, Finder, WinSCP và MobaXterm. Những chỗ
 
 - **Menu chuột phải hiện tại con trỏ.** Menu từ ⋯ vẫn hiện dưới nút. Chuột phải vào chỗ trống mở menu của thư mục đang xem. Mục mặc định (lệnh của double-click) đứng đầu và in đậm.
 - **Sửa tên ngay trên dòng.** Rename, New folder và New file sửa trên dòng của danh sách, không còn ô phía trên. Enter lưu, Esc huỷ.
-- **Dialog nổi** cho Delete?, trùng tên và Permissions, thay cho hộp trong panel đẩy danh sách xuống. Hộp trùng tên ghi size và giờ sửa của cả hai bản.
+- **Dialog nổi** cho Delete? và trùng tên, thay cho hộp trong panel đẩy danh sách xuống. Hộp trùng tên ghi size và giờ sửa của cả hai bản.
 - **Back và Forward** (Alt+←/→, ⌘[ ⌘]). Lên thư mục cha thì chọn sẵn thư mục vừa rời. Click chỗ trống bỏ chọn.
 - **Ô đường dẫn**: chuyển thư mục khi Enter, gợi ý thư mục con khi gõ, Tab hoàn tất tên. Khi không focus thì hiện breadcrumb bấm được từng đoạn.
 - **Phím quen thuộc**: gõ chữ để nhảy tới tên, F5/⌘R làm mới, Home/End, PageUp/PageDown, Alt+↑ lên thư mục cha. Ctrl/⌘+Space thêm hoặc bỏ dòng; Space trơn không làm gì. Trên Mac, Backspace (phím delete) không lên thư mục cha.
 - **Sort**: Size và Modified bấm lần đầu là giảm dần (lớn nhất, mới nhất trước).
 - **Double-click một file là xem, không Follow**: Open a copy (Enter cũng vậy). Follow chỉ qua nút ở thanh dưới và menu. Edit bằng editor của máy là change `files-edit-in-editor`.
 - **"Follow logs in it (*.log)"** trong menu thư mục, thay cho "Pick every log in it".
+- **Sau review lần hai (7d):** bỏ hộp Permissions… (đổi quyền bằng `chmod` trong Shell; cột Permissions vẫn để xem); Upload và Download có chữ; ⌥Space trên Mac; PageUp/PageDown theo chiều cao danh sách; setting "Follow from Files" (Live Log Space mới, hoặc cái đang mở của Device); Enter trong hộp trùng tên là Keep both; nút × trên từng dòng Transfers; setting "Files copied at once".
 - **Transfers**: Retry cho dòng Failed; "Show in Finder/Explorer" cho download đã xong. Download nhanh trùng tên thì đặt `app (1).log` như trình duyệt.
-- **Permissions đệ quy** chỉ cho execute vào thư mục và file vốn đã chạy được (kiểu `chmod X`), không làm mọi file thành chạy được.
 
 **Không làm:** mở file bằng editor hoặc app mặc định rồi tự upload khi lưu (change `files-edit-in-editor`). ADB chưa có Remote nên các thao tác mới chỉ dành cho SSH.
 
@@ -49,7 +48,7 @@ Người dùng đến từ Explorer, Finder, WinSCP và MobaXterm. Những chỗ
 ### New Capabilities
 
 - `device-files-browse`: sắp xếp, lọc, Home, cột Permissions và Owner, symlink, chọn nhiều, bàn phím, Open in Shell, New file.
-- `device-files-transfer`: upload và download thư mục, hàng đợi Transfer, chọn nơi lưu, hỏi khi trùng tên, kéo ra ngoài app, xoá đệ quy, Permissions.
+- `device-files-transfer`: upload và download thư mục, hàng đợi Transfer, chọn nơi lưu, hỏi khi trùng tên, kéo ra ngoài app, xoá đệ quy.
 
 ### Modified Capabilities
 
@@ -57,7 +56,7 @@ Người dùng đến từ Explorer, Finder, WinSCP và MobaXterm. Những chỗ
 
 ## Impact
 
-- `crates/log_nsh/src/devices/files.rs`: header sắp xếp được, menu cột, ô Filter, chọn nhiều, phím tắt, hộp Permissions, hộp hỏi khi trùng tên, nguồn kéo ra ngoài.
+- `crates/log_nsh/src/devices/files.rs`: header sắp xếp được, menu cột, ô Filter, chọn nhiều, phím tắt, hộp hỏi khi trùng tên, nguồn kéo ra ngoài.
 - `crates/log_nsh/src/devices/mod.rs`: hàng đợi Transfer, transfer thư mục, xoá đệ quy, Open in Shell, Download to…, setting Download folder.
 - `crates/log_nsh/src/device/remote.rs`: `FileEntry` thêm `perm`, `owner`, `group`, `link_target`. Trait `Remote` thêm `chmod`, `create_file`, `walk`, `exists`, có cài mặc định trả về "not supported".
 - `crates/log_nsh/src/device/ssh.rs` và `crates/log_core/src/remote/session.rs`, `browse.rs`: SFTP session được giữ lại, `list_dir` trả thêm quyền, owner và đích của link.

@@ -1,7 +1,7 @@
 //! What Files does with many files at once: the Transfer queue of each
-//! Device (at most [`MAX_RUNNING`] files copy at a time, the others wait),
+//! Device (at most "Files copied at once" files copy at a time, the others wait),
 //! a folder as one Transfer row, Cancel, names that clash asked about
-//! ([`Clash`]), and the walks of a recursive Delete and of Permissions.
+//! ([`Clash`]), and the walk of a recursive Delete.
 
 use super::*;
 use super::files_view::{free_local, keep_both_name};
@@ -9,8 +9,14 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
 
-/// The most files one Device copies at once; the others wait their turn.
-pub const MAX_RUNNING: usize = 4;
+/// The most files "Files copied at once" may set.
+pub const MAX_AT_ONCE: u64 = 8;
+
+/// The most files one Device copies at once (Settings › Live & remote ›
+/// Devices, 1 to 8, 4 by default); the others wait their turn.
+fn at_once(w: Ws) -> usize {
+    w.set.prefs.with_untracked(|p| p.number(crate::prefs::XFER_AT_ONCE)).clamp(1, MAX_AT_ONCE) as usize
+}
 
 /// One file to copy, as part of the Transfer row `tid`.
 struct Job {
@@ -106,13 +112,14 @@ fn job(tid: u64, up: bool, local: PathBuf, remote: String, size: u64) -> Job {
     Job { tid, seq, up, local, remote, size }
 }
 
-/// Starts waiting files while fewer than [`MAX_RUNNING`] run.
+/// Starts waiting files while fewer than [`at_once`] run.
 fn pump(w: Ws, name: &str) {
+    let max = at_once(w);
     loop {
         let next = QUEUES.with(|q| {
             let mut q = q.borrow_mut();
             let q = q.entry(name.to_string()).or_default();
-            if q.running >= MAX_RUNNING {
+            if q.running >= max {
                 return None;
             }
             let j = q.waiting.pop_front()?;
@@ -287,6 +294,14 @@ pub fn cancel(w: Ws, name: &str, tid: u64) {
         }
     });
     end_row(w, name, tid, Err(device::CANCELLED.into()));
+}
+
+/// × of the Transfer row `tid`: a running or waiting one is cancelled
+/// first (the files already copied stay), then the row goes.
+pub fn close(w: Ws, name: &str, tid: u64) {
+    cancel(w, name, tid);
+    FAILED.with(|f| f.borrow_mut().remove(&tid));
+    w.dev.update(name, |rt| rt.transfers.retain(|t| t.id != tid));
 }
 
 /// Whether Retry can copy again the files of the ended row `tid` that failed.
@@ -665,7 +680,7 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
     });
 }
 
-// ----- delete and permissions ----------------------------------------------------
+// ----- delete ----------------------------------------------------
 
 /// How many files and folders are under the folders `dirs` (full paths
 /// ending in `/`), the folders themselves counted: what Delete asks about.
@@ -781,42 +796,5 @@ pub fn stop_delete(name: &str) {
         if let Some(s) = m.borrow().get(name) {
             s.store(true, Ordering::SeqCst);
         }
-    });
-}
-
-/// Sets the permission bits `mode` of `items` (`(full path, is folder)`),
-/// and of everything inside the folders with `deep`.
-pub fn chmod(w: Ws, name: &str, items: Vec<(String, bool)>, mode: u32, deep: bool) {
-    let Some(d) = w.dev.get(name) else { return };
-    let n = name.to_string();
-    w.root.run(|| {
-        spawn(async move {
-            let r = blocking(move || {
-                let r = device::remote();
-                // (path, the mode it gets): what was picked gets `mode`; inside a
-                // folder, folders get it and files only run if they already did.
-                let mut paths: Vec<(String, u32)> = Vec::new();
-                for (p, is_dir) in items {
-                    if is_dir && deep {
-                        let top = format!("{}/", p.trim_end_matches('/'));
-                        if let Ok(tree) = r.walk(&d, &top) {
-                            paths.extend(tree.into_iter().filter(|(_, e)| e.link.is_none()).map(|(rel, e)| (format!("{top}{rel}"), files_view::deep_mode(mode, e.is_dir, e.perm))));
-                        }
-                    }
-                    paths.push((p, mode));
-                }
-                let total = paths.len();
-                let errs: Vec<String> = paths.iter().filter_map(|(p, m)| r.chmod(&d, p, *m).err()).collect();
-                (total, errs)
-            })
-            .await
-            .unwrap_or_else(|e| (1, vec![e.to_string()]));
-            let (total, errs) = r;
-            match errs.first() {
-                None => w.say(format!("Permissions {:o} set on {}", mode, plural_item(total))),
-                Some(e) => w.say(format!("{} kept their permissions: {e}", plural_item(errs.len()))),
-            }
-            list(w, &n, &w.dev.rt_of(&n).path);
-        })
     });
 }
