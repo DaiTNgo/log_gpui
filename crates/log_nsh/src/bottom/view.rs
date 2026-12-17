@@ -69,7 +69,11 @@ fn place_menu(w: Ws, k: FpTab, at: Point<Points>) {
 }
 
 fn hide_label(k: FpTab) -> &'static str {
-    if k == FpTab::Terminal { "Close Terminal" } else { "Hide Inspector" }
+    match k {
+        FpTab::Terminal => "Close Terminal",
+        FpTab::Otel => "Hide OpenTelemetry",
+        _ => "Hide Inspector",
+    }
 }
 
 fn list_menu(w: Ws, n: u32, at: Point<Points>) {
@@ -90,6 +94,7 @@ fn body(w: Ws, k: FpTab) -> View {
         FpTab::Bookmarks => crate::bookmarks::bookmarks_tab(w),
         FpTab::Terminal => crate::terminal::body(w),
         FpTab::Inspector => crate::inspector::body(w),
+        FpTab::Otel => crate::otel_tab::body(w),
     }
 }
 
@@ -189,7 +194,7 @@ fn actions(w: Ws, k: FpTab) -> View {
                     .child(btn(w, EXPORT_ICON, "Export…", "bm-export".into(), move |w, _| if some() { w.export_bookmarks() })),
             );
         }
-        FpTab::Terminal => {}
+        FpTab::Terminal | FpTab::Otel => {}
         FpTab::Inspector => {
             // Pretty: how the JSON of a line shows, before the place button.
             v = v.child(crate::inspector::pretty_switch(w));
@@ -369,11 +374,11 @@ fn tab_row(w: Ws, c: usize, first: bool) -> View {
         let here = l.column(c);
         let (tabs, active) = if here.contains(&FpTab::Focus) { (w.fp.tabs.get(), w.fp.active.get()) } else { (Vec::new(), 0) };
         let (lists, list) = if here.contains(&FpTab::Bookmarks) { (w.bottom.lists.get(), w.bottom.list.get()) } else { (Vec::new(), 0) };
-        let live = present(w, FpTab::Terminal);
+        let pres = presence(w);
         untracked(|| {
             let mut v = view().flex_1().min_w(px(0.0)).h_full().flex_row().items_end().gap(px(sp::MD));
             for k in l.column(c) {
-                if k == FpTab::Terminal && !live {
+                if !pres[idx(k)] {
                     continue;
                 }
                 let in_group = shows && k == open;
@@ -406,8 +411,12 @@ fn tab_row(w: Ws, c: usize, first: bool) -> View {
                             ));
                         }
                     }
-                    FpTab::Terminal | FpTab::Inspector => {
-                        let tip = if k == FpTab::Terminal { format!("Terminal  {} — / commands and ! on the Device", crate::palette_ui::key_label("ctrl+`")) } else { format!("Inspector  {} — the current line exactly as stored", crate::palette_ui::key_label("mod+i")) };
+                    FpTab::Terminal | FpTab::Inspector | FpTab::Otel => {
+                        let tip = match k {
+                            FpTab::Terminal => format!("Terminal  {} — / commands and ! on the Device", crate::palette_ui::key_label("ctrl+`")),
+                            FpTab::Otel => "OpenTelemetry — the traces of this Log Space, and their spans' lines".to_string(),
+                            _ => format!("Inspector  {} — the current line exactly as stored", crate::palette_ui::key_label("mod+i")),
+                        };
                         group.push(grip(w, k,
                             tab(ui(name_of(k)), format!("bv-tab-{}", id_of(k)), in_group, lit, None)
                                 .label(tip)
@@ -420,7 +429,7 @@ fn tab_row(w: Ws, c: usize, first: bool) -> View {
             }
             if first {
                 for k in l.order {
-                    if l.slot(k) == Slot::Window && (k != FpTab::Terminal || live) {
+                    if l.slot(k) == Slot::Window && pres[idx(k)] {
                         v = v.child(
                             row_btn()
                                 .flex_shrink_0()
@@ -461,7 +470,7 @@ fn group_tabs(w: Ws, k: FpTab) -> View {
     view().flex_1().min_w(px(0.0)).h_full().flex_row().items_end().child(dynamic(move || {
         let mut tabs: Vec<View> = Vec::new();
         match k {
-            FpTab::Terminal | FpTab::Inspector => {
+            FpTab::Terminal | FpTab::Inspector | FpTab::Otel => {
                 tabs.push(tab(ui(name_of(k)), format!("{}-name", id_of(k)), true, lit, None).on_press(move || {
                     focus_part(w, k);
                     if k == FpTab::Terminal {
@@ -508,7 +517,7 @@ fn head(w: Ws, k: FpTab) -> View {
         h = h.child(terminal_note(w).self_center().mb(px(-sp::SM)));
     }
     let buttons = view().flex_row().items_center().gap(px(sp::XXS)).self_center().mb(px(-sp::SM));
-    let buttons = if matches!(k, FpTab::Inspector | FpTab::Terminal) {
+    let buttons = if matches!(k, FpTab::Inspector | FpTab::Terminal | FpTab::Otel) {
         // The places menu, and × that hides the part.
         let id = id_of(k);
         buttons
@@ -755,11 +764,11 @@ pub fn windows(w: Ws) -> impl IntoElement {
                         w.theme.generation.get();
                         untracked(move || {
                             let v = view().flex_1().bg(rgb(pal::BG.get())).text_color(rgb(pal::FG.get())).test_id(&format!("window-{}", id_of(k)));
-                            if k != FpTab::Terminal {
+                            if !matches!(k, FpTab::Terminal | FpTab::Otel) {
                                 return v.child(head(w, k)).child(body(w, k));
                             }
                             v.child(when(move || present(w, k), move || view().flex_1().min_h(px(0.0)).child(head(w, k)).child(body(w, k))))
-                                .child(when(move || !present(w, k), move || ui(crate::terminal::NO_DEVICE).p(px(sp::XXL)).text_color(rgb(pal::FAINT.get())).test_id("window-term-none")))
+                                .child(when(move || !present(w, k), move || ui(absent_text(k)).p(px(sp::XXL)).text_color(rgb(pal::FAINT.get())).test_id(&format!("window-{}-none", id_of(k)))))
                         })
                     }))
                 }),

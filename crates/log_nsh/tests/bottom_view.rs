@@ -134,6 +134,7 @@ fn the_bottom_view() {
     // The groups: Focus Tabs, Bookmarks, Inspector; a static file has no Terminal.
     assert!(shows(&app, "id:focus-tab-1") && shows(&app, "id:fp-bookmarks") && shows(&app, "id:bv-tab-insp"));
     assert!(!shows(&app, "id:bv-tab-term"), "no Terminal on a static file");
+    assert!(!shows(&app, "id:bv-tab-otel"), "no OpenTelemetry group on a file with no telemetry");
     app.press_key("ctrl+`").unwrap();
     settle(&mut app, 150);
     assert!(!shows(&app, "id:terminal") && has(&app, "This Log Space has no Device to run commands on"), "{:?}", texts(&app));

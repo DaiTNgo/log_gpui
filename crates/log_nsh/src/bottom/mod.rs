@@ -1,9 +1,10 @@
 //! The Bottom View (design 01b, ADR-0034): the pane under the Main View (the
 //! log) that was the Focus Pane. Its groups are Focus Tabs | Bookmarks |
-//! Terminal | Inspector. A tab shows its name only. The Terminal group is
-//! there only on a Live Log Space that follows a Device
-//! (`terminal::has_terminal`): elsewhere it is not drawn and its own window
-//! says why, its place kept for when such a Log Space shows again.
+//! Terminal | Inspector | OpenTelemetry. A tab shows its name only. The
+//! Terminal group is there only on a Live Log Space that follows a Device
+//! (`terminal::has_terminal`), the OpenTelemetry group only on a Log Space
+//! with telemetry (`otel::has_telemetry`): elsewhere it is not drawn and its
+//! own window says why, its place kept for when such a Log Space shows again.
 //!
 //! The Bottom View is a row of one to four equal columns (spec
 //! `bottom-view-layout`). Each column is a tab row of its own holding one or
@@ -54,7 +55,7 @@ pub use view::{bottom_view, windows};
 use crate::palette_ui::Command;
 use crate::state::*;
 use dnd::{DropPlan, Grab, Rect};
-use layout::{KINDS, idx, layout_file, load, name_of};
+use layout::{KINDS, MAX_COLS, N_GROUPS, idx, layout_file, load, name_of};
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::prelude::*;
 
@@ -66,9 +67,9 @@ pub struct Bottom {
     /// The columns and order of the layout, without its sizes and open
     /// groups: what is built from them is not built again while a splitter
     /// is dragged or another tab opens.
-    arrangement: Memo<([Slot; 4], [FpTab; 4])>,
+    arrangement: Memo<([Slot; N_GROUPS], [FpTab; N_GROUPS])>,
     /// Each column's open group.
-    opens: Memo<[FpTab; 4]>,
+    opens: Memo<[FpTab; MAX_COLS]>,
     /// The Bookmarks lists (their numbers, the first is 1) and the open one.
     pub lists: Signal<Vec<u32>>,
     pub list: Signal<u32>,
@@ -81,17 +82,17 @@ pub struct Bottom {
     shown_at: Signal<Option<Rect>>,
     view_ref: ElementRef,
     /// Each column, and its tab row, measured with the Bottom View (by column).
-    col_at: Signal<[Option<Rect>; 4]>,
-    col_refs: [ElementRef; 4],
-    bar_at: Signal<[Option<Rect>; 4]>,
-    bar_refs: [ElementRef; 4],
+    col_at: Signal<[Option<Rect>; MAX_COLS]>,
+    col_refs: [ElementRef; MAX_COLS],
+    bar_at: Signal<[Option<Rect>; MAX_COLS]>,
+    bar_refs: [ElementRef; MAX_COLS],
     /// The `group_box` frames in the tab rows (by `idx`), measured with the Bottom View.
-    pub(super) group_at: Signal<[Option<Rect>; 4]>,
-    pub(super) group_refs: [ElementRef; 4],
+    pub(super) group_at: Signal<[Option<Rect>; N_GROUPS]>,
+    pub(super) group_refs: [ElementRef; N_GROUPS],
     /// What a drop where the drag is now would do (shown, not done), the
     /// tab row's boxes slid to show a reorder (by `idx`), and the group dragged.
     pub(super) plan: Signal<Option<DropPlan>>,
-    pub(super) rail_dx: Signal<[f32; 4]>,
+    pub(super) rail_dx: Signal<[f32; N_GROUPS]>,
     pub(super) dragged: Signal<Option<FpTab>>,
     /// The group held up by a long press on one of its tabs, and where (in
     /// window points), until the pointer moves (Native Shell's drag then
@@ -113,6 +114,10 @@ pub struct Bottom {
     seen: Signal<(bool, usize)>,
     /// A Log Space's view is being put back: its Search and Filter are not the user's doing.
     restoring: Signal<bool>,
+    /// The Log Space shown has telemetry (`otel::has_telemetry`): the
+    /// OpenTelemetry group is there. Set when another Log Space shows or
+    /// its lineage changes, not at every Live batch.
+    pub otel_here: Signal<bool>,
 }
 
 impl Bottom {
@@ -120,7 +125,9 @@ impl Bottom {
         let layout = signal(load());
         let arrangement = computed(move || layout.with(|l| (l.slot, l.order)));
         let opens = computed(move || layout.with(|l| l.open));
-        let refs = || [element_ref(), element_ref(), element_ref(), element_ref()];
+        fn refs<const N: usize>() -> [ElementRef; N] {
+            std::array::from_fn(|_| element_ref())
+        }
         Bottom {
             layout,
             arrangement,
@@ -132,14 +139,14 @@ impl Bottom {
             rename_text: signal(String::new()),
             shown_at: signal(None),
             view_ref: element_ref(),
-            col_at: signal([None; 4]),
+            col_at: signal([None; MAX_COLS]),
             col_refs: refs(),
-            bar_at: signal([None; 4]),
+            bar_at: signal([None; MAX_COLS]),
             bar_refs: refs(),
-            group_at: signal([None; 4]),
+            group_at: signal([None; N_GROUPS]),
             group_refs: refs(),
             plan: signal(None),
-            rail_dx: signal([0.0; 4]),
+            rail_dx: signal([0.0; N_GROUPS]),
             dragged: signal(None),
             lifted: signal(None),
             meas_gen: signal(0),
@@ -150,21 +157,50 @@ impl Bottom {
             auto_done: signal(false),
             seen: signal((false, 0)),
             restoring: signal(false),
+            otel_here: signal(false),
         }
     }
 }
 
 // ----- what shows where --------------------------------------------------------------
 
-/// The Terminal group is there only on a Live Log Space that follows a Device; the others always.
-/// It reads the Device's name memo, not the shown space: a Live batch does
-/// not run again what reads it (`cols`, `active`, the open tab's body).
+/// The Terminal group is there only on a Live Log Space that follows a
+/// Device, the OpenTelemetry group only on one with telemetry; the others
+/// always. They read signals set apart, not the shown space: a Live batch
+/// does not run again what reads it (`cols`, `active`, the open tab's body).
 pub fn present(w: Ws, k: FpTab) -> bool {
-    k != FpTab::Terminal || crate::terminal::has_terminal(w)
+    match k {
+        FpTab::Terminal => crate::terminal::has_terminal(w),
+        FpTab::Otel => w.bottom.otel_here.get(),
+        _ => true,
+    }
+}
+
+/// What the status bar says when group `k` is asked for where it is not there.
+fn absent_text(k: FpTab) -> &'static str {
+    if k == FpTab::Otel { crate::otel_tab::NO_TELEMETRY } else { crate::terminal::NO_DEVICE }
+}
+
+/// Keeps `otel_here` right: looked at again only when another Log Space
+/// shows, its lineage changes, or its first line comes (a Live one starts empty).
+fn watch_telemetry(w: Ws) {
+    let seen = std::cell::Cell::new(None::<Option<(u64, u64, bool)>>);
+    effect(move || {
+        let key = w.file.with(|f| f.as_ref().map(|f| (f.id, f.space.lineage(), f.space.len() > 0)));
+        if seen.replace(Some(key)) == Some(key) {
+            return;
+        }
+        untracked(|| {
+            let here = w.file.with(|f| f.as_ref().is_some_and(|f| crate::otel::has_telemetry(&f.space)));
+            if w.bottom.otel_here.get() != here {
+                w.bottom.otel_here.set(here);
+            }
+        });
+    });
 }
 
 /// Which groups are there, by `idx`.
-fn presence(w: Ws) -> [bool; 4] {
+fn presence(w: Ws) -> [bool; N_GROUPS] {
     KINDS.map(|k| present(w, k))
 }
 
@@ -175,7 +211,7 @@ pub fn slot(w: Ws, k: FpTab) -> Slot {
 
 /// The open group of column `c` (tracked).
 pub fn open_in(w: Ws, c: usize) -> FpTab {
-    w.bottom.opens.with(|o| o[c.min(3)])
+    w.bottom.opens.with(|o| o[c.min(MAX_COLS - 1)])
 }
 
 /// Group `k` is the open one of its column.
@@ -255,8 +291,8 @@ fn show(w: Ws, k: FpTab) {
 /// Shows the Bottom View on group `k` (⌘⇧F, ⇧⌘B, ⌃`, ⌘I, a tab's press).
 pub fn open_on(w: Ws, k: FpTab) {
     if !present(w, k) {
-        if k == FpTab::Terminal {
-            w.say(crate::terminal::NO_DEVICE.to_string());
+        if matches!(k, FpTab::Terminal | FpTab::Otel) {
+            w.say(absent_text(k).to_string());
         }
         return;
     }
@@ -392,6 +428,7 @@ pub fn install(w: Ws) {
         });
     });
     auto_show(w);
+    watch_telemetry(w);
     // The Bottom View is the window's: its Commands run where it shows.
     for (id, title, k, to) in COMMANDS {
         w.palette.add(Command { log_only: true, ..Command::window(id, "Bottom View", title, move |w| move_command(w, k, to)) });
@@ -399,6 +436,8 @@ pub fn install(w: Ws) {
     // ⌘I and ⌃` hide what they show (the same ids as the commands they replace).
     w.palette.add(Command { keymap: Some(log_core::keymap::Command::ToggleInspector), log_only: true, on: Some(|w| in_sight(w, FpTab::Inspector)), ..Command::window("inspector.toggle", "Inspector", "Show / Hide", |w| toggle_part(w, FpTab::Inspector)) });
     w.palette.add(Command { key: "ctrl+`".into(), log_only: true, on: Some(|w| in_sight(w, FpTab::Terminal)), ..Command::window("terminal.toggle", "Terminal", "Show / Hide", |w| toggle_part(w, FpTab::Terminal)) });
+    // No key of its own (task 6.3).
+    w.palette.add(Command { log_only: true, on: Some(|w| in_sight(w, FpTab::Otel)), ..Command::window("otel.show_traces", "OpenTelemetry", "Show Traces", |w| open_on(w, FpTab::Otel)) });
     w.palette.add(Command { log_only: true, ..Command::window("bottom_view.reset", "Bottom View", "Reset Panel Layout", reset) });
     w.palette.add(Command { log_only: true, ..Command::window("bottom_view.new_bookmarks", "Bottom View", "New Bookmarks", crate::bookmarks::new_list) });
 }
@@ -419,7 +458,7 @@ const COMMANDS: [(&str, &str, FpTab, MoveTo); 8] = [
 
 fn move_command(w: Ws, k: FpTab, to: MoveTo) {
     if !present(w, k) {
-        w.say(crate::terminal::NO_DEVICE.to_string());
+        w.say(absent_text(k).to_string());
         return;
     }
     move_to(w, k, to);
