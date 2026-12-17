@@ -150,6 +150,49 @@ pub fn overlay(w: Ws) -> impl IntoElement {
     })
 }
 
+/// The height of the fade over an edge of the card's body while more of it lies beyond.
+const FADE_H: f32 = 20.0; // token-ok: the height of the body's edge fade
+
+/// `content` in a scroll view that fills the space left, with a fade over its top and bottom edge
+/// while there is more above or below: the foot's divider and the head's are not the only sign.
+/// The fades take no clicks and hold no room.
+fn faded_scroll(content: View) -> View {
+    let (view_h, content_h, at) = (signal(0.0f32), signal(0.0f32), signal(0.0f32));
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .relative()
+        .child(
+            scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .on_layout(move |b: &Bounds<Points>| view_h.set(b.size.height.0))
+                .on_scroll(move |e: &ScrollEvent| {
+                    at.set(e.offset.y.0);
+                    view_h.set(e.size.height.0);
+                    content_h.set(e.content_size.height.0);
+                })
+                .child(content.on_layout(move |b: &Bounds<Points>| content_h.set(b.size.height.0))),
+        )
+        .child(fade(true, move || at.get() > 1.0))
+        .child(fade(false, move || content_h.get() - view_h.get() - at.get() > 1.0))
+}
+
+/// One edge's fade: the card's ground, opaque at the edge and clear towards the body, shown while `shown`.
+fn fade(top: bool, shown: impl Fn() -> bool + 'static) -> View {
+    let ground = pal::BG.get();
+    let v = view()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .h(px(FADE_H))
+        .pointer_events(PointerEvents::None)
+        .gradient_from(rgb(ground))
+        .gradient_to(rgba(ground << 8))
+        .opacity(move || if shown() { 1.0f32 } else { 0.0 });
+    if top { v.top(px(0.0)).bg_linear_to_b() } else { v.bottom(px(0.0)).bg_linear_to_t() }
+}
+
 /// The card: head, the form (it scrolls), foot.
 fn card(w: Ws) -> View {
     view()
@@ -172,7 +215,7 @@ fn card(w: Ws) -> View {
                 .border_color(rgb(pal::LINE.get()))
                 .child(ui("Add Device").text_size(px(font::TITLE)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get()))),
         )
-        .child(scroll().flex_1().min_h(px(0.0)).child(view().px(px(sp::SECTION)).pb(px(sp::SECTION)).child(settings::sections(w, ADDING.to_string(), Mode::Create))))
+        .child(faded_scroll(view().px(px(sp::SECTION)).pb(px(sp::SECTION)).child(settings::sections(w, ADDING.to_string(), Mode::Create))))
         .child(
             view()
                 .flex_none()
