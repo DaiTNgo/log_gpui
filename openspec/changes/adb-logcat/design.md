@@ -202,7 +202,14 @@ logcat (whole device, -v uid) ──▶ AppSet filter in the source ──▶ ke
 - **Android 6 and older** have no `-v uid`: the source asks `ps` every 2 s and keeps lines by pid; Sources says the first lines of a new process may be missed.
 - **Process names**: the AppSet keeps pid → name; Sources lists the running ones under the Logcat, the `pid` cell's tooltip and the Inspector read it (ADR-0007: never in a cell).
 - **Not the app's**: processes of other packages it uses (WebView renderer, Play services); nothing ties them to the app reliably.
-- **To check in the spike**: which Android version first has `-v uid` and how it writes the uid (number or `u0_a234`); whether `crash_dump`'s `DEBUG` lines of a native crash carry the app's uid or name its pid; the exact `Start proc` / `has died` / `ANR in` wording on Android 8, 10, 14.
+- **Spike results (2026-12-18, Android 16 / API 36 emulator, no root; samples in `crates/log_core/src/adb/testdata/logcat_uid_app_lines.txt`):**
+  - `-v uid` writes the uid **as a number**, a column before pid and tid, after the zone: `2026-12-18 00:01:06.205 +0700 10145  5019  5019 I .apps.messaging: …` (`1000   629   658` for the system). The name form (`u0_a145`) is "if permitted" per `logcat --help`; the shell user got numbers. The parser takes both.
+  - `Start proc <pid>:<name>/u0a145 for service {…}` (uid as `u0a145`, not a number), logged by `ActivityManager` under uid 1000, before the process's first line. `Killing <pid>:<name>/u0a145 (adj 700): stop <pkg> due to …` on a force-stop; `Process <name> (pid N) has died: prcp BFGS` when a process dies. Both remove a pid.
+  - `ps -A -o PID,UID,NAME` gives the uid as a number and the process name (`1073  1000 com.android.settings`). Kernel threads are named `[kworker/…]`.
+  - `cmd package list packages -U --user all <pkg>` is accepted (`package:com.google.android.apps.messaging uid:10145`).
+  - **A package can run as the system uid.** `com.android.settings` has uid 1000: the uid rule would then keep everything the system logs. A package uid below 10000 (shared system uids) is therefore not added to the AppSet's uids; such an app is found by its pids only.
+  - A crash (`am crash`) writes `FATAL EXCEPTION` / `Process: <name>, PID: N` under the app's uid in the crash buffer; the app's other processes keep logging. A native crash's `DEBUG` lines and `ANR in` could not be provoked (no root, no debuggable app): still to see on a phone (9.7).
+  - Android 8, 10 and 14 not checked (no images here); `-v uid` on older versions is taken from the AOSP source (added in Android 7, API 24); the Android 6 path stays as designed.
 
 ## Open Questions
 

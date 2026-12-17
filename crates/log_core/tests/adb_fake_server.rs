@@ -264,7 +264,7 @@ fn source(server: AdbServer, command: &str) -> SourceHandle {
         name: format!("emu$ {command}"),
         window: 1000,
         previous: Vec::new(),
-        package: None,
+        packages: Vec::new(),
     }
     .spawn()
 }
@@ -394,4 +394,378 @@ async fn recovery_stops_with_its_words() {
     let place = AdbPlace { name: "emu".into(), target: Target { serial: "emulator-5554".into(), ..Target::default() }, program: None };
     let err = log_core::adb::live::reach(&server, &place, &mut |_| {}).await.err().unwrap();
     assert_eq!(err.message(), "The device is in recovery mode");
+}
+
+// ---------------------------------------------------------------------------
+// A Logcat of one or more apps (openspec adb-logcat, decision 15): the device's
+// whole logcat with `-v uid`, filtered by the app to the processes of the apps
+// ---------------------------------------------------------------------------
+
+use log_core::remote::PresetFields;
+
+/// What a fake phone answers to one shell command (shell protocol v2).
+struct Shell {
+    /// The stdout packets, one packet each.
+    out: Vec<Vec<u8>>,
+    /// The command goes on running with no exit packet (logcat) instead of
+    /// exiting with status 0.
+    stays: bool,
+}
+
+impl Shell {
+    fn once(text: &str) -> Shell {
+        Shell { out: vec![text.as_bytes().to_vec()], stays: false }
+    }
+
+    /// Lines written one by one, the command staying alive after them.
+    fn stream(lines: &[String]) -> Shell {
+        Shell { out: lines.iter().map(|l| format!("{l}\n").into_bytes()).collect(), stays: true }
+    }
+}
+
+/// A fake adb server with one device, `emulator-5554`, that answers every
+/// shell command from `answer` (the command as the shell gets it). The
+/// commands asked are kept in the returned list, in order.
+async fn fake_phone(
+    answer: impl Fn(&str) -> Shell + Send + Sync + 'static,
+) -> (AdbServer, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let answer = std::sync::Arc::new(answer);
+    let log = asked.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = listener.accept().await else { return };
+            let (answer, asked) = (answer.clone(), log.clone());
+            tokio::spawn(async move {
+                let Some(first) = read_service(&mut s).await else { return };
+                let hold = || tokio::time::sleep(std::time::Duration::from_secs(60));
+                match first.as_str() {
+                    "host:version" => {
+                        let _ = s.write_all(&okay_block("0029")).await;
+                    }
+                    "host:track-devices-l" => {
+                        let _ = s.write_all(&okay_block(EMU)).await;
+                        hold().await;
+                    }
+                    "host-serial:emulator-5554:features" => {
+                        let _ = s.write_all(&rec!("host_features.bin")).await;
+                    }
+                    "host:transport:emulator-5554" => {
+                        let _ = s.write_all(b"OKAY").await;
+                        let Some(service) = read_service(&mut s).await else { return };
+                        asked.lock().unwrap().push(service.clone());
+                        let Some(command) = service.strip_prefix("shell,v2,raw:") else {
+                            let msg = format!("unexpected service {service}");
+                            let _ = s.write_all(format!("FAIL{:04x}{msg}", msg.len()).as_bytes()).await;
+                            return;
+                        };
+                        let reply = answer(command);
+                        let mut bytes = b"OKAY".to_vec();
+                        for chunk in &reply.out {
+                            bytes.extend(packet(1, chunk));
+                        }
+                        if reply.stays {
+                            let _ = s.write_all(&bytes).await;
+                            hold().await;
+                        } else {
+                            bytes.extend(packet(3, &[0]));
+                            let _ = s.write_all(&bytes).await;
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        }
+                    }
+                    other => {
+                        let msg = format!("unexpected service {other}");
+                        let _ = s.write_all(format!("FAIL{:04x}{msg}", msg.len()).as_bytes()).await;
+                    }
+                }
+            });
+        }
+    });
+    (AdbServer::new(addr), asked)
+}
+
+/// One line of the whole-device logcat as `logcat -v threadtime -v year -v zone
+/// -v uid` writes it on Android 16: the uid is a number, a column before the
+/// pid and the tid (`src/adb/testdata/logcat_uid_app_lines.txt`).
+struct Row {
+    time: String,
+    uid: u32,
+    pid: u32,
+    tid: u32,
+    level: char,
+    tag: &'static str,
+    msg: String,
+}
+
+fn row(second: u32, uid: u32, pid: u32, tid: u32, level: char, tag: &'static str, msg: &str) -> Row {
+    Row { time: format!("2026-12-18 10:07:{second:02}.123 +0700"), uid, pid, tid, level, tag, msg: msg.to_string() }
+}
+
+impl Row {
+    /// As the device sends it.
+    fn wire(&self) -> String {
+        format!("{} {:>5} {:>5} {:>5} {} {:<8}: {}", self.time, self.uid, self.pid, self.tid, self.level, self.tag, self.msg)
+    }
+
+    /// As the app stores it once kept: the line `-v threadtime` gives, no uid.
+    fn stored(&self) -> String {
+        format!("{} {:>5} {:>5} {} {:<8}: {}", self.time, self.pid, self.tid, self.level, self.tag, self.msg)
+    }
+}
+
+const APP_UID: u32 = 10123;
+const CHAT_UID: u32 = 10150;
+const NEWS_UID: u32 = 10160;
+const ISOLATED_UID: u32 = 99001;
+const SYSTEM_UID: u32 = 1000;
+const MAPS: &str = "com.example.maps";
+const CHAT: &str = "com.example.chat";
+
+/// The phone's answers to everything but logcat: the packages installed with
+/// their uids, the processes running, what the Android version is.
+fn phone(packages: &'static str, processes: &'static str, logcat: Vec<String>) -> impl Fn(&str) -> Shell + Send + Sync + 'static {
+    move |command: &str| {
+        if command.starts_with("logcat") {
+            Shell::stream(&logcat)
+        } else if command.contains("list packages") {
+            Shell::once(packages)
+        } else if command.starts_with("ps ") || command.contains(" ps ") {
+            Shell::once(processes)
+        } else if command.contains("ro.build.version.sdk") {
+            Shell::once("36\n")
+        } else if command.contains("date") {
+            Shell::once("1797471367.198000000\n")
+        } else {
+            Shell::once("")
+        }
+    }
+}
+
+const PACKAGES: &str = "package:com.example.maps uid:10123\n\
+                        package:com.example.maps.beta uid:10199\n\
+                        package:com.example.chat uid:10150\n\
+                        package:com.example.news uid:10160\n\
+                        package:android uid:1000\n";
+
+fn logcat_source(server: AdbServer, packages: &[&str]) -> SourceHandle {
+    let preset = PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 1000 };
+    AdbCommandSource {
+        rt: tokio::runtime::Handle::current(),
+        server,
+        place: AdbPlace {
+            name: "emu".into(),
+            target: Target { serial: "emulator-5554".into(), host: String::new(), port: 5555 },
+            program: None,
+        },
+        device_id: "d1".into(),
+        command: preset.first_command().unwrap(),
+        preset: Some(preset),
+        restart_on_exit: true,
+        name: "emu:logcat".into(),
+        window: 1000,
+        previous: Vec::new(),
+        packages: packages.iter().map(|p| p.to_string()).collect(),
+    }
+    .spawn()
+}
+
+/// Events of a Logcat until `lines` lines have been appended (or it failed),
+/// then half a second more: what comes after the last wanted line, and any
+/// line that should have been dropped.
+async fn logcat_events(handle: &SourceHandle, lines: usize) -> Vec<SourceEvent> {
+    let mut out = Vec::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while appended(&out).len() < lines {
+        let Ok(Ok(e)) = tokio::time::timeout_at(deadline, handle.events.recv()).await else { break };
+        let failed = matches!(e, SourceEvent::Status(SourceStatus::Error(_)));
+        out.push(e);
+        if failed {
+            return out;
+        }
+    }
+    let more = tokio::time::Instant::now() + std::time::Duration::from_millis(500);
+    while let Ok(Ok(e)) = tokio::time::timeout_at(more, handle.events.recv()).await {
+        out.push(e);
+    }
+    out
+}
+
+/// The lists of running processes the source told, one after the other.
+fn process_lists(events: &[SourceEvent]) -> Vec<Vec<(u32, String)>> {
+    let mut out: Vec<Vec<(u32, String)>> = Vec::new();
+    for e in events {
+        if let SourceEvent::Processes(list) = e {
+            if out.last() != Some(list) {
+                out.push(list.clone());
+            }
+        }
+    }
+    out
+}
+
+fn proc(pid: u32, name: &str) -> (u32, String) {
+    (pid, name.to_string())
+}
+
+#[tokio::test]
+async fn a_logcat_of_one_app_keeps_its_processes_and_the_systems_lines_about_it() {
+    // Processes found at start, from `ps`: the app, its `:remote` process (same
+    // uid) and an isolated `:render` service under a uid of its own.
+    let processes = "  PID   UID NAME\n\
+                        1     0 init\n\
+                      629  1000 system_server\n\
+                     4127 10123 com.example.maps\n\
+                     4190 10123 com.example.maps:remote\n\
+                     4310 99001 com.example.maps:render\n\
+                     4500 10150 com.example.chat\n\
+                     4510 10199 com.example.maps.beta\n\
+                     4601   123 [kworker/u8:3]\n";
+    // (row, kept)
+    let rows: Vec<(Row, bool)> = vec![
+        (row(1, APP_UID, 4127, 4127, 'I', "MapsApp", "Camera moved to 48.85,2.35"), true),
+        (row(1, CHAT_UID, 4500, 4500, 'D', "ChatApp", "typing indicator on"), false),
+        (row(2, SYSTEM_UID, 629, 658, 'W', "ActivityManager", "Slow operation: 73ms so far"), false),
+        (row(2, APP_UID, 4190, 4215, 'I', "MapsRemote", "Tile cache warmed"), true),
+        (row(3, ISOLATED_UID, 4310, 4310, 'I', "Render", "Isolated renderer up"), true),
+        // The system starts the `:sync` process (same uid), then it logs at once.
+        (
+            row(4, SYSTEM_UID, 629, 658, 'I', "ActivityManager", "Start proc 4201:com.example.maps:sync/u0a123 for service {com.example.maps/com.example.maps.SyncService}"),
+            true,
+        ),
+        (row(4, APP_UID, 4201, 4201, 'I', "MapsSync", "Sync started"), true),
+        // Another app's process starting is not the app's.
+        (
+            row(5, SYSTEM_UID, 629, 658, 'I', "ActivityManager", "Start proc 4600:com.example.chat:push/u0a150 for service {com.example.chat/com.example.chat.Push}"),
+            false,
+        ),
+        // A new isolated process: its uid is new, only its pid is known.
+        (
+            row(6, SYSTEM_UID, 629, 658, 'I', "ActivityManager", "Start proc 4330:com.example.maps:render2/u0i2 for service {com.example.maps/com.example.maps.RenderService}"),
+            true,
+        ),
+        (row(6, 99002, 4330, 4330, 'I', "Render", "Second renderer: first line"), true),
+        // An ANR: the system's lines naming the app or its pid.
+        (row(7, SYSTEM_UID, 629, 650, 'E', "ActivityManager", "ANR in com.example.maps (com.example.maps/.MainActivity)"), true),
+        (row(7, SYSTEM_UID, 629, 650, 'E', "ActivityManager", "PID: 4127"), true),
+        (row(7, SYSTEM_UID, 629, 650, 'W', "WindowManager", "Input dispatching timed out for another window"), false),
+        (row(8, SYSTEM_UID, 629, 1746, 'I', "ActivityManager", "Process com.example.maps:remote (pid 4190) has died: prcp BFGS"), true),
+        (row(8, SYSTEM_UID, 629, 1746, 'I', "ActivityManager", "Process com.example.chat:push (pid 4600) has died: prcp BFGS"), false),
+        (row(9, APP_UID, 4127, 4127, 'E', "AndroidRuntime", "FATAL EXCEPTION: main"), true),
+        (row(9, NEWS_UID, 4800, 4800, 'I', "NewsApp", "last line of another app"), false),
+    ];
+    let mut stream = vec!["--------- beginning of main".to_string()];
+    stream.extend(rows.iter().map(|(r, _)| r.wire()));
+    let mut want = vec!["--------- beginning of main".to_string()];
+    want.extend(rows.iter().filter(|(_, kept)| *kept).map(|(r, _)| r.stored()));
+
+    let (server, asked) = fake_phone(phone(PACKAGES, processes, stream)).await;
+    let handle = logcat_source(server, &[MAPS]);
+    let events = logcat_events(&handle, want.len()).await;
+
+    // Exactly the app's lines, in order, with no uid column.
+    assert_eq!(appended(&events), want, "{events:?}");
+
+    // The processes: three found at start, then `:sync` and `:render2` start,
+    // then `:remote` dies.
+    let main = proc(4127, MAPS);
+    let remote = proc(4190, "com.example.maps:remote");
+    let render = proc(4310, "com.example.maps:render");
+    let sync = proc(4201, "com.example.maps:sync");
+    let render2 = proc(4330, "com.example.maps:render2");
+    assert_eq!(
+        process_lists(&events),
+        vec![
+            vec![main.clone(), remote.clone(), render.clone()],
+            vec![main.clone(), remote.clone(), sync.clone(), render.clone()],
+            vec![main.clone(), remote.clone(), sync.clone(), render.clone(), render2.clone()],
+            vec![main, sync, render, render2],
+        ]
+    );
+
+    // Read with the uid and no `--uid`.
+    let asked = asked.lock().unwrap().clone();
+    let logcat = asked.iter().find(|c| c.starts_with("shell,v2,raw:logcat")).unwrap_or_else(|| panic!("{asked:?}"));
+    assert!(logcat.contains(" -v uid") && !logcat.contains("--uid"), "{logcat}");
+}
+
+#[tokio::test]
+async fn a_logcat_of_several_apps_keeps_the_lines_of_each() {
+    let processes = "  PID   UID NAME\n\
+                     4127 10123 com.example.maps\n\
+                     4500 10150 com.example.chat\n\
+                     4800 10160 com.example.news\n";
+    let rows: Vec<(Row, bool)> = vec![
+        (row(1, APP_UID, 4127, 4127, 'I', "MapsApp", "maps line"), true),
+        (row(1, NEWS_UID, 4800, 4800, 'I', "NewsApp", "news line"), false),
+        (row(2, CHAT_UID, 4500, 4520, 'D', "ChatApp", "chat line"), true),
+        (row(3, SYSTEM_UID, 629, 658, 'I', "ActivityManager", "Start proc 4600:com.example.chat:push/u0a150 for service {com.example.chat/.Push}"), true),
+        (row(3, CHAT_UID, 4600, 4600, 'I', "ChatPush", "push process line"), true),
+        (row(4, NEWS_UID, 4800, 4800, 'I', "NewsApp", "last line of another app"), false),
+    ];
+    let stream: Vec<String> = rows.iter().map(|(r, _)| r.wire()).collect();
+    let want: Vec<String> = rows.iter().filter(|(_, kept)| *kept).map(|(r, _)| r.stored()).collect();
+
+    let (server, _) = fake_phone(phone(PACKAGES, processes, stream)).await;
+    let handle = logcat_source(server, &[MAPS, CHAT]);
+    let events = logcat_events(&handle, want.len()).await;
+    assert_eq!(appended(&events), want, "{events:?}");
+    let lists = process_lists(&events);
+    assert_eq!(lists.first(), Some(&vec![proc(4127, MAPS), proc(4500, CHAT)]), "{lists:?}");
+    assert_eq!(
+        lists.last(),
+        Some(&vec![proc(4127, MAPS), proc(4500, CHAT), proc(4600, "com.example.chat:push")]),
+        "{lists:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_app_that_is_not_installed_fails_the_logcat() {
+    let (server, asked) = fake_phone(phone(PACKAGES, "  PID   UID NAME\n", Vec::new())).await;
+    let handle = logcat_source(server, &["com.example.shop"]);
+    let events = logcat_events(&handle, 1).await;
+    let error = events.iter().find_map(|e| match e {
+        SourceEvent::Status(SourceStatus::Error(m)) => Some(m.clone()),
+        _ => None,
+    });
+    assert_eq!(error.as_deref(), Some("com.example.shop is not installed on emu"), "{events:?}");
+    assert!(appended(&events).is_empty(), "{events:?}");
+    // Logcat itself was never run.
+    let asked = asked.lock().unwrap().clone();
+    assert!(!asked.iter().any(|c| c.contains("logcat")), "{asked:?}");
+}
+
+#[tokio::test]
+async fn one_missing_app_among_several_fails_the_logcat() {
+    let (server, _) = fake_phone(phone(PACKAGES, "  PID   UID NAME\n", Vec::new())).await;
+    let handle = logcat_source(server, &[MAPS, "com.example.shop"]);
+    let events = logcat_events(&handle, 1).await;
+    let error = events.iter().find_map(|e| match e {
+        SourceEvent::Status(SourceStatus::Error(m)) => Some(m.clone()),
+        _ => None,
+    });
+    assert_eq!(error.as_deref(), Some("com.example.shop is not installed on emu"), "{events:?}");
+}
+
+#[tokio::test]
+async fn an_app_with_a_system_uid_is_found_by_its_pids_only() {
+    // `com.android.settings` runs as uid 1000: that uid must not let the
+    // system's other lines in.
+    let packages: &'static str = "package:com.android.settings uid:1000\npackage:android uid:1000\n";
+    let processes = "  PID   UID NAME\n\
+                      629  1000 system_server\n\
+                     1073  1000 com.android.settings\n";
+    let rows: Vec<(Row, bool)> = vec![
+        (row(1, SYSTEM_UID, 629, 658, 'W', "ActivityManager", "Slow operation: 73ms so far"), false),
+        (row(2, SYSTEM_UID, 1073, 1073, 'I', "Settings", "Settings opened"), true),
+        (row(3, SYSTEM_UID, 629, 658, 'I', "ActivityManager", "Displayed com.android.settings/.Settings: +310ms"), true),
+        (row(4, SYSTEM_UID, 629, 658, 'I', "PowerManager", "Wake lock acquired"), false),
+    ];
+    let stream: Vec<String> = rows.iter().map(|(r, _)| r.wire()).collect();
+    let want: Vec<String> = rows.iter().filter(|(_, kept)| *kept).map(|(r, _)| r.stored()).collect();
+    let (server, _) = fake_phone(phone(packages, processes, stream)).await;
+    let handle = logcat_source(server, &["com.android.settings"]);
+    let events = logcat_events(&handle, want.len()).await;
+    assert_eq!(appended(&events), want, "{events:?}");
 }

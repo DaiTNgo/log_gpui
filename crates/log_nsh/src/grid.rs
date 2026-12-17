@@ -703,7 +703,15 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
                 };
                 let at = at_or(r.field(key).1, false);
                 let c = if look.value_colors { value_color(text.text()) } else { pal::FG2.get() };
-                one(wd.det(key), name, text, at, c, None)
+                let cell = one(wd.det(key), name, text, at, c, None);
+                // A Logcat line's `pid`: the name of its process on hover (said, not written into the cell).
+                match key.as_str() {
+                    "pid" if !cont => match crate::live::ui::process_name_of_row(w, r) {
+                        Some(name) => cell.tooltip(crate::start::tip(name)),
+                        None => cell,
+                    },
+                    _ => cell,
+                }
             }
         });
     }

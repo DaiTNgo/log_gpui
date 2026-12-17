@@ -25,7 +25,7 @@ const RECENT: usize = 8;
 pub struct AdbRt {
     /// The buffers ticked (empty until the tab first shows: the Device's).
     pub buffers: Vec<String>,
-    /// The app typed (empty: every app); starts as the Device's default.
+    /// The apps typed (`com.a, com.b`; empty: every app); starts as the Device's default.
     pub app: String,
     /// The apps installed, third-party first (None: not asked yet).
     pub apps: Option<Result<Vec<String>, String>>,
@@ -37,15 +37,31 @@ pub struct AdbRt {
     pub seeded: bool,
 }
 
-/// The apps of `apps` that `typed` finds (any part of the name, any case),
-/// in their order (third-party first), at most `n`.
-pub fn suggestions(apps: &[String], typed: &str, n: usize) -> Vec<String> {
-    let t = typed.trim().to_lowercase();
-    apps.iter().filter(|a| t.is_empty() || a.to_lowercase().contains(&t)).filter(|a| a.as_str() != typed.trim()).take(n).cloned().collect()
+/// What `typed` (several apps, `com.a, com.b`) is split into: the text up to
+/// and with its last separator, and the app being typed after it.
+fn split_last(typed: &str) -> (&str, &str) {
+    let at = typed.rfind(|c: char| c == ',' || c == ';' || c.is_whitespace()).map(|i| i + typed[i..].chars().next().map_or(1, char::len_utf8)).unwrap_or(0);
+    typed.split_at(at)
 }
 
-/// The App field (decision 10): what is typed, and the apps it finds under
-/// it; a press on one takes it. One widget for the picker's row, this tab
+/// The apps of `apps` that the app being typed in `typed` finds (any part of
+/// the name, any case), in their order (third-party first), at most `n`;
+/// the ones already in `typed` are not offered again.
+pub fn suggestions(apps: &[String], typed: &str, n: usize) -> Vec<String> {
+    let t = split_last(typed).1.trim().to_lowercase();
+    let have = crate::device::adb::parse_packages(typed);
+    apps.iter().filter(|a| t.is_empty() || a.to_lowercase().contains(&t)).filter(|a| !have.contains(a)).take(n).cloned().collect()
+}
+
+/// `typed` with the app being typed in it taken as `app`, and a separator
+/// after it for the next one (`com.a, ` + `com.b` → `com.a, com.b, `).
+pub fn with_app(typed: &str, app: &str) -> String {
+    format!("{}{app}, ", split_last(typed).0)
+}
+
+/// The App field (decision 10, 15): the apps typed (several, separated by
+/// commas or spaces; none: every app), and the apps the one being typed finds
+/// under it; a press on one takes it. One widget for the picker's row, this tab
 /// and Edit… of a Logcat.
 pub fn app_field(value: Signal<String>, apps: Signal<Vec<String>>, id: &'static str, changed: impl Fn(String) + Clone + 'static) -> View {
     let c = changed.clone();
@@ -83,8 +99,9 @@ pub fn app_field(value: Signal<String>, apps: Signal<Vec<String>>, id: &'static 
                     .label(format!("Read {app}"))
                     .test_id(&format!("{id}-app-{app}"))
                     .on_press(move || {
-                        value.set(a.clone());
-                        changed(a.clone());
+                        let now = with_app(&value.get_untracked(), &a);
+                        value.set(now.clone());
+                        changed(now);
                     })
                     .child(mono(app).text_size(px(font::CAP)).text_color(rgb(pal::FG2.get()))),
             );
@@ -163,7 +180,7 @@ fn seed(w: Ws, d: &Device) {
         w.dev.update(&name, |rt| {
             rt.adb.seeded = true;
             rt.adb.buffers = if spec.buffers.is_empty() { DEFAULT_BUFFERS.iter().map(|s| s.to_string()).collect() } else { spec.buffers };
-            rt.adb.app = spec.package;
+            rt.adb.app = crate::device::adb::packages_text(&spec.packages);
         });
     }
     if w.dev.rt_with(&name, |rt| rt.adb.apps.is_none()) {
@@ -389,14 +406,14 @@ fn connected(w: Ws, name: String) -> View {
 }
 
 /// The Logcat as chosen in the tab: its buffers (the Device's default
-/// buffers when they are the same) and app.
+/// buffers when they are the same) and apps (the App field's text, read as a list).
 pub fn chosen_logcat(d: &Device, buffers: &[String], app: &str) -> LogcatSpec {
     let defaults: Vec<String> = DEFAULT_BUFFERS.iter().map(|s| s.to_string()).collect();
     let mut b: Vec<String> = BUFFERS.iter().filter(|x| buffers.iter().any(|y| y == *x)).map(|s| s.to_string()).collect();
     if b == defaults && d.logcat_buffers.is_empty() {
         b.clear();
     }
-    LogcatSpec { buffers: b, package: app.trim().to_string() }
+    LogcatSpec { buffers: b, packages: crate::device::adb::parse_packages(app) }
 }
 
 fn follow_logcat(w: Ws, name: &str) {
@@ -435,10 +452,25 @@ mod tests {
     }
 
     #[test]
+    fn the_app_field_finds_the_app_being_typed_among_several() {
+        let apps: Vec<String> = ["com.example.shop", "com.example.maps", "com.android.settings"].iter().map(|s| s.to_string()).collect();
+        // The first is typed: the next is found by what follows the comma.
+        assert_eq!(suggestions(&apps, "com.example.shop, set", 8), vec!["com.android.settings"]);
+        // Nothing after the separator yet: every app not already there.
+        assert_eq!(suggestions(&apps, "com.example.shop, ", 8), vec!["com.example.maps", "com.android.settings"]);
+        // A press takes the one being typed, and leaves room for the next.
+        assert_eq!(with_app("com.example.shop, set", "com.android.settings"), "com.example.shop, com.android.settings, ");
+        assert_eq!(with_app("", "com.example.shop"), "com.example.shop, ");
+        assert_eq!(with_app("sho", "com.example.shop"), "com.example.shop, ");
+    }
+
+    #[test]
     fn the_chosen_logcat_keeps_the_default_buffers_empty() {
         let d = Device::new("pixel-7", Kind::Adb);
         let three: Vec<String> = ["crash", "main", "system"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(chosen_logcat(&d, &three, " com.x "), LogcatSpec { buffers: vec![], package: "com.x".into() });
+        assert_eq!(chosen_logcat(&d, &three, " com.x "), LogcatSpec { buffers: vec![], packages: vec!["com.x".into()] });
+        assert_eq!(chosen_logcat(&d, &three, "com.x, com.y ").packages, vec!["com.x", "com.y"]);
+        assert!(chosen_logcat(&d, &three, " , ").packages.is_empty());
         let events: Vec<String> = ["events", "main"].iter().map(|s| s.to_string()).collect();
         assert_eq!(chosen_logcat(&d, &events, "").buffers, vec!["main", "events"]);
     }

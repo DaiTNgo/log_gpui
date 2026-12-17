@@ -83,6 +83,10 @@ pub enum RemoteTarget {
         preset: Option<PresetFields>,
         #[serde(default)]
         restart_on_exit: bool,
+        /// The apps of a Logcat (ADB): the packages whose processes it keeps;
+        /// empty: every app. Not used over SSH.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        packages: Vec<String>,
     },
 }
 
@@ -682,7 +686,7 @@ mod tests {
         let command = r#""path":null,"remote":{"server_id":"srv-1","target":{"Command":{"command":"journalctl -f","preset":null,"restart_on_exit":false}}},"entry":null,"from_glob":null"#;
         let remote = RemoteRef {
             server_id: "srv-1".into(),
-            target: RemoteTarget::Command { command: "journalctl -f".into(), preset: None, restart_on_exit: false },
+            target: RemoteTarget::Command { command: "journalctl -f".into(), preset: None, restart_on_exit: false, packages: Vec::new() },
             start_time: None,
         };
         reads_as(&saved(command), FileOrigin::Remote { remote, from_glob: None });

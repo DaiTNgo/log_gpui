@@ -331,6 +331,12 @@ pub enum SourceEvent {
     /// Something went wrong that the status does not say (kept as the last
     /// error of the source).
     Problem(String),
+    /// The running processes of the app a Logcat follows (openspec change
+    /// `adb-logcat`, decision 15): `(pid, full process name)`, e.g.
+    /// `(4190, "com.example.maps:remote")`, sorted by pid. Sent once after the
+    /// source seeds and again whenever the list changes; the last one sent
+    /// is what runs now. Only a Logcat of apps sends it.
+    Processes(Vec<(u32, String)>),
 }
 
 /// What the app tells a source.
@@ -717,6 +723,7 @@ mod outbox_tests {
                     command: "x".into(),
                     preset: None,
                     restart_on_exit: false,
+                    packages: Vec::new(),
                 },
                 name: "s$ x".into(),
             };

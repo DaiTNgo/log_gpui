@@ -155,7 +155,7 @@ pub fn body(w: Ws) -> View {
             });
         }
     });
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("inspector").child(time_band(w)).child(scroll().flex_1().min_h(px(0.0)).element_ref(&scroller).child(dynamic(move || {
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("inspector").child(time_band(w)).child(process_band(w)).child(scroll().flex_1().min_h(px(0.0)).element_ref(&scroller).child(dynamic(move || {
         let body = view().pt(px(sp::LG)).pb(px(sp::LG)).pr(px(sp::XL2));
         let Some((_, rows)) = block.get() else {
             rows_shown.borrow_mut().clear();
@@ -327,6 +327,39 @@ fn time_band(w: Ws) -> View {
             view().flex_none().gap(px(1.0)).px(px(sp::MD)).py(px(sp::SM)).bg(rgb(pal::CHROME.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())).test_id("time-band"),
             |v, s| v.child(band_row(w, s)),
         )
+    }))
+}
+
+/// The process of the current line, when it is a Logcat line of an app whose
+/// process is running: "Process   4127 · com.example.maps:remote", under the
+/// Time band. Said beside the line, never written into it (ADR-0007); nothing
+/// for a line of another source or of a process that is gone.
+fn process_band(w: Ws) -> View {
+    view().flex_none().child(dynamic(move || {
+        let (Some(n), Some(sp)) = (w.selected.get(), w.file.get()) else { return view() };
+        let Some(r) = sp.space.parsed(n, 1).into_iter().next() else { return view() };
+        let pid = r.field("pid").0.to_string();
+        if pid.is_empty() {
+            return view();
+        }
+        let Some(name) = w.live.info.with(|m| m.get(&sp.id).and_then(|i| crate::live::ui::process_name(i, &r.source, &pid))) else { return view() };
+        view()
+            .flex_none()
+            .px(px(sp::MD))
+            .py(px(sp::XS))
+            .bg(rgb(pal::CHROME.get()))
+            .border_b(px(1.0))
+            .border_color(rgb(pal::LINE.get()))
+            .test_id("process-band")
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(sp::XL))
+                    .px(px(sp::SM))
+                    .child(ui("Process").flex_1().min_w(px(0.0)).truncate().font_family(SANS).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())))
+                    .child(mono(format!("{pid} · {name}")).text_size(px(font::SM)).text_color(rgb(pal::FG2.get())).test_id("process-band-value")),
+            )
     }))
 }
 

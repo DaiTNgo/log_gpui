@@ -92,7 +92,7 @@ fn follow_logcat_from_the_picker() {
     until(&mut app, "following", |a| has_part(a, "tile fetch failed") && has_part(a, "Start proc com.example.maps"));
     let saved = adb_devices();
     assert_eq!(saved.iter().map(|d| (d.name.as_str(), d.adb_serial.as_str())).collect::<Vec<_>>(), vec![("pixel-7", "R58N12")], "saved once, named after the model");
-    assert_eq!(fake.logcats(), vec![LogcatSpec { buffers: Vec::new(), package: "com.example.maps".into() }], "the row's app is followed");
+    assert_eq!(fake.logcats(), vec![LogcatSpec { buffers: Vec::new(), packages: vec!["com.example.maps".into()] }], "the row's app is followed");
     assert!(has_part(&app, "logcat · com.example.maps of pixel-7"), "the source is named after the app: {:?}", texts(&app));
     // Read with the logcat format: the tag is a cell of its own.
     assert!(has(&app, "MapsCore") && has(&app, "ActivityManager"), "{:?}", texts(&app));
@@ -103,6 +103,30 @@ fn follow_logcat_from_the_picker() {
     fake.restore("logcat");
     fake.grow("logcat", &line(3, "W", "MapsCore", "retrying tiles"));
     until(&mut app, "goes on", |a| has_part(a, "retrying tiles"));
+
+    // ---- The app's processes (decision 15): Sources lists them under the Logcat,
+    // and the `pid` cell's tooltip names the process of a line; nothing is written into the line.
+    fake.processes("logcat", vec![(1234, "com.example.maps"), (1290, "com.example.maps:remote"), (1301, "com.example.maps:sync")]);
+    fake.grow("logcat", &line(4, "I", "SyncAdapter", "synced"));
+    until(&mut app, "a line after the processes", |a| has_part(a, "synced"));
+    app.press("id:live-sources").unwrap();
+    until(&mut app, "the processes in Sources", |a| has(a, "3 processes: main 1234 · :remote 1290 · :sync 1301"));
+    // A process dies: the list follows.
+    fake.processes("logcat", vec![(1234, "com.example.maps"), (1290, "com.example.maps:remote")]);
+    until(&mut app, "the list updated", |a| has(a, "2 processes: main 1234 · :remote 1290"));
+    fake.processes("logcat", vec![(1234, "com.example.maps")]);
+    until(&mut app, "one process", |a| has(a, "1 process: main 1234"));
+    fake.processes("logcat", Vec::new());
+    until(&mut app, "no list for no process", |a| !has_part(a, "process: ") && !has_part(a, "processes: "));
+    fake.processes("logcat", vec![(1234, "com.example.maps"), (1290, "com.example.maps:remote")]);
+    until(&mut app, "the list back", |a| has(a, "2 processes: main 1234 · :remote 1290"));
+    app.press_key("escape").unwrap();
+    settle(&mut app, 100);
+    // The pid cell of the line read after the processes: its tooltip names the process.
+    app.hover("id:cell-pid-4").unwrap();
+    until(&mut app, "the pid cell's tooltip", |a| has(a, "com.example.maps"));
+    assert!(has(&app, "1234"), "the cell itself still says only the pid: {:?}", texts(&app));
+    assert!(!has_part(&app, "1234 · com.example.maps"), "the name is not written into the cell: {:?}", texts(&app));
 
     // ---- Edit… changes the app in place.
     app.right_click("id:space-1").unwrap();
@@ -115,7 +139,7 @@ fn follow_logcat_from_the_picker() {
     settle(&mut app, 100);
     app.press("id:logcat-edit-save").unwrap();
     until(&mut app, "edited", |a| !shows(a, "id:logcat-edit") && has_part(a, "logcat · com.example.mail"));
-    assert_eq!(fake.logcats().last().map(|s| s.package.clone()), Some("com.example.mail".to_string()));
+    assert_eq!(fake.logcats().last().map(|s| s.packages.clone()), Some(vec!["com.example.mail".to_string()]));
     assert!(has_part(&app, "tile fetch failed"), "the lines read so far stay: {:?}", texts(&app));
 
     // ---- The second Follow logcat reuses pixel-7.

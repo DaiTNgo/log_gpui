@@ -5,10 +5,11 @@
 //! exit packet. Ending a Run closes its socket: adbd hangs the command up.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::appset::{AppSet, LogcatFilter};
 use super::devices::{DeviceState, Found, Tracker};
 use super::program::{self, Places};
 use super::shell::{self, AdbExec};
@@ -24,6 +25,15 @@ use crate::remote::{ConnectError, ExecEvent, PresetFields};
 /// How long one try waits for the device to be ready before it counts as
 /// failed (and is tried again).
 const READY_WITHIN: Duration = Duration::from_secs(60);
+
+/// Lists the processes with their uid: `ps -A -o PID,UID,NAME` (Android 7 and
+/// later), the plain `ps` before.
+const PS: &str = "ps -A -o PID,UID,NAME 2>/dev/null || ps";
+/// How often Android 6 and older, which have no `-v uid`, are asked for their
+/// processes.
+const LEGACY_POLL: Duration = Duration::from_secs(2);
+/// The last Android API level without `-v uid` (Android 6).
+const LEGACY_SDK: u32 = 23;
 
 /// What the app knows of an ADB Device.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -46,6 +56,43 @@ pub struct AdbSession {
     pub name: String,
     closed: Arc<AtomicBool>,
     watcher: Option<tokio::task::JoinHandle<()>>,
+    /// What the Runs of a Logcat need: told before each Run (`use_apps`),
+    /// looked up on the device once per session.
+    logcat: Mutex<LogcatState>,
+}
+
+/// What a session knows of the Logcat it runs.
+#[derive(Debug, Default)]
+struct LogcatState {
+    /// The next Run is a Logcat's.
+    logcat: bool,
+    /// The apps it keeps (empty: every app).
+    wanted: Vec<String>,
+    /// The uids found for these packages, all users.
+    resolved: Option<(Vec<String>, Vec<u32>)>,
+    /// The device has no `-v uid` (Android 6 and older), read once.
+    legacy: Option<bool>,
+}
+
+/// Why a Run could not be prepared.
+enum PlanError {
+    Adb(AdbError),
+    /// An app is not on the device.
+    Missing(String),
+}
+
+impl From<AdbError> for PlanError {
+    fn from(e: AdbError) -> Self {
+        PlanError::Adb(e)
+    }
+}
+
+/// How a Run is started.
+struct Planned {
+    command: String,
+    filter: Option<LogcatFilter>,
+    /// Android 6 and older: the processes are asked for again every 2 s.
+    ticker: Option<tokio::time::Interval>,
 }
 
 impl Drop for AdbSession {
@@ -64,6 +111,68 @@ impl AdbSession {
     pub async fn run(&self, command: &str) -> Result<shell::Output, AdbError> {
         shell::run(&self.server, &self.serial, command, self.v2).await
     }
+
+    /// Prepare a Run of `command`: for a Logcat of apps, find their uids
+    /// (once), see which processes they have now and make the filter that
+    /// keeps their lines of the whole device's; a Logcat of every app reads
+    /// the stream without the uid column. Anything else is run as written.
+    async fn plan(&self, command: &str) -> Result<Planned, PlanError> {
+        let (logcat, wanted, resolved, legacy) = {
+            let st = self.logcat.lock().unwrap();
+            (st.logcat && command.starts_with("logcat "), st.wanted.clone(), st.resolved.clone(), st.legacy)
+        };
+        let as_written = |command: &str| Planned { command: command.to_string(), filter: None, ticker: None };
+        if !logcat {
+            return Ok(as_written(command));
+        }
+        let without_uid = |command: &str| command.replacen(" -v uid", "", 1);
+        let packages = AppSet::new(wanted).packages().to_vec();
+        if packages.is_empty() {
+            return Ok(as_written(&without_uid(command)));
+        }
+        let legacy = match legacy {
+            Some(l) => l,
+            None => {
+                let out = self.run("getprop ro.build.version.sdk").await?;
+                let l = out.stdout_text().trim().parse::<u32>().is_ok_and(|sdk| sdk <= LEGACY_SDK);
+                self.logcat.lock().unwrap().legacy = Some(l);
+                l
+            }
+        };
+        let uids = match resolved {
+            Some((have, uids)) if have == packages => uids,
+            _ => {
+                let mut uids = Vec::new();
+                for (package, found) in super::packages::uids_all_users(&self.server, &self.serial, self.v2, &packages).await? {
+                    if found.is_empty() {
+                        return Err(PlanError::Missing(format!("{package} is not installed on {}", self.name)));
+                    }
+                    uids.extend(found);
+                }
+                self.logcat.lock().unwrap().resolved = Some((packages.clone(), uids.clone()));
+                uids
+            }
+        };
+        let mut apps = AppSet::new(packages);
+        apps.seed_uids(uids);
+        apps.seed_processes(&self.run(PS).await?.stdout_text());
+        let ticker = legacy.then(|| {
+            let mut t = tokio::time::interval_at(tokio::time::Instant::now() + LEGACY_POLL, LEGACY_POLL);
+            t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            t
+        });
+        let command = if legacy { without_uid(command) } else { command.to_string() };
+        Ok(Planned { command, filter: Some(LogcatFilter::new(apps, !legacy)), ticker })
+    }
+
+    /// The Run failed to start: when the device or the server is gone, say
+    /// so, and the message.
+    fn failed(&self, e: AdbError) -> String {
+        if matches!(e, AdbError::NoServer(_) | AdbError::Io(_)) || matches!(&e, AdbError::Fail(m) if m.contains("not found")) {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        e.to_string()
+    }
 }
 
 /// One Run on an ADB device.
@@ -71,11 +180,75 @@ pub struct AdbRun {
     exec: AdbExec,
     v2: bool,
     closed: Arc<AtomicBool>,
+    /// A Logcat of apps: keeps their lines of the whole device's.
+    filter: Option<LogcatFilter>,
+    /// Where to ask for the processes again (Android 6 and older).
+    poll: Option<Poll>,
+    ticker: Option<tokio::time::Interval>,
+    /// The exit that waits for the last line the filter gave.
+    pending_exit: Option<Option<u32>>,
+}
+
+/// The device to ask for its processes again.
+struct Poll {
+    server: AdbServer,
+    serial: String,
+    v2: bool,
+}
+
+impl AdbRun {
+    /// The next event of the command, with a Logcat's lines filtered.
+    async fn next_filtered(&mut self) -> Option<ExecEvent> {
+        loop {
+            let event = match self.ticker.as_mut() {
+                Some(ticker) => {
+                    tokio::select! {
+                        e = self.exec.next() => e,
+                        _ = ticker.tick() => {
+                            self.repoll().await;
+                            continue;
+                        }
+                    }
+                }
+                None => self.exec.next().await,
+            };
+            match (event, self.filter.as_mut()) {
+                (Some(ExecEvent::Stdout(bytes)), Some(filter)) => {
+                    let kept = filter.feed(&bytes);
+                    if kept.is_empty() {
+                        continue;
+                    }
+                    return Some(ExecEvent::Stdout(kept));
+                }
+                (Some(ExecEvent::Exited(code)), Some(filter)) => {
+                    let tail = filter.finish();
+                    if tail.is_empty() {
+                        return Some(ExecEvent::Exited(code));
+                    }
+                    self.pending_exit = Some(code);
+                    return Some(ExecEvent::Stdout(tail));
+                }
+                (event, _) => return event,
+            }
+        }
+    }
+
+    /// Ask the device for its processes again.
+    async fn repoll(&mut self) {
+        if let (Some(filter), Some(poll)) = (self.filter.as_mut(), self.poll.as_ref()) {
+            if let Ok(out) = shell::run(&poll.server, &poll.serial, PS, poll.v2).await {
+                filter.seed_processes(&out.stdout_text());
+            }
+        }
+    }
 }
 
 impl CommandRun for AdbRun {
     async fn next(&mut self) -> Option<ExecEvent> {
-        let e = self.exec.next().await;
+        let e = match self.pending_exit.take() {
+            Some(code) => Some(ExecEvent::Exited(code)),
+            None => self.next_filtered().await,
+        };
         // Over v2 a command always ends with its exit packet: the socket
         // closing without one is the device or the server going away.
         if self.v2 && e == Some(ExecEvent::Exited(None)) {
@@ -88,21 +261,42 @@ impl CommandRun for AdbRun {
         drop(self.exec);
         true
     }
+
+    fn processes(&mut self) -> Option<Vec<(u32, String)>> {
+        self.filter.as_mut()?.take_processes()
+    }
 }
 
 impl CommandSession for AdbSession {
     type Run = AdbRun;
 
     async fn exec_stream(&self, command: &str) -> Result<AdbRun, String> {
-        match AdbExec::start(&self.server, &self.serial, command, self.v2).await {
-            Ok(exec) => Ok(AdbRun { exec, v2: self.v2, closed: self.closed.clone() }),
-            Err(e) => {
-                if matches!(e, AdbError::NoServer(_) | AdbError::Io(_)) || matches!(&e, AdbError::Fail(m) if m.contains("not found")) {
-                    self.closed.store(true, Ordering::SeqCst);
-                }
-                Err(e.to_string())
+        let planned = match self.plan(command).await {
+            Ok(p) => p,
+            Err(PlanError::Adb(e)) => return Err(self.failed(e)),
+            Err(PlanError::Missing(message)) => return Err(message),
+        };
+        match AdbExec::start(&self.server, &self.serial, &planned.command, self.v2).await {
+            Ok(exec) => {
+                let poll = planned.ticker.is_some().then(|| Poll { server: self.server.clone(), serial: self.serial.clone(), v2: self.v2 });
+                Ok(AdbRun {
+                    exec,
+                    v2: self.v2,
+                    closed: self.closed.clone(),
+                    filter: planned.filter,
+                    poll,
+                    ticker: planned.ticker,
+                    pending_exit: None,
+                })
             }
+            Err(e) => Err(self.failed(e)),
         }
+    }
+
+    fn use_apps(&self, preset: Option<&PresetFields>, packages: &[String]) {
+        let mut st = self.logcat.lock().unwrap();
+        st.logcat = matches!(preset, Some(PresetFields::Logcat { .. }));
+        st.wanted = packages.to_vec();
     }
 
     fn is_closed(&self) -> bool {
@@ -263,6 +457,7 @@ pub async fn reach(
         name: place.name.clone(),
         closed,
         watcher: Some(watcher),
+        logcat: Mutex::new(LogcatState::default()),
     })
 }
 
@@ -279,26 +474,27 @@ pub struct AdbCommandSource {
     pub name: String,
     pub window: usize,
     pub previous: Vec<(Stream, String)>,
-    /// A Logcat of one app: its package, whose uid is looked up on the
-    /// device before the first Run (the uid of `preset` is then set).
-    pub package: Option<String>,
+    /// A Logcat of apps: their packages (empty: every app). The source finds
+    /// their processes itself (decision 15): it reads the whole device's
+    /// logcat with `-v uid` and keeps the apps' lines.
+    pub packages: Vec<String>,
 }
 
-/// How long a Logcat of one app tries to reach its device to look up the
-/// app's uid before it says it could not.
+/// How long a Logcat of apps tries to reach its device to see that they are
+/// installed before it says it could not.
 const UID_WITHIN: Duration = Duration::from_secs(300);
 
-/// The uid of `package` on the device of `place`, reaching it first
-/// (tried again while it cannot be reached, up to [`UID_WITHIN`]).
-async fn uid_of(server: &AdbServer, place: &AdbPlace, package: &str, events: &crate::live::source::Outbox) -> Result<u32, String> {
+/// Reach the device of `place` (tried again while it cannot be reached, up to
+/// [`UID_WITHIN`]) and see that each of `packages` is installed on it.
+async fn check_installed(server: &AdbServer, place: &AdbPlace, packages: &[String], events: &crate::live::source::Outbox) -> Result<(), String> {
     let started = std::time::Instant::now();
     loop {
         match reach(server, place, &mut |_| {}).await {
             Ok(s) => {
-                return match super::packages::uid(&s.server, &s.serial, package, s.v2).await {
-                    Ok(Some(uid)) => Ok(uid),
-                    Ok(None) => Err(format!("{package} is not installed on {}", place.name)),
-                    Err(e) => Err(e.to_string()),
+                let found = super::packages::uids_all_users(&s.server, &s.serial, s.v2, packages).await.map_err(|e| e.to_string())?;
+                return match found.into_iter().find(|(_, uids)| uids.is_empty()) {
+                    Some((package, _)) => Err(format!("{package} is not installed on {}", place.name)),
+                    None => Ok(()),
                 };
             }
             Err(ConnectError::Stopped(why)) => return Err(why),
@@ -316,27 +512,25 @@ impl LineSource for AdbCommandSource {
         let (events, commands, handle) = remote_channels();
         let rt = self.rt.clone();
         rt.spawn(async move {
-            let (mut command, mut preset) = (self.command, self.preset);
-            if let (Some(package), Some(PresetFields::Logcat { uid, .. })) = (self.package.as_deref().filter(|p| !p.trim().is_empty()), preset.as_mut()) {
+            let packages = AppSet::new(self.packages).packages().to_vec();
+            let logcat = matches!(self.preset, Some(PresetFields::Logcat { .. }));
+            if logcat && !packages.is_empty() {
                 events.push(crate::live::SourceEvent::Status(crate::live::SourceStatus::Connecting));
-                match uid_of(&self.server, &self.place, package.trim(), &events).await {
-                    Ok(u) => *uid = Some(u),
-                    Err(e) => {
-                        events.send(crate::live::SourceEvent::Status(crate::live::SourceStatus::Error(e))).await;
-                        return;
-                    }
+                if let Err(e) = check_installed(&self.server, &self.place, &packages, &events).await {
+                    events.send(crate::live::SourceEvent::Status(crate::live::SourceStatus::Error(e))).await;
+                    return;
                 }
-                command = preset.as_ref().and_then(PresetFields::first_command).unwrap_or(command);
             }
             let conn = AdbConnector { server: self.server, place: self.place };
             let spec = CommandSpec {
                 server_id: self.device_id,
-                command,
-                preset,
+                command: self.command,
+                preset: self.preset,
                 restart_on_exit: self.restart_on_exit,
                 name: self.name,
                 window: self.window,
                 previous: self.previous,
+                packages,
             };
             run_command(&conn, spec, events, commands).await;
         });

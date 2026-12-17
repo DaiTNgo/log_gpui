@@ -305,6 +305,14 @@ fn fill_device(step: &str, dev: Option<&Device>) -> String {
     let Some(d) = dev else { return step.to_string() };
     let mut s = step.replace("{device}", &d.name).replace("{user}", &d.user);
     for (n, v) in &d.variables {
+        if n == crate::device::APP_VAR {
+            // `{package}` is one app: the first of the several a Device may
+            // hold; with none it stays, and the step says it has no package.
+            if let Some(first) = d.first_app() {
+                s = s.replace(&format!("{{{n}}}"), &first);
+            }
+            continue;
+        }
         s = s.replace(&format!("{{{n}}}"), v);
     }
     s
@@ -718,6 +726,18 @@ mod tests {
         assert_eq!(fill_device("tail {log_dir}/app.log on {device} as {user}", Some(&d)), "tail /srv/api/logs/app.log on prod-2 as deploy");
         assert_eq!(fill_device("systemctl status {unit} {other}", Some(&d)), "systemctl status api.service {other}");
         assert_eq!(fill_device("tail {log_dir}", None), "tail {log_dir}");
+    }
+
+    #[test]
+    fn package_is_the_first_of_several_apps() {
+        let mut d = Device::new("pixel-7", device::Kind::Adb);
+        d.set_app("com.a, com.b");
+        assert_eq!(fill_device("am force-stop {package}", Some(&d)), "am force-stop com.a");
+        d.set_app("com.only");
+        assert_eq!(fill_device("am force-stop {package}", Some(&d)), "am force-stop com.only");
+        // None: it stays, and the step says the Device has no package.
+        d.set_app("");
+        assert_eq!(fill_device("am force-stop {package}", Some(&d)), "am force-stop {package}");
     }
 
     #[test]

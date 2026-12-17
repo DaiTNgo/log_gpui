@@ -332,6 +332,27 @@ pub fn shifted_time(w: Ws, r: &crate::file::ParsedRow) -> Option<String> {
     crate::live_sources::shown_time(text, ms)
 }
 
+/// The name of the process a Logcat line came from: its `pid` looked up in
+/// the processes its source last listed (`SourceEvent::Processes`). None for a
+/// line of another source, no `pid`, or a process not running (any more).
+/// Only said, never written into the line or a cell (ADR-0007).
+pub fn process_name(info: &Info, source: &str, pid: &str) -> Option<String> {
+    let pid: u32 = pid.trim().parse().ok()?;
+    let f = info.files.iter().find(|f| f.name == source)?;
+    f.processes.iter().find(|(p, _)| *p == pid).map(|(_, name)| name.clone())
+}
+
+/// [`process_name`] of row `r` of the Log Space shown, for the `pid` cell's
+/// tooltip and the Inspector. Not tracked: it is read when the row is drawn.
+pub fn process_name_of_row(w: Ws, r: &crate::file::ParsedRow) -> Option<String> {
+    let id = w.file.with_untracked(|f| f.as_ref().map(|f| f.id))?;
+    let pid = r.field("pid").0;
+    if pid.is_empty() {
+        return None;
+    }
+    w.live.info.with_untracked(|m| process_name(m.get(&id)?, &r.source, pid))
+}
+
 /// How many more characters the TIMESTAMP column needs for the offsets in
 /// the Log Space shown (0 when it has none in force).
 pub fn time_extra_chars(w: Ws) -> usize {
@@ -725,7 +746,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
                     Follow::Command(c) => c.clone(),
                     Follow::Tab(url) => url.clone(),
                     Follow::UrlPattern(p) => p.clone(),
-                    Follow::Logcat(spec) => log_core::remote::PresetFields::Logcat { buffers: spec.buffers_arg(), uid: None, lines: 1000 }.first_command().unwrap_or_default(),
+                    Follow::Logcat(spec) => log_core::remote::PresetFields::Logcat { buffers: spec.buffers_arg(), lines: 1000 }.first_command().unwrap_or_default(),
                     Follow::File(_) => label.clone(),
                 };
                 let _ = set_clipboard_text(text_.clone());

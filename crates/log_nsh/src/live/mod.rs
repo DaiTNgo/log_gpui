@@ -141,6 +141,9 @@ pub struct FileInfo {
     /// Its lines have no time of their own: each shows the time the app read
     /// it (Arrival Time), in muted italics.
     pub arrival: bool,
+    /// A Logcat of apps: its running processes, `(pid, full name)` by pid
+    /// (`held::LiveFile::processes`).
+    pub processes: Vec<(u32, String)>,
 }
 
 /// What a Live Log Space shows, for the top bar, the Breaks and the status bar.
@@ -557,7 +560,7 @@ fn source_of(device: &str, f: &Follow, start: Option<String>) -> SourceSpec {
         Follow::Command(c) => SourceSpec::RemoteCommand { device: device.to_string(), command: c.clone() },
         Follow::Tab(url) => SourceSpec::BrowserTab { device: device.to_string(), url: url.clone(), last_url: url.clone() },
         Follow::UrlPattern(p) => SourceSpec::UrlPattern { device: device.to_string(), pattern: p.clone() },
-        Follow::Logcat(spec) => SourceSpec::Logcat { device: device.to_string(), buffers: spec.buffers.clone(), package: spec.package.clone() },
+        Follow::Logcat(spec) => SourceSpec::Logcat { device: device.to_string(), buffers: spec.buffers.clone(), packages: spec.apps() },
     }
 }
 
@@ -568,7 +571,7 @@ fn is_source_of(s: &SourceSpec, device: &str, f: &Follow) -> bool {
         (SourceSpec::RemoteCommand { device: d, command }, Follow::Command(c)) => d == device && command == c,
         (SourceSpec::BrowserTab { device: d, url, .. }, Follow::Tab(u)) => d == device && url == u,
         (SourceSpec::UrlPattern { device: d, pattern }, Follow::UrlPattern(p)) => d == device && pattern == p,
-        (SourceSpec::Logcat { device: d, buffers, package }, Follow::Logcat(spec)) => d == device && *buffers == spec.buffers && *package == spec.package,
+        (SourceSpec::Logcat { device: d, buffers, packages }, Follow::Logcat(spec)) => d == device && *buffers == spec.buffers && *packages == spec.apps(),
         _ => false,
     }
 }
@@ -610,7 +613,7 @@ pub fn reopen(w: Ws, id: u64) {
         let (device, what) = match s {
             SourceSpec::RemoteFile { device, path, starting_time } => (device, (Follow::File(path), starting_time)),
             SourceSpec::RemoteCommand { device, command } => (device, (Follow::Command(command), None)),
-            SourceSpec::Logcat { device, buffers, package } => (device, (Follow::Logcat(crate::device::LogcatSpec { buffers, package }), None)),
+            SourceSpec::Logcat { device, buffers, packages } => (device, (Follow::Logcat(crate::device::LogcatSpec { buffers, packages }), None)),
             SourceSpec::LiveGlob { device, dir, pattern, stopped, files } => {
                 globs.push((device, dir, pattern, stopped, files));
                 continue;
@@ -1146,6 +1149,7 @@ fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
                 held: f.held(),
                 errors: f.errors,
                 arrival: f.arrival_time(),
+                processes: f.processes.clone(),
             })
             .collect(),
         offsets: sources::devices_in(ls).into_iter().map(|d| (d.clone(), ls.clock_offset(&d))).collect(),

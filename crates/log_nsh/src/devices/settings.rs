@@ -652,8 +652,8 @@ fn save(w: Ws, name: &str) {
 
 /// The devices adb sees (a press fills the serial, and the name of a new
 /// Device), the port note, Pair with code…, and the Logcat: the buffers
-/// read when none are chosen (at least one) and the default app (the
-/// Device Variable `package`).
+/// read when none are chosen (at least one) and the default apps (the
+/// Device Variable `package`: one app, or several separated by commas).
 fn adb_section(v: View, w: Ws, n: &str) -> View {
     use log_core::adb::Found;
     let found: Signal<Option<Result<Vec<Found>, String>>> = signal(None);
@@ -851,7 +851,7 @@ fn logcat_defaults(v: View, w: Ws, n: &str) -> View {
         }
         row
     });
-    v.child(section("Logcat", "What its Logcat reads unless chosen there. The app is the Device Variable package: the Android commands use it too."))
+    v.child(section("Logcat", "What its Logcat reads unless chosen there. The apps (several: separated by commas) are the Device Variable package: the Android commands use the first one."))
         .child(ticks)
         .child(view().pt(px(sp::MD)).child(field(w, n, "Default app", "set-adb-app", true, |d| d.app().to_string(), |d, s| d.set_app(s))))
 }
