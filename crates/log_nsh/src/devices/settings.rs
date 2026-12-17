@@ -29,6 +29,9 @@ const SECTION_TOP: f32 = 18.0;
 /// The close mark of a tag chip, a notch under `size::ICON_XS` to sit inside its 22 pt pill.
 const TAG_X: f32 = 9.0;
 /// The Variables field shows about three `name = value` lines before it grows.
+/// One line of hint text (`font::MONO`) with its leading. The sign-in note holds at least one
+/// line under its top gap, so a note that wraps can push what follows, never the other way.
+const HINT_LINE_H: f32 = 17.0;
 const VARS_MIN_H: f32 = 64.0;
 
 /// The key of the Add Device dialog's draft in `w.dev.drafts`. A saved Device cannot have it:
@@ -694,7 +697,7 @@ fn sign_in(v: View, w: Ws, n: &str, d: &Device) -> View {
         })
         .collect();
     let mut v = v.child(section("Sign in")).child(segments(ways));
-    v = v.child(view().test_id("set-signin-note").child(match d.sign_in {
+    v = v.child(view().min_h(px(sp::SM + HINT_LINE_H)).test_id("set-signin-note").child(match d.sign_in {
         SignIn::Agent => view().pt(px(sp::SM)).child(text("The private key stays in the agent; the app only asks it to sign.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get()))),
         SignIn::Key => view()
             .pt(px(sp::MD))
