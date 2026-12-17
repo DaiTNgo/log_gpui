@@ -365,6 +365,12 @@ pub async fn ensure_server(server: &AdbServer, program_setting: Option<PathBuf>)
 /// would say it). A Wi-Fi address adb does not see yet is connected to
 /// first. Ok: `Pixel 7 · device`; Err: why not.
 pub async fn probe(server: &AdbServer, place: &AdbPlace) -> Result<String, String> {
+    transport::probe_words(&seen(server, place).await?)
+}
+
+/// The device of `place` among what adb lists now, as `probe` finds it: a
+/// Wi-Fi address adb does not see yet is connected to first.
+async fn seen(server: &AdbServer, place: &AdbPlace) -> Result<Found, String> {
     ensure_server(server, place.program.clone()).await.map_err(|e| e.message())?;
     let target = &place.target;
     let mut list = super::devices::list(server).await.map_err(|e| e.to_string())?;
@@ -373,7 +379,7 @@ pub async fn probe(server: &AdbServer, place: &AdbPlace) -> Result<String, Strin
         list = super::devices::list(server).await.map_err(|e| e.to_string())?;
     }
     match transport::pick(target, &list) {
-        Ok(found) => transport::probe_words(&found),
+        Ok(found) => Ok(found),
         Err(PickError::Several(many)) => {
             let names: Vec<String> = many.iter().map(|f| format!("{} ({})", f.display_model(), f.serial)).collect();
             Err(format!("adb sees several devices: {}. Set the serial", names.join(", ")))
@@ -383,6 +389,17 @@ pub async fn probe(server: &AdbServer, place: &AdbPlace) -> Result<String, Strin
             None => transport::not_seen_words(cfg!(windows)),
         }),
     }
+}
+
+/// The apps installed on the device of `place`, third-party first, for the
+/// App field of a form whose Device is not saved or connected: found as
+/// `probe` finds it, waiting for nothing (a device that is not ready says why).
+pub async fn installed_apps(server: &AdbServer, place: &AdbPlace) -> Result<Vec<String>, String> {
+    let found = seen(server, place).await?;
+    transport::probe_words(&found)?;
+    let features = transport::features(server, &found.serial).await.map_err(|e| e.to_string())?;
+    let v2 = features.iter().any(|f| f == "shell_v2");
+    super::packages::installed(server, &found.serial, v2).await.map_err(|e| e.to_string())
 }
 
 /// Find the device of `place` and wait until it is ready, telling each step
