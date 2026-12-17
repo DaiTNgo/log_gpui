@@ -154,16 +154,18 @@ impl Sh {
         if let Some(rest) = line.strip_prefix("cd -- ") {
             let (dir, _) = unquote(rest);
             if self.s.gone.lock().unwrap().contains(&dir) {
-                self.out(&format!("{}\r\n", self.mark("G")));
+                self.out(&format!("$ {}\r\n", self.mark("G")));
             } else {
                 self.cwd = dir;
             }
             return true;
         }
-        // The start's last line: the ready mark, then the prompt is ours.
+        // The start's last line: the ready mark (after the rc file's prompt,
+        // as a shell sent its start block at once prints it), then the
+        // prompt is ours.
         if line.contains(&format!("\\036LNS{}R", self.nonce)) {
             if !self.s.rc_hangs {
-                self.out(&format!("{} {}\r\n", self.mark("R"), self.s.pid));
+                self.out(&format!("$ {} {}\r\n", self.mark("R"), self.s.pid));
                 self.prompt = true;
                 self.show_prompt();
             }
@@ -175,23 +177,7 @@ impl Sh {
             return true;
         }
         if let Some(rest) = line.strip_prefix(&format!("__lns_{} ", self.nonce)) {
-            // A block of several lines: its quotes go on to the closing one.
-            let mut rest = rest.to_string();
-            while (rest.matches('\'').count() - rest.matches("\\'").count()) % 2 == 1 {
-                match self.next(true) {
-                    Got::Line(l) => {
-                        rest.push('\n');
-                        rest.push_str(&l);
-                    }
-                    Got::CtrlC => {
-                        self.out("^C\r\n");
-                        self.show_prompt();
-                        return true;
-                    }
-                    Got::Closed => return false,
-                }
-            }
-            let (cmd, _) = unquote(&rest);
+            let (cmd, _) = unquote(rest);
             match self.run(&cmd) {
                 Done::Code(c) => {
                     self.last = c;
@@ -222,9 +208,6 @@ impl Sh {
     fn run(&mut self, cmd: &str) -> Done {
         let cmd = cmd.trim();
         self.s.ran.lock().unwrap().push(cmd.to_string());
-        // The lines of a block run one after the other.
-        let joined = cmd.replace('\n', "; ");
-        let cmd = joined.as_str();
         if cmd.starts_with("while ") {
             return self.wait(cmd, false);
         }

@@ -425,10 +425,10 @@ pub(crate) trait Sink {
     fn cwd(&self, device: &str, dir: &str, home: &str) {
         let _ = (device, dir, home);
     }
-    /// A command runs in that shell now (`on`), and a line typed goes to it
-    /// as its input; or no more.
-    fn feeding(&self, on: bool) {
-        let _ = on;
+    /// A command runs in that shell now, the program it starts named
+    /// `what`, and a line typed goes to it as its input; `None`: no more.
+    fn feeding(&self, what: Option<&str>) {
+        let _ = what;
     }
 }
 

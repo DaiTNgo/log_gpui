@@ -20,13 +20,7 @@
 //! list (↑↓, Tab or Enter takes one, Esc closes it). The shell runs on a
 //! terminal of its own: while a `!` line runs, Enter sends what is typed to
 //! it as its input (not kept in ↑↓, not said here: the Device's terminal
-//! echoes it, unless it is a password), and Stop is a ⌃C.
-//!
-//! The field holds several lines: Enter runs what it holds, Shift+Enter
-//! breaks the line (taken from Search's binding of it while the field has
-//! the focus). A `!` block of several lines runs as one in the shell; a `/`
-//! line takes one line. ↑↓ go through the lines typed before only while the
-//! field holds one line (or a list shows); in several they move the caret. After each command the console says how many new lines
+//! echoes it, unless it is a password), and Stop is a ⌃C. After each command the console says how many new lines
 //! it caused in the Log Space shown ("ran on prod-2 · 10:07:10 · 12 new
 //! lines in api-prod"); those lines are in the view and the Focus Pane like
 //! any other. ↑ / ↓ in an empty list go through the lines typed before.
@@ -195,6 +189,10 @@ fn offline(w: Ws, name: &str) -> bool {
 /// and the hint on the right says "prod-2 is offline"). The prompt's text never
 /// changes with the connection, so the field and what is typed in it hold still.
 fn prompt_text(w: Ws) -> (String, bool) {
+    // While a `!` line runs, what is typed goes to it: the prompt names it.
+    if let Some(p) = w.term.feeding.get() {
+        return (format!("{p} ›"), false);
+    }
     match device_name(w) {
         Some(n) => {
             let off = offline(w, &n);
@@ -206,6 +204,13 @@ fn prompt_text(w: Ws) -> (String, bool) {
         }
         None => ("›".to_string(), false),
     }
+}
+
+/// What is typed for a command running, as it is sent: a `!` the Terminal's
+/// habit puts first is dropped (`!ls` to a shell the command opened is
+/// `ls`); `!!` sends one `!`.
+pub(crate) fn as_input(typed: &str) -> String {
+    typed.strip_prefix('!').unwrap_or(typed).to_string()
 }
 
 /// The folder and home of the Terminal's own shell on `device`, in the Log
@@ -253,10 +258,6 @@ const SAVE_NAME_W: f32 = 130.0;
 const SLASH_LIST_W: f32 = 560.0;
 const SLASH_LIST_BOTTOM: f32 = PROMPT_H + sp::XS;
 const SLASH_LIST_MAX_H: f32 = 300.0;
-/// A line of the field (its monospaced text), and the most lines it grows
-/// to before it scrolls: the field holds several lines (Shift+Enter).
-const FIELD_LINE_H: f32 = 17.0;
-const FIELD_MAX_LINES: usize = 8;
 
 // ----- the state ---------------------------------------------------------------
 
@@ -318,9 +319,10 @@ pub struct Term {
     pub hist_at: Signal<Option<usize>>,
     /// A command is running: what is typed waits.
     pub busy: Signal<bool>,
-    /// The command running is a `!` line in the Terminal's own shell: Enter
-    /// sends what is typed to it as its input ([`term_shell::input`]).
-    pub feeding: Signal<bool>,
+    /// The command running is a `!` line in the Terminal's own shell, the
+    /// program it starts named so ("docker"): Enter sends what is typed to
+    /// it as its input ([`term_shell::input`]), and the prompt names it.
+    pub feeding: Signal<Option<String>>,
     pub focused: Signal<bool>,
     /// The console's text selected now (empty: none).
     pub selected: Signal<String>,
@@ -371,7 +373,7 @@ impl Term {
             history: signal(Vec::new()),
             hist_at: signal(None),
             busy: signal(false),
-            feeding: signal(false),
+            feeding: signal(None),
             focused: signal(false),
             selected: signal(String::new()),
             field: element_ref(),
@@ -590,18 +592,6 @@ fn in_order(word: &str, name: &str) -> bool {
     word.chars().all(|ch| it.any(|n| n == ch))
 }
 
-/// How far above the bottom a list opens: over the field, as tall as its lines.
-fn list_bottom(w: Ws) -> f32 {
-    let lines = w.term.q.with_untracked(|q| q.split('\n').count()).clamp(1, FIELD_MAX_LINES);
-    SLASH_LIST_BOTTOM + (lines - 1) as f32 * FIELD_LINE_H
-}
-
-/// ↑↓ are the Terminal's (a list, or the lines typed before) while a list
-/// shows or the field holds one line; in several lines they move the caret.
-fn arrows_ours(w: Ws) -> bool {
-    shell_listed(w).is_some_and(|v| !v.is_empty()) || listed(w).is_some_and(|v| !v.is_empty()) || !w.term.q.with(|q| q.contains('\n'))
-}
-
 fn arrow(w: Ws, down: bool) {
     let t = w.term;
     if let Some(v) = shell_listed(w).filter(|v| !v.is_empty()) {
@@ -737,7 +727,7 @@ fn comp_list(w: Ws, v: Vec<String>) -> View {
     view()
         .absolute()
         .left(px(sp::MD))
-        .bottom(px(list_bottom(w)))
+        .bottom(px(SLASH_LIST_BOTTOM))
         .w(px(SLASH_LIST_W))
         .rounded(px(radius::XL))
         .border_1()
@@ -776,13 +766,13 @@ fn submit(w: Ws) {
         }
         t.q.set(format!("/{}", c.name));
     }
-    // A `!` line runs in the shell: what is typed is its input (as is, not
+    // A `!` line runs in the shell: what is typed is its input (not
     // trimmed; an empty line too), never kept in ↑↓ nor said here: the
     // Device's terminal echoes it, unless it is a password.
     if t.busy.get() {
-        if t.feeding.get() {
+        if t.feeding.with(Option::is_some) {
             let space = w.file.get_untracked().map(|f| f.id);
-            if space.is_some_and(|sp| term_shell::input(sp, &t.q.get_untracked())) {
+            if space.is_some_and(|sp| term_shell::input(sp, &as_input(&t.q.get_untracked()))) {
                 t.q.set(String::new());
             }
         }
@@ -791,11 +781,6 @@ fn submit(w: Ws) {
     let line = t.q.get().trim().to_string();
     if line.is_empty() {
         return;
-    }
-    // A Terminal Command takes one line: the field keeps it, to be fixed.
-    if line.starts_with('/') && line.contains('\n') {
-        say(w, Kind::You, line);
-        return say(w, Kind::Err, "A Terminal Command takes one line: put its values after its name, or run shell lines with !");
     }
     t.q.set(String::new());
     t.sel.set(0);
@@ -929,7 +914,7 @@ pub(crate) fn stop(w: Ws) {
     }
     t.run_gen.update(|g| *g += 1);
     t.busy.set(false);
-    t.feeding.set(false);
+    t.feeding.set(None);
     log::info!("terminal command stopped");
     say(w, Kind::Note, "Stopped");
     if t.confirm.with_untracked(Option::is_none) {
@@ -965,17 +950,17 @@ fn run_now(w: Ws, line: String) {
             if !live() {
                 return;
             }
+            // The prompt is back at once; the result line says when it ran
+            // now, and how many lines it caused once they came (`SETTLE`).
+            t.busy.set(false);
             if ok || on.is_some() {
+                let head = ran_head(on.as_deref());
+                let i = t.lines.with_untracked(Vec::len);
+                say(w, Kind::Caused, head.clone());
                 set_timeout(SETTLE, move || {
-                    if !live() {
-                        return;
-                    }
                     let c = at.map(|(space, id, part, m)| Caused { space, id, part, lines: crate::live::lines_since(id, part, &m), what: line });
-                    caused(w, c, on);
-                    t.busy.set(false);
+                    caused(w, i, &head, c);
                 });
-            } else {
-                t.busy.set(false);
             }
         })
     });
@@ -1017,9 +1002,9 @@ impl Sink for TermSink {
         self.space
     }
     // The shell's folder is its state, not output: kept after a Stop too.
-    fn feeding(&self, on: bool) {
-        if self.live() || !on {
-            self.w.term.feeding.set(on);
+    fn feeding(&self, what: Option<&str>) {
+        if self.live() || what.is_none() {
+            self.w.term.feeding.set(what.map(str::to_string));
         }
     }
     fn cwd(&self, device: &str, dir: &str, home: &str) {
@@ -1033,13 +1018,20 @@ impl Sink for TermSink {
 
 /// Says how many lines the command caused (a press on the count shows the
 /// first), and keeps them for `/bookmark`.
-fn caused(w: Ws, c: Option<Caused>, on: Option<String>) {
-    let n = c.as_ref().map_or(0, |c| c.lines.len());
+/// The start of a command's result line: where and when it ran.
+fn ran_head(on: Option<&str>) -> String {
     let at = chrono::Local::now().format("%H:%M:%S");
-    let mut text = match on {
+    match on {
         Some(d) => format!("ran on {d} · {at}"),
         None => format!("ran · {at}"),
-    };
+    }
+}
+
+/// The result line at `i` (said as `head` when the command ended) gets the
+/// count; one `/clear` took meanwhile is left gone.
+fn caused(w: Ws, i: usize, head: &str, c: Option<Caused>) {
+    let n = c.as_ref().map_or(0, |c| c.lines.len());
+    let mut text = head.to_string();
     text.push_str(" · ");
     let from = text.len();
     text.push_str(&format!("{} in {}", plural(n, "new line"), w.space_name()));
@@ -1047,10 +1039,16 @@ fn caused(w: Ws, c: Option<Caused>, on: Option<String>) {
     if n > 0 {
         text.push_str(" · /bookmark keeps them");
     }
-    w.term.lines.update(|v| v.push(Line { kind: Kind::Caused, text, link }));
-    let s = w.term.scroller;
-    set_timeout(Duration::from_millis(20), move || s.scroll_to_end(false));
-    w.term.caused.set(c);
+    let mut there = false;
+    w.term.lines.update(|v| {
+        if let Some(l) = v.get_mut(i).filter(|l| l.kind == Kind::Caused && l.text == head) {
+            *l = Line { kind: Kind::Caused, text, link };
+            there = true;
+        }
+    });
+    if there {
+        w.term.caused.set(c);
+    }
 }
 
 /// A press on "12 new lines in api-prod": the Main View shows the first of
@@ -1111,7 +1109,7 @@ fn builtin(w: Ws, name: &str, args: &str) {
                 say(w, Kind::Note, l);
             }
             say(w, Kind::Out, "!<command> — run a shell command on the Device of this Live Log Space");
-            say(w, Kind::Note, "! lines share one shell per Device: cd, export and aliases stay · Shift+Enter for a block of several lines · Tab completes a file or a command · while one runs, Enter sends what is typed to it");
+            say(w, Kind::Note, "! lines share one shell per Device: cd, export and aliases stay · Tab completes a file or a command · while one runs, Enter sends what is typed to it (a ! first is dropped)");
             say(w, Kind::Note, "Terminal Commands run on their own, not in that shell · full-screen programs and jobs in the background: use the Device Shell");
         }
         "bookmark" => bookmark(w, args),
@@ -1230,14 +1228,6 @@ fn line_view(w: Ws, i: usize, l: &Line) -> View {
         row = row.child(mono(pre).text_color(rgb(if l.kind == Kind::You { pal::ACCENT.get() } else { pal::GHOST.get() })).font_weight(font::weight::semibold()));
     }
     let Some((r, c)) = l.link.clone() else {
-        // A block of several lines typed: a line of text each, as typed.
-        if l.text.contains('\n') {
-            let mut col = view().flex_col().flex_1().min_w(px(0.0));
-            for part in l.text.split('\n') {
-                col = col.child(ansi_text(part, color).whitespace_normal().font_weight(FontWeight(weight)));
-            }
-            return row.child(col);
-        }
         return row.child(ansi_text(&l.text, color).whitespace_normal().flex_1().min_w(px(0.0)).font_weight(FontWeight(weight)));
     };
     // "12 new lines in api-prod" is a link to the first of them.
@@ -1427,7 +1417,7 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
     view()
         .absolute()
         .left(px(sp::MD))
-        .bottom(px(list_bottom(w)))
+        .bottom(px(SLASH_LIST_BOTTOM))
         .w(px(SLASH_LIST_W))
         .rounded(px(radius::XL))
         .border_1()
@@ -1514,10 +1504,8 @@ fn pins_row(w: Ws) -> View {
 /// The prompt row: the Device `!` runs on, the field, what it is doing.
 fn prompt_row(w: Ws) -> View {
     let t = w.term;
-    // At least a row's height; more as the field takes several lines.
     view()
-        .min_h(px(PROMPT_H))
-        .py(px(sp::XS))
+        .h(px(PROMPT_H))
         .flex_row()
         .items_center()
         .gap(px(sp::MD))
@@ -1541,12 +1529,10 @@ fn prompt_row(w: Ws) -> View {
         )
         .child(
             input()
-                .multiline(true)
                 .flex_1()
-                .max_h(px(FIELD_LINE_H * FIELD_MAX_LINES as f32 + sp::MD))
                 .font_family(MONO)
                 .text_size(px(font::MD))
-                .placeholder(move || if t.feeding.get() { "input for the running command".to_string() } else { "/ command · ! shell".to_string() })
+                .placeholder(move || if t.feeding.with(Option::is_some) { "input for the running command".to_string() } else { "/ command · ! shell".to_string() })
                 .label("Terminal")
                 .value(t.q)
                 .on_change(move |s: &str| {
@@ -1775,17 +1761,9 @@ pub fn body(w: Ws) -> View {
     // binding at a time: Search's ↑↓ come back on blur); Enter is the field's submit.
     let keys = when(move || t.focused.get(), move || {
         let keys = KeyOptions { when: When::Always, ..KeyOptions::default() };
-        on_key_with("tab", keys, move |_| complete(w));
-        // ⇧Enter breaks the field's line: taken from Search's binding of it
-        // (which keeps it from its own field) and let go on to the field.
-        on_key_with("shift+enter", KeyOptions { pass_through: true, ..keys }, |_| {});
-        view()
-    });
-    // In several lines ↑↓ are the field's (the caret), unless a list shows.
-    let arrow_keys = when(move || t.focused.get() && arrows_ours(w), move || {
-        let keys = KeyOptions { when: When::Always, ..KeyOptions::default() };
         on_key_with("down", keys, move |_| arrow(w, true));
         on_key_with("up", keys, move |_| arrow(w, false));
+        on_key_with("tab", keys, move |_| complete(w));
         view()
     });
     // Esc closes a Tab's list, only while it shows and the field has the focus.
@@ -1810,7 +1788,7 @@ pub fn body(w: Ws) -> View {
         on_key_with("escape", KeyOptions::default(), move |_| cancelled(w));
         view()
     });
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("terminal").child(keys).child(arrow_keys).child(comp_keys).child(stop_keys).child(ask_keys).child(body).child(field)
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("terminal").child(keys).child(comp_keys).child(stop_keys).child(ask_keys).child(body).child(field)
 }
 
 // ----- Settings › Terminal commands -----------------------------------------------
@@ -1875,6 +1853,14 @@ fn open_file(w: Ws, p: PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_drops_the_habits_bang() {
+        assert_eq!(as_input("!ls -la"), "ls -la");
+        assert_eq!(as_input("!!x"), "!x");
+        assert_eq!(as_input("yes"), "yes");
+        assert_eq!(as_input(""), "");
+    }
 
     #[test]
     fn matches_letters_in_order() {

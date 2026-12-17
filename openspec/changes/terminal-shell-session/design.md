@@ -189,15 +189,9 @@ Spike (python `pty`, máy local) trên bash 3.2 `--noediting -il`, zsh 5.9 `-il`
 - echo của dòng gửi luôn là dòng đầu tiên;
 - zsh bật zle khi có tty, nhưng `unsetopt zle` trong khối khởi tạo đủ để các dòng sau không bị zle xử lý.
 
-### 11. Ô nhập nhiều dòng (2026-12-17)
+### 11. Ô nhập nhiều dòng: đã thử rồi bỏ (2026-12-18)
 
-Người dùng xác nhận UX: Terminal không phải màn hình terminal mà là một ô nhập app tự làm để có tính năng riêng (`/`, Tab, đếm dòng log…), và `!` chạy trong shell riêng (không dùng chung Device Shell). Ô nhập đổi sang nhiều dòng:
-
-- `input().multiline(true)` với `SubmitBehavior::Submit`: nsh cho Enter gửi và Shift+Enter xuống dòng (đã có sẵn trong nsh, ví dụ `return_key` trên macOS). Ô tự cao theo nội dung, tối đa 8 dòng (`max_h`).
-- ↑↓ chỉ là lịch sử khi ô có một dòng hoặc một danh sách đang mở; ô nhiều dòng để ↑↓ cho con trỏ.
-- Khối `!` nhiều dòng được quote nguyên khối trong `__lns_<n> '…'`: chuỗi trong dấu nháy đơn trải nhiều dòng, shell đọc tiếp (PS2 rỗng nên không in gì), rồi `eval` cả khối. Terminal in lại từng dòng gửi đi, nên `Reader` bỏ lần lượt các dòng echo khớp với các dòng đã gửi. Giới hạn 4000 byte tính trên từng dòng.
-- Dòng `/` nhiều dòng bị từ chối (Terminal Command có một dòng tham số).
-- Danh sách `/` và danh sách Tab mở phía trên ô nhập, cách đáy theo số dòng của ô.
+Người dùng xác nhận UX: Terminal không phải màn hình terminal mà là một ô nhập app tự làm (`/`, Tab, đếm dòng log…), và `!` chạy trong shell riêng, không dùng chung Device Shell. Ô nhập nhiều dòng (Shift+Enter) đã được làm thử rồi gỡ, vì không cần: ô nhập giữ một dòng, nhiều lệnh thì nối bằng `;` hoặc `&&`.
 
 ## Risks / Trade-offs
 
@@ -209,6 +203,8 @@ Người dùng xác nhận UX: Terminal không phải màn hình terminal mà l�
 - **Lệnh chạy nền (`cmd &`):** shell interactive in job notification ngoài cửa sổ lệnh, bị bỏ. Output của job nền in ra sau khi lệnh kết thúc cũng bị bỏ cho tới lệnh kế tiếp, lúc đó nó lẫn vào output của lệnh kế. Ghi vào `/help`: dùng Device Shell cho job nền.
 - **Shell chết làm mất state:** chỉ thư mục được khôi phục. Note trên console nói rõ.
 - **Stop giết shell:** có thể bất ngờ khi người dùng đã `source` nhiều thứ. Với PTY, chỉ xảy ra khi chương trình bỏ qua ⌃C quá 2 giây.
+
+- **Khởi động qua mạng (lỗi gặp trên Device thật, 2026-12-18):** khối khởi tạo tới shell cùng lúc, nên prompt của rc được in ngay trước output của mỗi dòng, trên cùng một dòng (`deploy@phungthi:~$ \036LNS…R 4242`). Lúc khởi động, `Reader` tìm dấu ở bất kỳ đâu trong dòng, không chỉ ở đầu dòng. Khi không mở được shell, các dòng `!` của Device đó trong Log Space đó chạy riêng ngay, không chờ, trong 1 phút rồi mới thử lại. Console ghi "Starting a shell on <device>…" khi việc mở shell kéo dài quá 1 giây.
 
 ## Open Questions
 
