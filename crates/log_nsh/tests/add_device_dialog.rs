@@ -152,6 +152,13 @@ fn add_device_dialog() {
         assert!(shows(&app, &entry(name)), "a Browser lists {name}");
     }
     assert!(!shows(&app, &entry("route")) && !shows(&app, &entry("default-logs")) && !shows(&app, &entry("variables")), "a Browser lists no Route, Default Logs or Variables");
+    // An ADB Device: its devices list, Pair and Test sections sit under Connection; Logcat is its own entry.
+    app.press("id:set-kind-adb").unwrap();
+    until(&mut app, "the ADB's index", |a| shows(a, &entry("logcat")) && !shows(a, &entry("browser")));
+    for name in ["connection", "logcat", "default-logs", "variables", "tags", "agents"] {
+        assert!(shows(&app, &entry(name)), "an ADB Device lists {name}");
+    }
+    assert!(!shows(&app, &entry("sign-in")) && !shows(&app, &entry("route")), "an ADB Device lists no Sign in or Route");
     app.press("id:set-kind-ssh").unwrap();
     until(&mut app, "the SSH index again", |a| shows(a, &entry("sign-in")) && shows(a, &entry("route")));
 
