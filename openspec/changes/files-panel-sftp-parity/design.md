@@ -187,13 +187,23 @@ What the code does where it differs from the decisions above:
 
 - **Decision 1:** the shared session lives in `SshRemote` (`device/ssh.rs`, keyed by Server id, reset when the `RemoteSession` changes), not in log_core's `RemoteSession`. log_core stays unchanged apart from `DirEntry`.
 - **Decision 2:** owner and group names come from `/etc/passwd` and `/etc/group`, read once per session over SFTP. russh-sftp drops the SFTP v3 longname, so the names cannot be taken from there. Sorting and filtering are in `devices/files_view.rs` on `FileEntry`, instead of reusing log_core's `sort_entries` on `DirEntry`.
-- **Decision 3:** the right-click menu opens under the row's ⋯, not at the pointer (changed by Decision 13). Middle-click to paste a path into the Shell (as MobaXterm does) is not done.
+- **Decision 3:** a right click opens the menu at the pointer; the ⋯ opens it under the button. Middle-click to paste a path into the Shell (as MobaXterm does) is not done.
 - **Decision 4:** ⌘O is not bound in Files: it is the app's Open.
-- **Decision 4:** the keys are app bindings (`When::NotEditing`). They act only while the list was the last thing pressed (`list_focus` in `Side`). Rows are not focus stops, so Return and Space reach the bindings.
+- **Decision 4:** the keys are app bindings (`When::NotEditing`), mounted only while the list was the last thing pressed (`Devs::list_on`, a signal). A key typed in the Shell or a field never reaches them, letters for type-ahead included. Rows are not focus stops, so Return reaches the bindings.
 - **Decision 6:** `Remote::upload` takes a `stop` flag. Downloads stop through `download_until`, which wraps the writer. `Remote::walk` has a default built on `list`.
 - **Decision 7:** a folder that clashes is merged without asking, as the spec says. Only the files inside that clash are asked about, and each one answered becomes its own Transfer row.
 - **Home:** `Remote::home_dir` (SFTP `canonicalize(".")`). When the Device does not say, it falls back to the Default Logs folder.
 - **Download folder:** a new setting kind, `prefs::Kind::Folder`, under Settings › Live & remote › Devices.
+- **Decision 13 (7c):**
+  - ⌘Space is bound as the spec says, but macOS gives it to Spotlight unless the user changed that; Shift-click and Cmd-click still add rows.
+  - PageUp and PageDown move 12 rows, not the height of the list.
+  - Back and Forward also have buttons in the path row, beside Up and Home.
+  - In the name-taken dialog, Enter is Overwrite (its main button) and Esc is Skip.
+  - "Follow logs in it" follows the Live Glob `<dir>/*.log` through the same code as the Open picker. A folder with no `.log` file yet is waited on in Files (a "Waiting for *.log in …" row with Cancel), looked at every "Look for new files every"; the first `.log` opens the Live Log Space. No empty Live Log Space is made: the live module removes a Live Log Space that has no file, and a saved Live Glob that matches nothing does not open either. Losing the connection stops the wait.
+  - The breadcrumb's suggestions list the folders of the folder shown from its listing; another folder is listed 300 ms after it is typed. Tab takes the first suggestion.
+  - A name refused on a row is not tried again when the field loses the focus; Esc (in the field, or on the list) cancels it.
+  - Quick Download from Files names a copy `app (1).log`. Download of a Remote File in a Live Log Space keeps the Device-prefix rule.
+  - Retry is kept in memory only: after the app restarts, a failed row has no Retry.
 - **Upload:** the dialog picks files and folders on macOS. Elsewhere the dialog picks files only, so a folder's ⋯ menu has "Upload a folder here…", and dropping folders works everywhere.
 
 ## Open Questions

@@ -165,9 +165,25 @@ pub fn free_local(to: &Path, name: &str) -> PathBuf {
     to.join(keep_both_name(name, |c| to.join(c).exists()))
 }
 
+/// The mode Permissions gives what is inside a folder when "Apply to
+/// everything inside" is on, as `chmod -R u=…,g=…,o=…X` does: a folder
+/// gets `mode`; a file loses the execute bits unless it could already run
+/// (`now`, its mode when known).
+pub fn deep_mode(mode: u32, is_dir: bool, now: Option<u32>) -> u32 {
+    if is_dir || now.is_some_and(|m| m & 0o111 != 0) { mode } else { mode & !0o111 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_mode_runs_only_what_ran() {
+        assert_eq!(deep_mode(0o755, true, Some(0o700)), 0o755);
+        assert_eq!(deep_mode(0o755, false, Some(0o644)), 0o644);
+        assert_eq!(deep_mode(0o755, false, Some(0o744)), 0o755);
+        assert_eq!(deep_mode(0o775, false, None), 0o664);
+    }
 
     fn e(name: &str, is_dir: bool, size: u64, modified: u64) -> FileEntry {
         FileEntry { name: name.into(), is_dir, size, modified: Some(modified), ..FileEntry::default() }
@@ -188,7 +204,7 @@ mod tests {
         assert_eq!(names(sorted(&list, v)), ["a", "z", "b.log", "A.log"]);
         let v = v.pressed(SortKey::Modified);
         assert!(!v.desc);
-        assert_eq!(names(sorted(&list, v)), ["a", "z", "A.log", "b.log"]);
+        assert_eq!(names(sorted(&list, v)), ["z", "a", "A.log", "b.log"], "folders by their time too");
         // Name starts A to Z.
         assert!(!v.pressed(SortKey::Name).desc);
         let v = FilesView { key: SortKey::Size, desc: true, ..v };

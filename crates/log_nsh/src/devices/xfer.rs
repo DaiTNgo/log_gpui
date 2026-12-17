@@ -48,6 +48,14 @@ struct RowSide {
     shown_ms: u64,
 }
 
+/// What Retry of an ended row copies again: the files that failed
+/// (up, local, remote, size), and where the row saved.
+#[derive(Default)]
+struct Failed {
+    files: Vec<(bool, PathBuf, String, u64)>,
+    root: PathBuf,
+}
+
 /// A folder's row shows its bytes at most this often.
 const SHOW_EVERY_MS: u64 = 100;
 
@@ -55,6 +63,8 @@ thread_local! {
     static QUEUES: RefCell<HashMap<String, Queue>> = RefCell::new(HashMap::new());
     static ROWS: RefCell<HashMap<u64, RowSide>> = RefCell::new(HashMap::new());
     static SEQ: Cell<u64> = const { Cell::new(1) };
+    /// The files of each ended Transfer row that failed, for Retry.
+    static FAILED: RefCell<HashMap<u64, Failed>> = RefCell::new(HashMap::new());
     /// A recursive Delete running, by Device: its Cancel.
     static DELETING: RefCell<HashMap<String, Arc<AtomicBool>>> = RefCell::new(HashMap::new());
 }
@@ -164,6 +174,9 @@ fn start(w: Ws, name: &str, j: Job) {
                 }
             }
             QUEUES.with(|q| q.borrow_mut().entry(name.clone()).or_default().running -= 1);
+            if r.as_ref().is_err_and(|e| e != device::CANCELLED) {
+                FAILED.with(|f| f.borrow_mut().entry(tid).or_default().files.push((up, local, remote_path, size)));
+            }
             file_ended(w, &name, tid, seq, size, r);
             pump(w, &name);
         })
@@ -239,6 +252,11 @@ fn file_ended(w: Ws, name: &str, tid: u64, seq: u64, size: u64, r: Result<(), St
 
 fn end_row(w: Ws, name: &str, tid: u64, r: Result<(), String>) {
     let side = ROWS.with(|rows| rows.borrow_mut().remove(&tid)).unwrap_or_default();
+    if r.is_ok() || r.as_ref().is_err_and(|e| e == device::CANCELLED) {
+        FAILED.with(|f| f.borrow_mut().remove(&tid));
+    } else {
+        FAILED.with(|f| f.borrow_mut().entry(tid).or_default().root = side.root.clone());
+    }
     let up = w.dev.rt_with(name, |rt| rt.transfers.iter().find(|t| t.id == tid).map(|t| t.up)).unwrap_or(true);
     let cancelled = r.as_ref().is_err_and(|e| e == device::CANCELLED);
     w.dev.update(name, |rt| {
@@ -269,6 +287,57 @@ pub fn cancel(w: Ws, name: &str, tid: u64) {
         }
     });
     end_row(w, name, tid, Err(device::CANCELLED.into()));
+}
+
+/// Whether Retry can copy again the files of the ended row `tid` that failed.
+pub fn can_retry(tid: u64) -> bool {
+    FAILED.with(|f| f.borrow().get(&tid).is_some_and(|x| !x.files.is_empty()))
+}
+
+/// Retry of a Failed row: only its files that failed are copied again, in
+/// the same row (those copied stay as they are).
+pub fn retry(w: Ws, name: &str, tid: u64) {
+    let Some(failed) = FAILED.with(|f| f.borrow_mut().remove(&tid)) else { return };
+    if failed.files.is_empty() {
+        return;
+    }
+    let again: u64 = failed.files.iter().map(|f| f.3).sum();
+    let k = failed.files.len();
+    let Some(t) = w.dev.rt_with(name, |rt| rt.transfers.iter().find(|t| t.id == tid).cloned()) else { return };
+    let base = t.done.saturating_sub(again);
+    let (n, what) = (name.to_string(), t.what.clone());
+    row(tid, |r| {
+        r.root = failed.root.clone();
+        r.base = if t.files.is_some() { base } else { 0 };
+        r.done = Some(Box::new(move |res: Result<PathBuf, String>| match res {
+            Ok(_) => w.say(format!("Copied again: {what}")),
+            Err(e) if e == device::CANCELLED => {}
+            Err(e) => w.say(format!("Could not copy {what} again: {e}")),
+        }));
+    });
+    w.dev.update(&n, |rt| {
+        if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == tid) {
+            t.finished = false;
+            t.waiting = true;
+            t.cancelled = false;
+            t.error = None;
+            t.saved = None;
+            t.failed = 0;
+            t.started_ms = now_ms();
+            match &mut t.files {
+                Some((d, total)) => {
+                    *d = total.saturating_sub(k);
+                    t.done = base;
+                }
+                None => {
+                    t.done = 0;
+                    t.total = 0;
+                }
+            }
+        }
+    });
+    let jobs = failed.files.into_iter().map(|(up, l, r, s)| job(tid, up, l, r, s)).collect();
+    queue(w, name, jobs);
 }
 
 /// One file, as its own Transfer row.
@@ -304,6 +373,8 @@ pub struct ClashItem {
     pub up: bool,
     pub local: PathBuf,
     pub remote: String,
+    /// The Device's copy: its size and when it was changed (seconds), when known.
+    pub remote_meta: Option<(u64, Option<u64>)>,
 }
 
 impl ClashItem {
@@ -432,19 +503,21 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
                 let mut singles = Vec::new();
                 let mut folders = Vec::new();
                 let mut clashes = Vec::new();
+                // What the folder holds now: a name taken, and its size and time.
+                let here: Vec<FileEntry> = r.list(&d, &d2).unwrap_or_default();
                 for p in paths {
                     let b = base(&p.display().to_string());
                     if p.is_dir() {
                         let top = format!("{d2}{b}/");
                         let (dirs, files) = local_tree(&p);
-                        let there: std::collections::HashSet<String> = if r.exists(&d, &top).unwrap_or(false) { r.walk(&d, &top).unwrap_or_default().into_iter().map(|(rel, _)| rel).collect() } else { Default::default() };
+                        let there: std::collections::HashMap<String, FileEntry> = if r.exists(&d, &top).unwrap_or(false) { r.walk(&d, &top).unwrap_or_default().into_iter().collect() } else { Default::default() };
                         let mut errs = Vec::new();
                         if !r.exists(&d, &top).unwrap_or(false) {
                             if let Err(e) = r.mkdir(&d, &top) {
                                 errs.push(e);
                             }
                         }
-                        for sub in dirs.iter().filter(|s| !there.contains(*s)) {
+                        for sub in dirs.iter().filter(|s| !there.contains_key(*s)) {
                             if let Err(e) = r.mkdir(&d, &format!("{top}{sub}")) {
                                 errs.push(e);
                             }
@@ -452,8 +525,8 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
                         let mut go = Vec::new();
                         for (rel, size) in files {
                             let (local, remote) = (p.join(&rel), format!("{top}{rel}"));
-                            if there.contains(&rel) {
-                                clashes.push(ClashItem { up: true, local, remote });
+                            if let Some(e) = there.get(&rel) {
+                                clashes.push(ClashItem { up: true, local, remote, remote_meta: Some((e.size, e.modified)) });
                             } else {
                                 go.push((local, remote, size));
                             }
@@ -461,8 +534,8 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
                         folders.push((p.clone(), top, go, errs.into_iter().next()));
                     } else {
                         let remote = format!("{d2}{b}");
-                        if r.exists(&d, &remote).unwrap_or(false) {
-                            clashes.push(ClashItem { up: true, local: p, remote });
+                        if let Some(e) = here.iter().find(|e| e.name == b && !e.is_dir) {
+                            clashes.push(ClashItem { up: true, local: p, remote, remote_meta: Some((e.size, e.modified)) });
                         } else {
                             singles.push((p, remote));
                         }
@@ -487,6 +560,7 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
             }
             if !clashes.is_empty() {
                 w.dev.update(&n, |rt| rt.clashes.extend(clashes));
+                set_list_focus(w.dev, &n, true);
             }
             if w.dev.rt_of(&n).dir == dir {
                 list(w, &n, &w.dev.rt_of(&n).path);
@@ -511,7 +585,12 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
     let mut clashes = Vec::new();
     for (f, local) in files.into_iter().zip(targets) {
         if ask && local.exists() {
-            clashes.push(ClashItem { up: false, local, remote: f });
+            // The file's size and time, from the folder Files shows when it is that one.
+            let meta = w.dev.rt_with(name, |rt| match &rt.entries {
+                Some(Ok(v)) if device::dir_of(&f) == rt.dir => v.iter().find(|e| e.name == base(&f)).map(|e| (e.size, e.modified)),
+                _ => None,
+            });
+            clashes.push(ClashItem { up: false, local, remote: f, remote_meta: meta });
             continue;
         }
         let (n, from) = (name.to_string(), f.clone());
@@ -527,6 +606,7 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
     }
     if !clashes.is_empty() {
         w.dev.update(name, |rt| rt.clashes.extend(clashes));
+        set_list_focus(w.dev, name, true);
     }
     if dirs.is_empty() {
         return;
@@ -551,7 +631,7 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
                                 if e.is_dir {
                                     let _ = std::fs::create_dir_all(&local);
                                 } else if ask && local.exists() {
-                                    clashes.push(ClashItem { up: false, local, remote: format!("{top}{rel}") });
+                                    clashes.push(ClashItem { up: false, local, remote: format!("{top}{rel}"), remote_meta: Some((e.size, e.modified)) });
                                 } else {
                                     go.push((local, format!("{top}{rel}"), e.size));
                                 }
@@ -578,6 +658,7 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
                 }));
                 if !clashes.is_empty() {
                     w.dev.update(&n, |rt| rt.clashes.extend(clashes));
+                set_list_focus(w.dev, &n, true);
                 }
             }
         })
@@ -712,18 +793,20 @@ pub fn chmod(w: Ws, name: &str, items: Vec<(String, bool)>, mode: u32, deep: boo
         spawn(async move {
             let r = blocking(move || {
                 let r = device::remote();
-                let mut paths = Vec::new();
+                // (path, the mode it gets): what was picked gets `mode`; inside a
+                // folder, folders get it and files only run if they already did.
+                let mut paths: Vec<(String, u32)> = Vec::new();
                 for (p, is_dir) in items {
                     if is_dir && deep {
                         let top = format!("{}/", p.trim_end_matches('/'));
                         if let Ok(tree) = r.walk(&d, &top) {
-                            paths.extend(tree.into_iter().filter(|(_, e)| e.link.is_none()).map(|(rel, _)| format!("{top}{rel}")));
+                            paths.extend(tree.into_iter().filter(|(_, e)| e.link.is_none()).map(|(rel, e)| (format!("{top}{rel}"), files_view::deep_mode(mode, e.is_dir, e.perm))));
                         }
                     }
-                    paths.push(p);
+                    paths.push((p, mode));
                 }
                 let total = paths.len();
-                let errs: Vec<String> = paths.iter().filter_map(|p| r.chmod(&d, p, mode).err()).collect();
+                let errs: Vec<String> = paths.iter().filter_map(|(p, m)| r.chmod(&d, p, *m).err()).collect();
                 (total, errs)
             })
             .await

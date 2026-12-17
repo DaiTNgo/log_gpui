@@ -114,6 +114,24 @@ pub struct Ask {
     pub prompts: Vec<(String, bool)>,
 }
 
+/// What a name typed on a row of Files makes.
+#[derive(Clone, PartialEq, Debug)]
+pub enum EditKind {
+    /// Rename the file or folder at this full path (a folder's without `/`).
+    Rename(String),
+    NewFolder,
+    NewFile,
+}
+
+/// A name being typed on a row of Files: why the last try was refused, and
+/// whether one is being made now.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Edit {
+    pub kind: EditKind,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
 /// What one Device is doing.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Rt {
@@ -143,8 +161,12 @@ pub struct Rt {
     pub entries: Option<Result<Vec<FileEntry>, String>>,
     /// Full paths ticked.
     pub ticks: Vec<String>,
-    /// The file whose ⋯ menu is open.
+    /// The file whose menu is open (its full path, a folder's without `/`).
     pub menu: Option<String>,
+    /// Where that menu opens: at the pointer (a right click), else under the row's ⋯.
+    pub menu_at: Option<Point<Points>>,
+    /// The menu of the folder shown (a right click on the list's empty space), at the pointer.
+    pub dir_menu: Option<Point<Points>>,
     /// The quick Filter: Some while its field shows.
     pub filter: Option<String>,
     /// The row the keys move (a full path), and where a Shift-click range starts.
@@ -158,8 +180,15 @@ pub struct Rt {
     pub perms: Option<Vec<(String, bool)>>,
     /// Delete… asks about these (`(full path, is folder)`).
     pub asking: Option<Vec<(String, bool)>>,
-    /// The file or folder (its full path) whose new name is being typed.
-    pub rename: Option<String>,
+    /// A name typed on a row of the list: a new name, or a new folder's or file's.
+    pub edit: Option<Edit>,
+    /// The folders shown before, and those Back left (this run of the app only).
+    pub back: Vec<String>,
+    pub fwd: Vec<String>,
+    /// The folder just left: selected once the folder listed holds it.
+    pub left: Option<String>,
+    /// Folders "Follow logs in it" waits on: no `.log` file in them yet.
+    pub waiting_logs: Vec<String>,
     /// Files are dragged over the list.
     pub dropping: bool,
     /// Files follows the Shell's folder.
@@ -206,21 +235,51 @@ struct Side {
     /// The Files path field has the focus. Kept here, not in the panel: the
     /// panel is built again while the field keeps its focus.
     path_focus: bool,
-    /// The Files list was the last thing pressed: its keys (arrows, Space,
-    /// Delete…) act. A press in the Shell or a field ends it.
-    list_focus: bool,
+    /// Letters typed in the list to go to a name, and when the last came.
+    typed: (String, u64),
+    /// What is typed in the name field of a row (Rename, New), and the name
+    /// last refused: the field is made again with it, and losing the focus
+    /// does not try it again.
+    edit_text: String,
+    edit_failed: Option<String>,
+    /// The open dialog's main button and its Cancel: Enter and Esc.
+    dialog: Option<(std::rc::Rc<dyn Fn()>, std::rc::Rc<dyn Fn()>)>,
+    /// When a row was last pressed: the list's empty space does not take that press too.
+    row_press_ms: u64,
+}
+
+/// The open dialog of `name` (Delete?, a name taken, Permissions): what
+/// Enter and Esc do while it shows.
+pub(crate) fn set_dialog(name: &str, ok: impl Fn() + 'static, cancel: impl Fn() + 'static) {
+    side(name, |s| s.dialog = Some((std::rc::Rc::new(ok), std::rc::Rc::new(cancel))));
+}
+
+/// The typed name of the row being edited.
+pub(crate) fn edit_text(name: &str) -> String {
+    side(name, |s| s.edit_text.clone())
+}
+
+pub(crate) fn set_edit_text(name: &str, t: &str) {
+    side(name, |s| s.edit_text = t.to_string());
 }
 
 thread_local! {
     static SIDE: RefCell<HashMap<String, Side>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn set_list_focus(name: &str, on: bool) {
-    side(name, |s| s.list_focus = on);
+/// The Files list of `name` was the last thing pressed (`on`), or a press
+/// in its Shell or a field ended that: the list's keys act only then.
+pub(crate) fn set_list_focus(devs: Devs, name: &str, on: bool) {
+    let now = devs.list_on.with_untracked(|o| o.as_deref() == Some(name));
+    if on && !now {
+        devs.list_on.set(Some(name.to_string()));
+    } else if !on && now {
+        devs.list_on.set(None);
+    }
 }
 
-pub(crate) fn list_focus(name: &str) -> bool {
-    side(name, |s| s.list_focus)
+pub(crate) fn list_focus(devs: Devs, name: &str) -> bool {
+    devs.list_on.with_untracked(|o| o.as_deref() == Some(name))
 }
 
 pub(crate) fn set_path_focus(name: &str, on: bool) {
@@ -276,6 +335,8 @@ pub struct Devs {
     pub prog: crate::this_computer::Prog,
     /// The "Follow a browser…" card (`follow_browser`).
     pub fb: crate::follow_browser::Fb,
+    /// The Device whose Files list was the last thing pressed: its keys act.
+    pub list_on: Signal<Option<String>>,
 }
 
 impl Devs {
@@ -294,6 +355,7 @@ impl Devs {
             just_added: signal(None),
             prog: crate::this_computer::Prog::new(),
             fb: crate::follow_browser::Fb::new(),
+            list_on: signal(None),
         }
     }
 
@@ -761,15 +823,76 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// Lists a folder (or the folder of a file or glob) in Files.
+/// The most folders Back remembers.
+const HISTORY_MAX: usize = 50;
+
+/// How a folder was reached: Back and Forward move along the history,
+/// anything else adds to it.
+#[derive(Clone, Copy, PartialEq)]
+enum Hist {
+    Push,
+    Moved,
+}
+
+/// Lists a folder (or the folder of a file or glob) in Files; the folder
+/// left is kept for Back. The same folder again (Refresh) keeps the selection.
 pub fn list(w: Ws, name: &str, path: &str) {
+    go(w, name, path, Hist::Push);
+}
+
+/// Back: the folder shown before (the one left is kept for Forward).
+pub fn go_back(w: Ws, name: &str) {
+    let Some(prev) = w.dev.rt_with(name, |rt| rt.back.last().cloned()) else { return };
+    w.dev.update(name, |rt| {
+        rt.back.pop();
+        let cur = rt.dir.clone();
+        rt.fwd.push(cur);
+    });
+    go(w, name, &prev, Hist::Moved);
+}
+
+/// Forward: the folder Back left.
+pub fn go_forward(w: Ws, name: &str) {
+    let Some(next) = w.dev.rt_with(name, |rt| rt.fwd.last().cloned()) else { return };
+    w.dev.update(name, |rt| {
+        rt.fwd.pop();
+        let cur = rt.dir.clone();
+        rt.back.push(cur);
+    });
+    go(w, name, &next, Hist::Moved);
+}
+
+/// Up one folder.
+pub fn go_up(w: Ws, name: &str) {
+    let dir = w.dev.rt_with(name, |rt| rt.dir.clone());
+    if dir != "/" {
+        list(w, name, &device::dir_of(dir.trim_end_matches('/')));
+    }
+}
+
+/// Refresh: the folder again, as it is now.
+pub fn refresh(w: Ws, name: &str) {
+    let path = w.dev.rt_with(name, |rt| rt.path.clone());
+    list(w, name, &path);
+}
+
+fn go(w: Ws, name: &str, path: &str, hist: Hist) {
     let Some(d) = w.dev.get(name) else { return };
     let dir = device::dir_of(path);
     let path = path.to_string();
     w.dev.update(name, |rt| {
         if rt.dir != dir {
+            let old = rt.dir.clone();
+            if hist == Hist::Push && !old.is_empty() {
+                rt.back.push(old.clone());
+                if rt.back.len() > HISTORY_MAX {
+                    rt.back.remove(0);
+                }
+                rt.fwd.clear();
+            }
+            rt.left = Some(old);
             rt.ticks.clear();
-            rt.rename = None;
+            rt.edit = None;
             rt.filter = None;
             rt.cursor = None;
             rt.anchor = None;
@@ -777,6 +900,8 @@ pub fn list(w: Ws, name: &str, path: &str) {
         rt.path = path.clone();
         rt.dir = dir.clone();
         rt.menu = None;
+        rt.menu_at = None;
+        rt.dir_menu = None;
     });
     let name = name.to_string();
     w.root.run(|| {
@@ -792,6 +917,15 @@ pub fn list(w: Ws, name: &str, path: &str) {
                 if let Ok(v) = &r {
                     if !path.ends_with('/') && !device::is_glob(&path) && v.iter().any(|e| !e.is_dir && format!("{dir}{}", e.name) == path) && !rt.ticks.contains(&path) {
                         rt.ticks.push(path.clone());
+                    }
+                }
+                // The folder just left, when it is in this one: selected, the list scrolls to it.
+                if let (Some(left), Ok(v)) = (rt.left.take(), &r) {
+                    let base = left.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+                    if device::dir_of(left.trim_end_matches('/')) == dir && v.iter().any(|e| e.is_dir && e.name == base) && rt.ticks.is_empty() {
+                        rt.ticks = vec![left.clone()];
+                        rt.cursor = Some(left.clone());
+                        rt.anchor = Some(left);
                     }
                 }
                 rt.entries = Some(r);
@@ -1242,82 +1376,151 @@ fn reloaded(w: Ws, id: u64, what: &str, devices: &[String], note: &str, count: u
     w.say(format!("Could not reload {names}: {}; {stays}", failed[0].1));
 }
 
-pub fn mkdir(w: Ws, name: &str, folder: &str) {
-    let Some(d) = w.dev.get(name) else { return };
-    let path = format!("{}{}", w.dev.rt_of(name).dir, folder.trim().trim_matches('/'));
-    let n = name.to_string();
-    w.root.run(|| {
-        spawn(async move {
-            let p2 = path.clone();
-            let r = blocking(move || device::remote().mkdir(&d, &p2)).await.unwrap_or_else(|e| Err(e.to_string()));
-            match r {
-                Ok(()) => list(w, &n, &w.dev.rt_of(&n).path),
-                Err(e) => w.say(format!("Could not make {path}: {e}")),
-            }
-        })
-    });
-}
-
-/// Renames the file or folder `from` (a full path) to `to`, a name in the
-/// same folder; then the list shows it. A name already there is an error
-/// the note says: nothing is overwritten.
-pub fn rename(w: Ws, name: &str, from: &str, to: &str) {
-    let Some(d) = w.dev.get(name) else { return };
-    let from = from.trim_end_matches('/').to_string();
-    let old = base(&from);
-    let new = to.trim().to_string();
-    if new.is_empty() || new == old {
-        return;
-    }
-    if new.contains('/') || new == "." || new == ".." {
-        w.say(format!("Could not rename {old}: “{new}” is not a name"));
-        return;
-    }
-    let target = format!("{}{new}", device::dir_of(&from));
-    let n = name.to_string();
-    w.root.run(|| {
-        spawn(async move {
-            let (f2, t2) = (from.clone(), target.clone());
-            let r = blocking(move || device::remote().rename(&d, &f2, &t2)).await.unwrap_or_else(|e| Err(e.to_string()));
-            match r {
-                Ok(()) => {
-                    // A ticked file stays ticked under its new name.
-                    w.dev.update(&n, |rt| {
-                        for t in rt.ticks.iter_mut().filter(|t| **t == from) {
-                            *t = target.clone();
-                        }
-                    });
-                    w.say(format!("Renamed {old} to {new} on {n}"));
-                    list(w, &n, &w.dev.rt_of(&n).path);
-                }
-                Err(e) => w.say(format!("Could not rename {old}: {e}")),
-            }
-        })
-    });
-}
-
 /// Deletes files and folders (a folder with all it holds).
 pub fn delete(w: Ws, name: &str, files: Vec<(String, bool)>) {
     xfer::delete(w, name, files);
 }
 
-/// Makes an empty file `fname` in the folder Files shows; a name already there is refused.
-pub fn new_file(w: Ws, name: &str, fname: &str) {
-    let Some(d) = w.dev.get(name) else { return };
-    let fname = fname.trim().to_string();
-    if fname.is_empty() || fname.contains('/') || fname == "." || fname == ".." {
-        w.say(format!("“{fname}” is not a file name"));
+/// Rename… (F2) on the row `key` (a folder's ends in `/`): its name becomes a field.
+pub fn start_rename(w: Ws, name: &str, key: &str) {
+    let path = key.trim_end_matches('/').to_string();
+    set_edit_text(name, &base(&path));
+    side(name, |s| s.edit_failed = None);
+    w.dev.update(name, |rt| {
+        rt.menu = None;
+        rt.dir_menu = None;
+        rt.edit = Some(Edit { kind: EditKind::Rename(path), error: None, busy: false });
+    });
+}
+
+/// New folder or New file: a row at the top of the list with a name to type.
+pub fn start_new(w: Ws, name: &str, folder: bool) {
+    set_edit_text(name, if folder { "New folder" } else { "untitled.txt" });
+    side(name, |s| s.edit_failed = None);
+    w.dev.update(name, |rt| {
+        rt.menu = None;
+        rt.dir_menu = None;
+        rt.edit = Some(Edit { kind: if folder { EditKind::NewFolder } else { EditKind::NewFile }, error: None, busy: false });
+    });
+}
+
+/// Esc: the row is as it was (a new one goes).
+pub fn edit_cancel(w: Ws, name: &str) {
+    w.dev.update(name, |rt| rt.edit = None);
+}
+
+/// The field lost the focus (a click elsewhere): a Rename is saved, a New
+/// one cancelled. The name just refused is not tried again.
+pub fn edit_blur(w: Ws, name: &str) {
+    let Some(ed) = w.dev.rt_with(name, |rt| rt.edit.clone()) else { return };
+    if ed.busy {
         return;
     }
-    let path = format!("{}{fname}", w.dev.rt_of(name).dir);
+    let text = edit_text(name);
+    if side(name, |s| s.edit_failed.as_deref() == Some(text.trim())) {
+        return;
+    }
+    match ed.kind {
+        EditKind::Rename(_) => edit_commit(w, name, &text),
+        _ => edit_cancel(w, name),
+    }
+}
+
+/// Enter in the name field: renames, or makes the folder or the empty
+/// file. A name refused (taken, not a name) is said under the field, which
+/// stays; once done, the row it made or renamed is selected.
+pub fn edit_commit(w: Ws, name: &str, typed: &str) {
+    let Some(d) = w.dev.get(name) else { return };
+    let Some(ed) = w.dev.rt_with(name, |rt| rt.edit.clone()) else { return };
+    if ed.busy {
+        return;
+    }
+    let text = typed.trim().to_string();
+    let (dir, taken) = w.dev.rt_with(name, |rt| {
+        let taken = match &rt.entries {
+            Some(Ok(v)) => v.iter().any(|e| e.name == text),
+            _ => false,
+        };
+        (rt.dir.clone(), taken)
+    });
+    // Refused: the field stays; Esc reaches it (or the list, should the field lose the focus).
+    let refuse = |why: String| {
+        set_list_focus(w.dev, name, true);
+        side(name, |s| s.edit_failed = Some(text.clone()));
+        w.dev.update(name, |rt| {
+            if let Some(e) = rt.edit.as_mut() {
+                e.error = Some(why.clone());
+            }
+        });
+    };
+    if let EditKind::Rename(from) = &ed.kind {
+        if text == base(from) {
+            edit_cancel(w, name);
+            return;
+        }
+    }
+    if text.is_empty() {
+        refuse("Type a name".to_string());
+        return;
+    }
+    if text.contains('/') || text == "." || text == ".." {
+        refuse(format!("“{text}” is not a name"));
+        return;
+    }
+    if taken {
+        refuse(format!("{text} already exists"));
+        return;
+    }
+    w.dev.update(name, |rt| {
+        if let Some(e) = rt.edit.as_mut() {
+            e.busy = true;
+            e.error = None;
+        }
+    });
+    let target = format!("{dir}{text}");
     let n = name.to_string();
+    let kind = ed.kind.clone();
     w.root.run(|| {
         spawn(async move {
-            let p2 = path.clone();
-            let r = blocking(move || device::remote().create_file(&d, &p2)).await.unwrap_or_else(|e| Err(e.to_string()));
+            let (k2, t2) = (kind.clone(), target.clone());
+            let r = blocking(move || {
+                let r = device::remote();
+                match &k2 {
+                    EditKind::Rename(from) => r.rename(&d, from, &t2),
+                    EditKind::NewFolder => r.mkdir(&d, &t2),
+                    EditKind::NewFile => r.create_file(&d, &t2),
+                }
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
             match r {
-                Ok(()) => list(w, &n, &w.dev.rt_of(&n).path),
-                Err(e) => w.say(format!("Could not make {fname}: {e}")),
+                Ok(()) => {
+                    let key = if matches!(kind, EditKind::NewFolder) || matches!(&kind, EditKind::Rename(f) if w.dev.rt_with(&n, |rt| matches!(&rt.entries, Some(Ok(v)) if v.iter().any(|e| e.is_dir && e.name == base(f))))) {
+                        format!("{target}/")
+                    } else {
+                        target.clone()
+                    };
+                    w.dev.update(&n, |rt| {
+                        rt.edit = None;
+                        rt.ticks = vec![key.clone()];
+                        rt.cursor = Some(key.clone());
+                        rt.anchor = Some(key.clone());
+                    });
+                    if let EditKind::Rename(from) = &kind {
+                        w.say(format!("Renamed {} to {text} on {n}", base(from)));
+                    }
+                    refresh(w, &n);
+                }
+                Err(e) => {
+                    set_list_focus(w.dev, &n, true);
+                    side(&n, |s| s.edit_failed = Some(text.clone()));
+                    w.dev.update(&n, |rt| {
+                        if let Some(ed) = rt.edit.as_mut() {
+                            ed.busy = false;
+                            ed.error = Some(e.clone());
+                        }
+                    });
+                }
             }
         })
     });
@@ -1418,30 +1621,79 @@ pub fn activate(w: Ws, name: &str, key: &str) {
 }
 
 /// Follow logs in it: follows the glob `<dir>*.log` as a Live Glob, the
-/// files that match now and those that start to match.
+/// files that match now and those that start to match. A folder with no
+/// `.log` file yet is waited on ([`wait_logs`]): Files says so, with Cancel.
 pub fn follow_logs_in(w: Ws, name: &str, dir: &str) {
-    let Some(d) = w.dev.get(name) else { return };
     let dir = format!("{}/", dir.trim_end_matches('/'));
+    if w.dev.rt_with(name, |rt| rt.waiting_logs.contains(&dir)) {
+        return;
+    }
+    look_for_logs(w, name, dir, true);
+}
+
+/// Looks once in `dir` for `.log` files: found, they are followed as a
+/// Live Glob; none, the folder is waited on (`first`: it starts to be).
+fn look_for_logs(w: Ws, name: &str, dir: String, first: bool) {
+    let Some(d) = w.dev.get(name) else { return };
     let pat = format!("{dir}*.log");
     let n = name.to_string();
     w.root.run(|| {
         spawn(async move {
-            let d2 = d.clone();
+            // Cancelled meanwhile.
+            if !first && !w.dev.rt_with(&n, |rt| rt.waiting_logs.contains(&dir)) {
+                return;
+            }
             let dir2 = dir.clone();
-            let listed = blocking(move || device::remote().list(&d2, &dir2)).await.unwrap_or_else(|e| Err(e.to_string()));
+            let listed = blocking(move || device::remote().list(&d, &dir2)).await.unwrap_or_else(|e| Err(e.to_string()));
+            if !first && !w.dev.rt_with(&n, |rt| rt.waiting_logs.contains(&dir)) {
+                return;
+            }
             match listed {
                 Ok(entries) => {
                     let now: Vec<device::Follow> = device::glob_picks(&pat, &entries).into_iter().map(|f| device::Follow::File(format!("{dir}{f}"))).collect();
                     if now.is_empty() {
-                        w.say(format!("No .log file in {dir} yet: nothing to follow"));
+                        if first {
+                            w.dev.update(&n, |rt| rt.waiting_logs.push(dir.clone()));
+                            w.say(format!("No .log file in {dir} yet: waiting for one"));
+                        }
+                        wait_logs(w, &n, dir);
                         return;
                     }
+                    w.dev.update(&n, |rt| rt.waiting_logs.retain(|x| *x != dir));
                     crate::live::picker::follow_glob(w, &n, now, None, None, None, pat);
                 }
-                Err(e) => w.say(format!("Could not list {dir}: {e}")),
+                Err(e) => {
+                    w.dev.update(&n, |rt| rt.waiting_logs.retain(|x| *x != dir));
+                    w.say(format!("Could not list {dir}: {e}"));
+                }
             }
         })
     });
+}
+
+/// Looks again after "Look for new files every", as a Live Glob does,
+/// while the folder is waited on and the Device connected.
+fn wait_logs(w: Ws, name: &str, dir: String) {
+    let secs = w.set.prefs.with_untracked(|p| p.number("globScan")).max(1);
+    let n = name.to_string();
+    w.root.run(|| {
+        set_timeout(Duration::from_secs(secs), move || {
+            if !w.dev.rt_with(&n, |rt| rt.waiting_logs.contains(&dir)) {
+                return;
+            }
+            if w.dev.rt_with(&n, |rt| rt.conn) != Conn::On {
+                // Not connected (lost, or the tab closed): it stops waiting.
+                w.dev.update(&n, |rt| rt.waiting_logs.retain(|x| *x != dir));
+                return;
+            }
+            look_for_logs(w, &n, dir, false);
+        });
+    });
+}
+
+/// Cancel of a folder waited on: it is not followed.
+pub fn stop_waiting_logs(w: Ws, name: &str, dir: &str) {
+    w.dev.update(name, |rt| rt.waiting_logs.retain(|x| x != dir));
 }
 
 /// Enter (⌘↓): a folder selected alone opens; else the files selected open
@@ -1464,7 +1716,11 @@ fn run_default(w: Ws, name: &str) {
 /// takes it out; Shift-click selects from the anchor; a double click
 /// opens it ([`activate`]).
 pub fn row_pressed(w: Ws, name: &str, key: &str, e: &nsh_core::PressEvent) {
-    set_list_focus(name, true);
+    set_list_focus(w.dev, name, true);
+    side(name, |s| s.row_press_ms = now_ms());
+    if w.dev.rt_with(name, |rt| rt.edit.is_some()) {
+        edit_blur(w, name);
+    }
     let mods = e.modifiers;
     let add = if cfg!(target_os = "macos") { mods.cmd } else { mods.ctrl || mods.cmd };
     if e.clicks >= 2 && !add && !mods.shift {
@@ -1492,16 +1748,58 @@ pub fn row_pressed(w: Ws, name: &str, key: &str, e: &nsh_core::PressEvent) {
 /// A right click on the row `key` (`full` without the folder's `/`): its
 /// menu, for the whole selection when the row is in it; a row outside the
 /// selection is selected alone first.
-pub fn row_context(w: Ws, name: &str, key: &str, full: &str) {
-    set_list_focus(name, true);
+pub fn row_context(w: Ws, name: &str, key: &str, full: &str, at: Option<Point<Points>>) {
+    set_list_focus(w.dev, name, true);
+    side(name, |s| s.row_press_ms = now_ms());
     if !w.dev.rt_with(name, |rt| rt.ticks.iter().any(|t| t == key)) {
         select_only(w, name, key);
     }
     w.dev.update(name, |rt| {
         rt.cursor = Some(key.to_string());
         rt.menu = Some(full.to_string());
+        rt.menu_at = at;
+        rt.dir_menu = None;
     });
 }
+
+/// A right click on the list's empty space: the menu of the folder shown,
+/// at the pointer. The selection stays.
+pub fn dir_context(w: Ws, name: &str, at: Point<Points>) {
+    set_list_focus(w.dev, name, true);
+    w.dev.update(name, |rt| {
+        rt.menu = None;
+        rt.dir_menu = Some(at);
+    });
+}
+
+/// A click on the list's empty space: nothing selected (a row's press is not one).
+pub fn empty_pressed(w: Ws, name: &str) {
+    if now_ms().saturating_sub(side(name, |s| s.row_press_ms)) < 100 {
+        return;
+    }
+    set_list_focus(w.dev, name, true);
+    clear_selection(w, name);
+    w.dev.update(name, |rt| {
+        rt.menu = None;
+        rt.dir_menu = None;
+    });
+}
+
+/// Permissions… for `items` (`(full path, is folder)`).
+pub fn open_perms(w: Ws, name: &str, items: Vec<(String, bool)>) {
+    set_list_focus(w.dev, name, true);
+    w.dev.update(name, |rt| rt.perms = Some(items));
+}
+
+/// Whether a dialog of Files shows (Delete?, a name taken, Permissions).
+pub fn dialog_open(rt: &Rt) -> bool {
+    rt.asking.is_some() || rt.perms.is_some() || !rt.clashes.is_empty()
+}
+
+/// The rows a PageUp or PageDown moves.
+const PAGE_ROWS: usize = 12;
+/// Letters typed within this long go to a name together.
+const TYPE_AHEAD_MS: u64 = 1000;
 
 /// Clear: nothing selected.
 pub fn clear_selection(w: Ws, name: &str) {
@@ -1516,44 +1814,76 @@ pub fn ask_delete(w: Ws, name: &str, paths: Vec<String>) {
     if paths.is_empty() {
         return;
     }
+    set_list_focus(w.dev, name, true);
     w.dev.update(name, |rt| rt.asking = Some(paths.into_iter().map(|p| {
         let dir = p.ends_with('/');
         (p, dir)
     }).collect()));
 }
 
-/// A key of the Files list (`up`, `shift+down`, `space`, …): acts only
-/// while the list was the last thing pressed. True: it acted.
+/// A key of the Files list (`up`, `shift+down`, `mod+space`, a letter, …):
+/// acts only while the list was the last thing pressed. While a dialog
+/// shows, Enter is its main button, Esc its Cancel, and the list's keys do
+/// nothing. True: it acted.
 pub fn list_key(w: Ws, name: &str, key: &str) -> bool {
-    if !list_focus(name) || w.dev.rt_with(name, |rt| rt.conn != Conn::On || rt.view != View::Shell || !rt.dock || rt.panel != DPanel::Files) {
+    if !list_focus(w.dev, name) || w.dev.rt_with(name, |rt| rt.conn != Conn::On || rt.view != View::Shell || !rt.dock || rt.panel != DPanel::Files) {
         return false;
+    }
+    if w.dev.rt_with(name, dialog_open) {
+        let d = side(name, |s| s.dialog.clone());
+        match (key, d) {
+            ("enter", Some((ok, _))) => ok(),
+            ("escape", Some((_, cancel))) => cancel(),
+            _ => {}
+        }
+        return true;
+    }
+    // A name being typed on a row, the field not focused (a name refused): Esc cancels it.
+    if key == "escape" && w.dev.rt_with(name, |rt| rt.edit.is_some()) {
+        edit_cancel(w, name);
+        return true;
+    }
+    if w.dev.rt_with(name, |rt| rt.dir_menu.is_some() || rt.menu.is_some()) && key == "escape" {
+        w.dev.update(name, |rt| {
+            rt.menu = None;
+            rt.dir_menu = None;
+        });
+        return true;
     }
     let rows = shown_paths(w, name);
     let cursor = w.dev.rt_with(name, |rt| rt.cursor.clone());
     let at = cursor.as_ref().and_then(|c| rows.iter().position(|r| r == c));
-    let step = |down: bool| -> Option<String> {
+    let last = rows.len().saturating_sub(1);
+    let moved = |by: isize| -> Option<String> {
         let i = match at {
+            None if by < 0 => last,
             None => 0,
-            Some(i) if down => (i + 1).min(rows.len().saturating_sub(1)),
-            Some(i) => i.saturating_sub(1),
+            Some(i) => (i as isize + by).clamp(0, last as isize) as usize,
         };
         rows.get(i).cloned()
     };
+    let to = |r: Option<String>, extend: bool| {
+        let Some(r) = r else { return };
+        if extend {
+            let anchor = w.dev.rt_with(name, |rt| rt.anchor.clone()).or(cursor.clone()).unwrap_or_else(|| r.clone());
+            select_range(w, name, &anchor, &r, false);
+            w.dev.update(name, |rt| rt.anchor = Some(anchor));
+        } else {
+            select_only(w, name, &r);
+        }
+    };
+    let page = PAGE_ROWS as isize;
     match key {
         // Selecting reads nothing, so the selection follows the cursor.
-        "up" | "down" => {
-            if let Some(r) = step(key == "down") {
-                select_only(w, name, &r);
-            }
-        }
-        "shift+up" | "shift+down" => {
-            if let Some(r) = step(key == "shift+down") {
-                let anchor = w.dev.rt_with(name, |rt| rt.anchor.clone()).or(cursor.clone()).unwrap_or_else(|| r.clone());
-                select_range(w, name, &anchor, &r, false);
-                w.dev.update(name, |rt| rt.anchor = Some(anchor));
-            }
-        }
-        "space" => {
+        "up" => to(moved(-1), false),
+        "down" => to(moved(1), false),
+        "shift+up" => to(moved(-1), true),
+        "shift+down" => to(moved(1), true),
+        "home" => to(rows.first().cloned(), false),
+        "end" => to(rows.last().cloned(), false),
+        "pageup" => to(moved(-page), false),
+        "pagedown" => to(moved(page), false),
+        "mod+space" | "ctrl+space" => {
             let Some(c) = cursor else { return true };
             w.dev.update(name, |rt| {
                 toggle(rt, &c);
@@ -1561,12 +1891,10 @@ pub fn list_key(w: Ws, name: &str, key: &str) -> bool {
             });
         }
         "enter" | "mod+down" => run_default(w, name),
-        "backspace" | "mod+up" => {
-            let dir = w.dev.rt_with(name, |rt| rt.dir.clone());
-            if dir != "/" {
-                list(w, name, &device::dir_of(dir.trim_end_matches('/')));
-            }
-        }
+        "backspace" | "mod+up" | "alt+up" => go_up(w, name),
+        "alt+left" | "mod+[" => go_back(w, name),
+        "alt+right" | "mod+]" => go_forward(w, name),
+        "f5" | "mod+r" => refresh(w, name),
         "delete" | "mod+backspace" => {
             let picks = w.dev.rt_with(name, picked);
             let paths = if picks.is_empty() { cursor.into_iter().collect() } else { picks };
@@ -1574,7 +1902,7 @@ pub fn list_key(w: Ws, name: &str, key: &str) -> bool {
         }
         "f2" => {
             if let Some(c) = cursor {
-                w.dev.update(name, |rt| rt.rename = Some(c));
+                start_rename(w, name, &c);
             }
         }
         "mod+a" => w.dev.update(name, |rt| rt.ticks = rows.clone()),
@@ -1592,6 +1920,21 @@ pub fn list_key(w: Ws, name: &str, key: &str) -> bool {
                 rt.filter = Some(String::new());
             }
         }),
+        // Letters go to the first name they start, those typed within a second together.
+        k if k.chars().count() == 1 => {
+            let now = now_ms();
+            let typed = side(name, |s| {
+                if now.saturating_sub(s.typed.1) > TYPE_AHEAD_MS {
+                    s.typed.0.clear();
+                }
+                s.typed.0.push_str(k);
+                s.typed.1 = now;
+                s.typed.0.to_lowercase()
+            });
+            if let Some(r) = rows.iter().find(|r| base(r).to_lowercase().starts_with(&typed)) {
+                select_only(w, name, &r.clone());
+            }
+        }
         _ => return false,
     }
     true
@@ -1700,7 +2043,7 @@ fn focus_term(name: &str) {
 /// ⌃C cancels); once a connection failed or was cancelled, Enter connects
 /// again; else it goes to the Device's shell.
 pub fn term_input(w: Ws, name: &str, data: &str) {
-    set_list_focus(name, false);
+    set_list_focus(w.dev, name, false);
     let rt = w.dev.rt_of(name);
     match rt.conn {
         Conn::Connecting => {

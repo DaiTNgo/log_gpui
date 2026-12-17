@@ -30,6 +30,16 @@ const NAME_INSET: f32 = 32.0;
 const META_COL_W: f32 = 56.0;
 /// Width of the row menu: its longest item, "Open a copy and follow", with padding.
 const ROW_MENU_W: f32 = 230.0;
+/// The most folders the path field suggests, and how long it waits before listing another folder.
+const SUGGEST_MAX: usize = 8;
+const SUGGEST_WAIT_MS: u64 = 300;
+/// The suggestions' width at least: a folder name of about 24 letters.
+const SUGGEST_W: f32 = 200.0;
+/// The floating dialogs of Files: their width, and how much the panel behind them dims.
+const DIALOG_W: f32 = 300.0;
+const SCRIM_ALPHA: u32 = 0x66;
+/// The list scrolls to the cursor's row once it is laid out.
+const REVEAL_WAIT_MS: u64 = 30;
 use std::path::PathBuf;
 
 /// Toolbar icons (16×16, stroked).
@@ -45,6 +55,8 @@ mod tic {
     pub const HOME: &str = "M2.5 7.5L8 3l5.5 4.5 M4 6.5V13h3v-3.5h2V13h3V6.5";
     pub const NEW_FILE: &str = "M4 1.8h5.2L12 4.6v9.6H4z M9 1.8v3h3 M8 7.5v4.5 M5.75 9.75h4.5";
     pub const SHELL_HERE: &str = "M2 4.5h4.2l1.5 1.6H14v6.4H2z M5.5 8l1.75 1.25L5.5 10.5 M8.5 10.5h2.5";
+    pub const BACK: &str = "M10 3L5 8l5 5";
+    pub const FORWARD: &str = "M6 3l5 5-5 5";
     pub const LINK: &str = "M6.5 9.5l3-3 M7 4.5l1-1a2.5 2.5 0 0 1 3.5 3.5l-1 1 M9 11.5l-1 1a2.5 2.5 0 0 1-3.5-3.5l1-1";
 }
 
@@ -172,6 +184,9 @@ fn files_of(devs: Devs, name: &str) -> Memo<Rt> {
             entries: rt.entries.clone(),
             ticks: rt.ticks.clone(),
             menu: rt.menu.clone(),
+            menu_at: rt.menu_at,
+            dir_menu: rt.dir_menu,
+            edit: rt.edit.clone(),
             follow_cwd: rt.follow_cwd,
             filter: rt.filter.clone(),
             cursor: rt.cursor.clone(),
@@ -185,45 +200,67 @@ fn is_ssh(devs: Devs, name: &str) -> bool {
     devs.get(name).is_some_and(|d| d.kind == Kind::Ssh)
 }
 
-/// The keys of the list, while the list was the last thing pressed
-/// (`super::list_key`): bound while Files shows.
+/// The keys of the list (`super::list_key`), bound only while the list was
+/// the last thing pressed: a key typed in the Shell or a field is theirs.
 fn list_keys(w: Ws, name: &str) {
-    for key in ["up", "down", "shift+up", "shift+down", "space", "enter", "mod+down", "mod+up", "backspace", "delete", "mod+backspace", "f2", "mod+a", "escape", "mod+c", "mod+f"] {
+    let apple = apple_keys();
+    let mut keys: Vec<String> = [
+        "up", "down", "shift+up", "shift+down", "home", "end", "pageup", "pagedown", "mod+space", "enter", "mod+down", "mod+up", "alt+up", "delete", "mod+backspace", "f2", "mod+a", "escape", "mod+c",
+        "mod+f", "f5", "mod+l",
+    ]
+    .iter()
+    .map(|k| k.to_string())
+    .collect();
+    // Backspace goes up off the Mac only; Back and Forward, Refresh as each platform does.
+    if apple {
+        keys.extend(["mod+[", "mod+]", "mod+r"].map(String::from));
+    } else {
+        keys.extend(["backspace", "alt+left", "alt+right"].map(String::from));
+    }
+    // Type-ahead: a letter, a digit, a dot or a dash goes to a name.
+    keys.extend(('a'..='z').chain('0'..='9').chain(['.', '-']).map(|c| c.to_string()));
+    for key in keys {
         let n = name.to_string();
-        let opts = KeyOptions { when: When::NotEditing, repeat: matches!(key, "up" | "down" | "shift+up" | "shift+down"), ..KeyOptions::default() };
-        on_key_with(key, opts, move |_| {
-            super::list_key(w, &n, key);
+        let opts = KeyOptions { when: When::NotEditing, repeat: matches!(key.as_str(), "up" | "down" | "shift+up" | "shift+down" | "pageup" | "pagedown"), ..KeyOptions::default() };
+        let k = key.clone();
+        on_key_with(&key, opts, move |_| {
+            if k == "mod+l" {
+                edit_path(&n);
+            } else {
+                super::list_key(w, &n, &k);
+            }
         });
     }
 }
 
 fn files_panel(w: Ws, name: String) -> View {
-    // The name of a new folder or file: only while this panel shows.
-    let new_folder: Signal<Option<String>> = signal(None);
-    let new_file: Signal<Option<String>> = signal(None);
     let files = files_of(w.dev, &name);
-    list_keys(w, &name);
+    let devs = w.dev;
+    let (n, nk) = (name.clone(), name.clone());
     view()
         .flex_1()
         .min_h(px(0.0))
+        .relative()
         .test_id("dev-files-panel")
-        .child(toolbar(w, &name, files, new_folder, new_file))
+        .child(when(move || devs.list_on.get().as_deref() == Some(nk.as_str()), move || {
+            list_keys(w, &n);
+            view()
+        }))
+        .child(toolbar(w, &name, files))
         .child(path_row(w, &name))
-        .child(name_row(w, &name, new_folder, false))
-        .child(name_row(w, &name, new_file, true))
-        .child(rename_row(w, &name))
-        .child(ask_delete(w, &name))
         .child(deleting_row(w, &name))
-        .child(clash_box(w, &name))
-        .child(perms_box(w, &name))
+        .child(waiting_logs_rows(w, &name))
         .child(filter_row(w, &name))
         .child(list_box(w, &name, files))
         .child(selection(w, &name, files))
+        .child(ask_delete(w, &name))
+        .child(clash_box(w, &name))
+        .child(perms_box(w, &name))
 }
 
 /// The icon-only toolbar: Upload, Download, New folder, New file, Delete;
 /// then Open in Shell, Follow the Shell's folder, Refresh.
-fn toolbar(w: Ws, name: &str, files: Memo<Rt>, new_folder: Signal<Option<String>>, new_file: Signal<Option<String>>) -> impl IntoElement {
+fn toolbar(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
     let devs = w.dev;
     let n = name.to_string();
     dynamic(move || {
@@ -262,8 +299,14 @@ fn toolbar(w: Ws, name: &str, files: Memo<Rt>, new_folder: Signal<Option<String>
                 false,
                 move || super::download(w, &b, picks.clone()),
             ))
-            .child(tool(tic::NEW_FOLDER, "New folder".to_string(), "dev-mkdir", true, false, move || new_folder.set(Some(String::new()))))
-            .child(tool(tic::NEW_FILE, "New file".to_string(), "dev-newfile", true, false, move || new_file.set(Some(String::new()))))
+            .child(tool(tic::NEW_FOLDER, "New folder".to_string(), "dev-mkdir", true, false, {
+                let n = n.clone();
+                move || super::start_new(w, &n, true)
+            }))
+            .child(tool(tic::NEW_FILE, "New file".to_string(), "dev-newfile", true, false, {
+                let n = n.clone();
+                move || super::start_new(w, &n, false)
+            }))
             .child(tool(
                 tic::DELETE,
                 if names.is_empty() { "Select files or folders to delete them".to_string() } else { format!("Delete {} selected — asks first", names.len()) },
@@ -292,7 +335,7 @@ fn toolbar(w: Ws, name: &str, files: Memo<Rt>, new_folder: Signal<Option<String>
                     super::sync_cwd(w, &c, true);
                 },
             ))
-            .child(tool(tic::REFRESH, "Refresh".to_string(), "dev-refresh", true, false, move || super::list(w, &d, &devs.rt_with(&d, |rt| rt.path.clone()))))
+            .child(tool(tic::REFRESH, format!("Refresh  {}", crate::palette_ui::key_label(if apple_keys() { "mod+r" } else { "f5" })), "dev-refresh", true, false, move || super::refresh(w, &d)))
     })
 }
 
@@ -302,23 +345,253 @@ fn short(p: &str) -> String {
     if p.ends_with('/') { format!("{name}/") } else { name.to_string() }
 }
 
-/// The path: a folder lists it, a file selects it, a glob picks what it matches. Up and Home before it.
+thread_local! {
+    /// Whether each Device's path shows as a field (else its breadcrumb): ⌘L sets it.
+    static PATH_EDIT: std::cell::RefCell<std::collections::HashMap<String, Signal<bool>>> = Default::default();
+}
+
+/// ⌘L: the path becomes a field, the whole path selected.
+fn edit_path(name: &str) {
+    if let Some(s) = PATH_EDIT.with(|m| m.borrow().get(name).copied()) {
+        s.set(true);
+    }
+}
+
+/// The folders a path being typed can go on with: those of its folder whose
+/// name starts with what follows the last `/`, any case.
+fn suggestions(typed: &str, folders: &[String]) -> Vec<String> {
+    let dir = device::dir_of(typed);
+    let part = typed[dir.len().min(typed.len())..].to_lowercase();
+    folders.iter().filter(|f| f.to_lowercase().starts_with(&part) && f.to_lowercase() != part).take(SUGGEST_MAX).cloned().collect()
+}
+
+/// The path: a breadcrumb whose parts go to their folder; a click on it or
+/// ⌘L makes it a field where a folder goes there on Enter, a file selects
+/// it, a glob picks what it matches (at once, in this folder). Back,
+/// Forward, Up and Home before it.
 fn path_row(w: Ws, name: &str) -> View {
     let devs = w.dev;
     let n = name.to_string();
+    let editing = signal(false);
+    PATH_EDIT.with(|m| m.borrow_mut().insert(n.clone(), editing));
     let path_sig = signal(devs.rt_with(&n, |rt| rt.path.clone()));
     let n2 = n.clone();
     // Files moves by itself (a folder clicked, the Shell's folder): the field follows.
     let follow_path = computed(move || devs.rt_with(&n2, |rt| rt.path.clone()));
     effect(move || {
         let p = follow_path.get();
-        if path_sig.get_untracked() != p {
+        if path_sig.get_untracked() != p && !editing.get_untracked() {
             path_sig.set(p);
         }
     });
-    let (n3, n4, n5) = (n.clone(), n.clone(), n.clone());
-    let up_dir = computed(move || devs.rt_with(&n5, |rt| rt.dir.clone()));
+    // The folders of another folder being typed, listed once it stops for a moment.
+    let other: Signal<Option<(String, Vec<String>)>> = signal(None);
+    let seq = signal(0u64);
+    let (n3, n5) = (n.clone(), n.clone());
+    let nav = computed(move || devs.rt_with(&n5, |rt| (rt.dir.clone(), !rt.back.is_empty(), !rt.fwd.is_empty())));
     let nh = n.clone();
+    let typed = {
+        let n = n.clone();
+        move |s: &str| {
+            path_sig.set(s.to_string());
+            let cur = devs.rt_with(&n, |rt| rt.dir.clone());
+            let dir = device::dir_of(s);
+            if dir == cur {
+                // In this folder: a glob dims what it does not match at once.
+                devs.update(&n, |rt| rt.path = s.to_string());
+            } else if other.with_untracked(|o| o.as_ref().map(|o| o.0.as_str()) != Some(dir.as_str())) {
+                let g = seq.get_untracked() + 1;
+                seq.set(g);
+                let n = n.clone();
+                set_timeout(std::time::Duration::from_millis(SUGGEST_WAIT_MS), move || {
+                    if seq.get_untracked() != g {
+                        return;
+                    }
+                    let Some(d) = devs.get(&n) else { return };
+                    w.root.run(|| {
+                        spawn(async move {
+                            let d2 = dir.clone();
+                            if let Ok(Ok(v)) = blocking(move || device::remote().list(&d, &d2)).await {
+                                other.set(Some((dir, v.into_iter().filter(|e| e.is_dir).map(|e| e.name).collect())));
+                            }
+                        })
+                    });
+                });
+            }
+        }
+    };
+    let field = {
+        let n = n.clone();
+        let typed = typed.clone();
+        move || {
+            let before = devs.rt_with(&n, |rt| rt.path.clone());
+            path_sig.set(before.clone());
+            let shown = computed({
+                let n = n.clone();
+                move || {
+                    let s = path_sig.get();
+                    let dir = device::dir_of(&s);
+                    let folders: Vec<String> = devs.rt_with(&n, |rt| {
+                        if rt.dir == dir {
+                            match &rt.entries {
+                                Some(Ok(v)) => v.iter().filter(|e| e.is_dir).map(|e| e.name.clone()).collect(),
+                                _ => Vec::new(),
+                            }
+                        } else {
+                            other.with(|o| o.as_ref().filter(|o| o.0 == dir).map(|o| o.1.clone()).unwrap_or_default())
+                        }
+                    });
+                    suggestions(&s, &folders)
+                }
+            });
+            let complete = {
+                let typed = typed.clone();
+                move |pick: &str| {
+                    let s = path_sig.get_untracked();
+                    typed(&format!("{}{pick}/", device::dir_of(&s)));
+                }
+            };
+            // Tab takes the first folder suggested.
+            on_key_with("tab", KeyOptions { when: When::Always, ..KeyOptions::default() }, {
+                let complete = complete.clone();
+                move |_| {
+                    if let Some(first) = shown.get_untracked().first() {
+                        complete(first);
+                    }
+                }
+            });
+            let anchor = element_ref();
+            let (na, nb, nc, nd) = (n.clone(), n.clone(), n.clone(), n.clone());
+            let typed2 = typed.clone();
+            let before2 = before.clone();
+            view()
+                .flex_1()
+                .child(
+                    input()
+                        .element_ref(&anchor)
+                        .h(px(size::ROW_H))
+                        .px(px(sp::MD))
+                        .rounded(px(radius::MD))
+                        .border_1()
+                        .border_color(rgb(pal::ACCENT_BORDER.get()))
+                        .bg(rgb(pal::BG.get()))
+                        .font_family(MONO)
+                        .text_size(px(font::SM))
+                        .placeholder("/var/log/…")
+                        .label("Type a folder and press Enter to go there, a file to select it, or a glob such as /var/log/api/*.log. Tab completes a folder, Esc goes back.")
+                        .value(path_sig)
+                        .auto_focus(true)
+                        .select_text_on_focus(true)
+                        .on_focus(move || {
+                            super::set_list_focus(devs, &na, false);
+                            super::set_path_focus(&na, true)
+                        })
+                        .on_blur(move || {
+                            super::set_path_focus(&nb, false);
+                            editing.set(false);
+                        })
+                        .on_change(move |s: &str| {
+                            // Only edits made while the field has focus count: the
+                            // Terminal's hidden input can report stray edits to it.
+                            if super::path_focus(&nc) {
+                                typed2(s);
+                            }
+                        })
+                        .on_key_press(move |k: &str| {
+                            if k.eq_ignore_ascii_case("escape") {
+                                let b = before2.clone();
+                                devs.update(&nd, |rt| rt.path = b.clone());
+                                path_sig.set(b);
+                                editing.set(false);
+                            }
+                        })
+                        .on_submit(move |s: &str| {
+                            editing.set(false);
+                            super::list(w, &n, s);
+                        })
+                        .test_id("dev-path"),
+                )
+                .child(dynamic(move || {
+                    let v = shown.get();
+                    if v.is_empty() {
+                        return view();
+                    }
+                    let complete = complete.clone();
+                    view().child(
+                        overlay().anchor(&anchor).placement(Placement::Bottom).align(Align::Start).offset(Points(sp::XXS)).child(
+                            view()
+                                .min_w(px(SUGGEST_W))
+                                .py(px(sp::XS))
+                                .rounded(px(radius::LG))
+                                .border_1()
+                                .border_color(rgb(pal::LINE.get()))
+                                .bg(rgb(pal::BG.get()))
+                                .test_id("dev-path-suggest")
+                                .children(v.into_iter().enumerate().map(move |(i, f)| {
+                                    let complete = complete.clone();
+                                    let f2 = f.clone();
+                                    row_btn()
+                                        .h(px(size::ROW_H))
+                                        .gap(px(sp::SM))
+                                        .px(px(sp::LG))
+                                        .test_id(&format!("dev-suggest-{f}"))
+                                        .on_press(move || complete(&f2))
+                                        .child(icon(ic::FOLDER, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
+                                        .child(mono(format!("{f}/")).flex_1().text_size(px(font::SM)).text_color(rgb(pal::FG.get())))
+                                        .child(mono(if i == 0 { "Tab" } else { "" }).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
+                                })),
+                        ),
+                    )
+                }))
+        }
+    };
+    let crumbs = {
+        let n = n.clone();
+        move || {
+            let p = path_sig.get();
+            let dir = device::dir_of(&p);
+            let last = p[dir.len().min(p.len())..].to_string();
+            let mut row = pressable()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(size::ROW_H))
+                .flex_row()
+                .items_center()
+                .gap(px(sp::XXS))
+                .px(px(sp::SM))
+                .rounded(px(radius::MD))
+                .border_1()
+                .border_color(rgb(pal::LINE.get()))
+                .bg(rgb(pal::BG.get()))
+                .overflow_hidden()
+                .label(format!("{p} — click or {} to type a path", crate::palette_ui::key_label("mod+l")))
+                .test_id("dev-path")
+                .on_press(move || editing.set(true));
+            let seg = |label: String, to: String, id: String| {
+                let n = n.clone();
+                pressable()
+                    .flex_none()
+                    .px(px(sp::XXS))
+                    .rounded(px(radius::SM))
+                    .hover_bg()
+                    .test_id(&id)
+                    .on_press(move || super::list(w, &n, &to))
+                    .child(mono(label).text_size(px(font::SM)).text_color(rgb(pal::FG2.get())))
+            };
+            row = row.child(seg("/".to_string(), "/".to_string(), "dev-crumb-root".to_string()));
+            let mut at = String::from("/");
+            for part in dir.trim_matches('/').split('/').filter(|s| !s.is_empty()) {
+                at.push_str(part);
+                at.push('/');
+                row = row.child(seg(part.to_string(), at.clone(), format!("dev-crumb-{part}"))).child(mono("›").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())));
+            }
+            if !last.is_empty() {
+                row = row.child(mono(last).truncate().text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get())).test_id("dev-crumb-last"));
+            }
+            row
+        }
+    };
+    let (nb, nf) = (n.clone(), n.clone());
     view()
         .flex_none()
         .px(px(sp::MD))
@@ -330,63 +603,24 @@ fn path_row(w: Ws, name: &str) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(sp::XS))
+                .child(dynamic(move || {
+                    let (_, back, fwd) = nav.get();
+                    let (nb, nf) = (nb.clone(), nf.clone());
+                    let (kb, kf) = if apple_keys() { ("mod+[", "mod+]") } else { ("alt+left", "alt+right") };
+                    view()
+                        .flex_row()
+                        .gap(px(sp::XXS))
+                        .child(tool(tic::BACK, format!("Back  {}", crate::palette_ui::key_label(kb)), "dev-back", back, false, move || super::go_back(w, &nb)))
+                        .child(tool(tic::FORWARD, format!("Forward  {}", crate::palette_ui::key_label(kf)), "dev-forward", fwd, false, move || super::go_forward(w, &nf)))
+                }))
                 // Kept at `/`, disabled: the path field does not move (ticket 23, row 8).
                 .child(dynamic(move || {
                     let n = n3.clone();
-                    let up = up_dir.get() != "/";
-                    tool(tic::UP, if up { "Up one folder".to_string() } else { "At the top folder".to_string() }, "dev-up", up, false, move || {
-                        let dir = devs.rt_with(&n, |rt| rt.dir.clone());
-                        let parent = device::dir_of(dir.trim_end_matches('/'));
-                        super::list(w, &n, &parent);
-                    })
+                    let up = nav.get().0 != "/";
+                    tool(tic::UP, if up { "Up one folder".to_string() } else { "At the top folder".to_string() }, "dev-up", up, false, move || super::go_up(w, &n))
                 }))
                 .child(tool(tic::HOME, "Home folder".to_string(), "dev-home", true, false, move || super::go_home(w, &nh)))
-                .child(
-                    input()
-                        .flex_1()
-                        .h(px(size::ROW_H))
-                        .px(px(sp::MD))
-                        .rounded(px(radius::MD))
-                        .border_1()
-                        .border_color(rgb(pal::LINE.get()))
-                        .bg(rgb(pal::BG.get()))
-                        .font_family(MONO)
-                        .text_size(px(font::SM))
-                        .placeholder("/var/log/…")
-                        .label("Type a folder to go there, a file to select it, or a glob such as /var/log/api/*.log")
-                        .value(path_sig)
-                        .on_focus({
-                            let n = n.clone();
-                            move || {
-                                super::set_list_focus(&n, false);
-                                super::set_path_focus(&n, true)
-                            }
-                        })
-                        .on_blur({
-                            let n = n.clone();
-                            move || super::set_path_focus(&n, false)
-                        })
-                        .on_change(move |s: &str| {
-                            // Only edits made while the field has focus count: the
-                            // Terminal's hidden input can report stray edits to it.
-                            if !super::path_focus(&n4) {
-                                return;
-                            }
-                            path_sig.set(s.to_string());
-                            let cur = devs.rt_with(&n4, |rt| rt.dir.clone());
-                            let dir = device::dir_of(s);
-                            if dir != cur && (s.ends_with('/') || device::is_glob(s)) {
-                                super::list(w, &n4, s);
-                            } else {
-                                devs.update(&n4, |rt| rt.path = s.to_string());
-                            }
-                        })
-                        .on_submit({
-                            let n = n.clone();
-                            move |s: &str| super::list(w, &n, s)
-                        })
-                        .test_id("dev-path"),
-                )
+                .child(dynamic(move || if editing.get() { untracked(field.clone()) } else { untracked(crumbs.clone()) }))
                 .child(dynamic({
                     let n = n.clone();
                     let n2 = n.clone();
@@ -406,102 +640,16 @@ fn path_row(w: Ws, name: &str) -> View {
             let line = |s: &'static str| ui(s).truncate().text_size(px(font::CAP)).text_color(rgb(pal::HINT.get()));
             if device::is_glob(&path_sig.get()) {
                 line("A glob: every file of the folder it matches is picked.").test_id("dev-glob-hint")
+            } else if editing.get() {
+                line("Enter goes there; Tab completes a folder; Esc goes back.").test_id("dev-path-hint")
             } else {
                 line("A folder lists it, a file selects it, a glob picks what it matches.").test_id("dev-path-hint")
             }
         }))
 }
 
-/// The name of a new folder (`file` false) or an empty file; Enter makes it.
-fn name_row(w: Ws, name: &str, sig: Signal<Option<String>>, file: bool) -> impl IntoElement {
-    let n = name.to_string();
-    let (id, cancel_id, hint) = if file { ("dev-newfile-name", "dev-newfile-cancel", "Name of the new file") } else { ("dev-mkdir-name", "dev-mkdir-cancel", "Name of the new folder") };
-    when(move || sig.get().is_some(), move || {
-        let text_sig = signal(String::new());
-        let n = n.clone();
-        view().flex_none().flex_row().gap(px(sp::SM)).px(px(sp::MD)).pb(px(sp::SM)).child(
-            input()
-                .flex_1()
-                .h(px(size::ROW_H))
-                .px(px(sp::MD))
-                .rounded(px(radius::MD))
-                .border_1()
-                .border_color(rgb(pal::ACCENT_BORDER.get()))
-                .font_family(MONO)
-                .text_size(px(font::SM))
-                .placeholder(hint)
-                .value(text_sig)
-                .auto_focus(true)
-                .on_change(move |s: &str| text_sig.set(s.to_string()))
-                .on_submit(move |s: &str| {
-                    sig.set(None);
-                    if !s.trim().is_empty() {
-                        if file { super::new_file(w, &n, s) } else { super::mkdir(w, &n, s) }
-                    }
-                })
-                .test_id(id),
-        )
-        .child(super::tab::button("Cancel", cancel_id, false, move || sig.set(None)))
-    })
-}
-
-/// The new name of a file or folder (Rename… in its ⋯ menu, F2), the old one
-/// in the field to start with: Enter renames, Esc or Cancel leaves it as it
-/// was. A name already there is refused: the note says so.
-fn rename_row(w: Ws, name: &str) -> impl IntoElement {
-    let devs = w.dev;
-    let n = name.to_string();
-    let renaming = computed(move || devs.rt_of(&n).rename);
-    let n = name.to_string();
-    dynamic(move || {
-        let Some(from) = renaming.get() else { return view() };
-        let n = n.clone();
-        let cancel = {
-            let n = n.clone();
-            move || devs.update(&n, |rt| rt.rename = None)
-        };
-        let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
-        on_key_with("escape", always, {
-            let cancel = cancel.clone();
-            move |_| cancel()
-        });
-        let old = from.trim_end_matches('/').rsplit('/').next().unwrap_or(&from).to_string();
-        let text_sig = signal(old.clone());
-        view()
-            .flex_none()
-            .flex_row()
-            .gap(px(sp::SM))
-            .px(px(sp::MD))
-            .pb(px(sp::SM))
-            .test_id("dev-rename")
-            .child(
-                input()
-                    .flex_1()
-                    .h(px(size::ROW_H))
-                    .px(px(sp::MD))
-                    .rounded(px(radius::MD))
-                    .border_1()
-                    .border_color(rgb(pal::ACCENT_BORDER.get()))
-                    .font_family(MONO)
-                    .text_size(px(font::SM))
-                    .placeholder("New name")
-                    .label(format!("New name for {old}: Enter renames, Esc cancels"))
-                    .value(text_sig)
-                    .auto_focus(true)
-                    .select_text_on_focus(true)
-                    .on_change(move |s: &str| text_sig.set(s.to_string()))
-                    .on_submit(move |s: &str| {
-                        devs.update(&n, |rt| rt.rename = None);
-                        super::rename(w, &n, &from, s);
-                    })
-                    .test_id("dev-rename-name"),
-            )
-            .child(super::tab::button("Cancel", "dev-rename-cancel", false, cancel))
-    })
-}
-
-/// A box of the panel that asks or says something (Delete, a name taken, Permissions).
-fn ask_box(id: &str, danger: bool) -> View {
+/// A row of the panel that says what runs (Deleting…).
+fn panel_box(id: &str, danger: bool) -> View {
     view()
         .flex_none()
         .mx(px(sp::MD))
@@ -511,6 +659,54 @@ fn ask_box(id: &str, danger: bool) -> View {
         .rounded(px(radius::MD))
         .bg(rgb(if danger { pal::ERROR_SOFT.get() } else { pal::ACCENT_WASH.get() }))
         .test_id(id)
+}
+
+/// A dialog of Files (Delete?, a name taken, Permissions): its card.
+fn ask_box(id: &str, danger: bool) -> View {
+    view()
+        .w(px(DIALOG_W))
+        .max_w(percentage(0.9))
+        .p(px(sp::LG))
+        .gap(px(sp::MD))
+        .rounded(px(radius::LG))
+        .border_1()
+        .border_color(rgb(if danger { pal::ERROR.get() } else { pal::LINE.get() }))
+        .bg(rgb(pal::BG.get()))
+        .test_id(id)
+}
+
+/// A dialog floating in the middle of Files: the panel behind it dims and
+/// takes no click or key; the Shell beside it still works.
+fn float(card: View) -> View {
+    view()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .right(px(0.0))
+        .bottom(px(0.0))
+        .items_center()
+        .justify_center()
+        .bg(rgba((pal::DOCK.get() << 8) | SCRIM_ALPHA))
+        .on_press(|| {})
+        .on_context_menu(|_: &ContextMenuEvent| {})
+        .test_id("dev-dialog")
+        .child(card)
+}
+
+/// A size and a time, as a dialog says them: `2.1 KB · 2026-12-17 10:20`.
+fn meta_text(size: u64, modified: Option<u64>) -> String {
+    let at = modified.and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0)).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string());
+    match at {
+        Some(t) => format!("{} · {t}", format_bytes(size)),
+        None => format_bytes(size),
+    }
+}
+
+/// The size and time of a file of this computer.
+fn local_meta(p: &std::path::Path) -> Option<(u64, Option<u64>)> {
+    let m = std::fs::metadata(p).ok()?;
+    let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+    Some((m.len(), at))
 }
 
 /// Delete asks first; for a folder it says how much goes with it.
@@ -531,7 +727,21 @@ fn ask_delete(w: Ws, name: &str) -> impl IntoElement {
         let (n1, n2) = (n.clone(), n.clone());
         let what = what.join(", ");
         let has_dirs = !dirs.is_empty();
-        ask_box("dev-delete-ask", true)
+        let ok = {
+            let n = n.clone();
+            move || {
+                if let Some(v) = devs.rt_with(&n, |rt| rt.asking.clone()) {
+                    devs.update(&n, |rt| rt.asking = None);
+                    super::delete(w, &n, v);
+                }
+            }
+        };
+        let cancel = {
+            let n = n.clone();
+            move || devs.update(&n, |rt| rt.asking = None)
+        };
+        super::set_dialog(&n, ok, cancel);
+        float(ask_box("dev-delete-ask", true)
             .child(dynamic({
                 let n = n.clone();
                 move || {
@@ -554,7 +764,7 @@ fn ask_delete(w: Ws, name: &str) -> impl IntoElement {
                         }
                     }))
                     .child(super::tab::button("Cancel", "dev-delete-cancel", false, move || devs.update(&n2, |rt| rt.asking = None))),
-            )
+            ))
     })
 }
 
@@ -567,11 +777,31 @@ fn deleting_row(w: Ws, name: &str) -> impl IntoElement {
     dynamic(move || {
         let Some((done, of)) = at.get() else { return view() };
         let n = n.clone();
-        ask_box("dev-deleting", true)
+        panel_box("dev-deleting", true)
             .flex_row()
             .items_center()
             .child(ui(format!("Deleting… {done}/{of}")).flex_1().text_size(px(font::MONO)).text_color(rgb(pal::ERROR.get())))
             .child(super::tab::button("Stop", "dev-delete-stop", false, move || xfer::stop_delete(&n)))
+    })
+}
+
+/// The folders "Follow logs in it" waits on, each with Cancel.
+fn waiting_logs_rows(w: Ws, name: &str) -> impl IntoElement {
+    let devs = w.dev;
+    let n = name.to_string();
+    let dirs = computed(move || devs.rt_with(&n, |rt| rt.waiting_logs.clone()));
+    let n = name.to_string();
+    dynamic(move || {
+        let v = dirs.get();
+        let n = n.clone();
+        view().children(v.into_iter().map(move |dir| {
+            let (n, d) = (n.clone(), dir.clone());
+            panel_box("dev-waiting-logs", false)
+                .flex_row()
+                .items_center()
+                .child(ui(format!("Waiting for *.log in {dir}…")).flex_1().min_w(px(0.0)).truncate().text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())).label(format!("Follows them once a .log file is in {dir}")))
+                .child(super::tab::button("Cancel", "dev-waiting-cancel", false, move || super::stop_waiting_logs(w, &n, &d)))
+        }))
     })
 }
 
@@ -586,12 +816,25 @@ fn clash_box(w: Ws, name: &str) -> impl IntoElement {
         let (Some(c), count) = first.get() else { return view() };
         let (file, dir) = c.place();
         let n = n.clone();
+        let n0 = n.clone();
         let go = move |choice: xfer::Choice| {
             let n = n.clone();
             move || xfer::answer_clash(w, &n, choice, all.get_untracked())
         };
+        super::set_dialog(&n0, go(xfer::Choice::Overwrite), go(xfer::Choice::Skip));
+        // The copy there now and the one coming: their size and time.
+        let (there, coming) = if c.up { (c.remote_meta, local_meta(&c.local)) } else { (local_meta(&c.local), c.remote_meta) };
+        let line = |label: &str, m: Option<(u64, Option<u64>)>, id: &str| {
+            view()
+                .flex_row()
+                .gap(px(sp::SM))
+                .child(ui(label.to_string()).w(px(PERM_WHO_W)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
+                .child(mono(m.map(|(s, t)| meta_text(s, t)).unwrap_or_else(|| "—".to_string())).text_size(px(font::SM)).text_color(rgb(pal::FG2.get())).test_id(id))
+        };
         let mut b = ask_box("dev-clash", false)
-            .child(ui(format!("{file} already exists in {dir}")).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())).whitespace_normal().test_id("dev-clash-text"));
+            .child(ui(format!("{file} already exists in {dir}")).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())).whitespace_normal().test_id("dev-clash-text"))
+            .child(line("There", there, "dev-clash-there"))
+            .child(line("New", coming, "dev-clash-new"));
         if count > 1 {
             b = b.child(
                 row_btn()
@@ -602,14 +845,14 @@ fn clash_box(w: Ws, name: &str) -> impl IntoElement {
                     .child(ui(format!("Apply to all {count}")).text_size(px(font::SM)).text_color(rgb(pal::FG2.get()))),
             );
         }
-        b.child(
+        float(b.child(
             view()
                 .flex_row()
                 .gap(px(sp::SM))
                 .child(super::tab::button("Overwrite", "dev-clash-over", true, go(xfer::Choice::Overwrite)))
                 .child(super::tab::button("Skip", "dev-clash-skip", false, go(xfer::Choice::Skip)))
                 .child(super::tab::button("Keep both", "dev-clash-both", false, go(xfer::Choice::KeepBoth))),
-        )
+        ))
     })
 }
 
@@ -659,6 +902,19 @@ fn perms_box(w: Ws, name: &str) -> impl IntoElement {
         }));
         let (n1, n2) = (n.clone(), n.clone());
         let items2 = items.clone();
+        let apply = {
+            let n = n.clone();
+            let items = items.clone();
+            move || {
+                devs.update(&n, |rt| rt.perms = None);
+                xfer::chmod(w, &n, items.clone(), mode.get_untracked(), deep.get_untracked());
+            }
+        };
+        let cancel = {
+            let n = n.clone();
+            move || devs.update(&n, |rt| rt.perms = None)
+        };
+        super::set_dialog(&n, apply.clone(), cancel);
         let mut b = ask_box("dev-perms", false)
             .child(ui(format!("Permissions of {}", what.join(", "))).text_size(px(font::MONO)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())).truncate())
             .child(grid)
@@ -685,6 +941,10 @@ fn perms_box(w: Ws, name: &str) -> impl IntoElement {
                                     mode.set(m);
                                 }
                             })
+                            .on_submit({
+                                let apply = apply.clone();
+                                move |_: &str| apply()
+                            })
                             .test_id("dev-perm-octal"),
                     )
                     .child(dynamic(move || mono(files_view::perm_text(mode.get(), false, false)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())).test_id("dev-perm-text"))),
@@ -698,17 +958,16 @@ fn perms_box(w: Ws, name: &str) -> impl IntoElement {
                     .child(dynamic(move || checkbox(deep.get(), size::ICON, pal::ACCENT.get(), ic::CHECK)))
                     .child(ui("Apply to everything inside").text_size(px(font::SM)).text_color(rgb(pal::FG2.get()))),
             );
+            b = b.child(ui("Execute applies to folders and to files that already run").text_size(px(font::CAP)).text_color(rgb(pal::HINT.get())).whitespace_normal().test_id("dev-perm-note"));
         }
-        b.child(
+        let _ = (&n1, &items2);
+        float(b.child(
             view()
                 .flex_row()
                 .gap(px(sp::SM))
-                .child(super::tab::button("Apply", "dev-perm-apply", true, move || {
-                    devs.update(&n1, |rt| rt.perms = None);
-                    xfer::chmod(w, &n1, items2.clone(), mode.get_untracked(), deep.get_untracked());
-                }))
+                .child(super::tab::button("Apply", "dev-perm-apply", true, apply))
                 .child(super::tab::button("Cancel", "dev-perm-cancel", false, move || devs.update(&n2, |rt| rt.perms = None))),
-        )
+        ))
     })
 }
 
@@ -736,7 +995,7 @@ fn filter_row(w: Ws, name: &str) -> impl IntoElement {
                 .label("Shows only the names holding this, any case. Esc clears it.")
                 .value(text_sig)
                 .auto_focus(true)
-                .on_focus(move || super::set_list_focus(&n3, false))
+                .on_focus(move || super::set_list_focus(devs, &n3, false))
                 .on_change(move |s: &str| {
                     text_sig.set(s.to_string());
                     devs.update(&n1, |rt| rt.filter = Some(s.to_string()));
@@ -881,9 +1140,21 @@ fn listing(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
     let more = element_ref();
     let cols_btn = element_ref();
     let cols_open = signal(false);
+    // The row the keys move: the list scrolls to it when it changes.
+    let cur = element_ref();
+    let last_cursor: std::rc::Rc<std::cell::RefCell<Option<String>>> = Default::default();
     let devs = w.dev;
     dynamic(move || {
         let rt = files.get();
+        if *last_cursor.borrow() != rt.cursor {
+            *last_cursor.borrow_mut() = rt.cursor.clone();
+            if rt.cursor.is_some() {
+                let cur = cur.clone();
+                set_timeout(std::time::Duration::from_millis(REVEAL_WAIT_MS), move || {
+                    cur.reveal(nsh_core::RevealOptions::default().vertical(nsh_core::ScrollAlignment::Nearest).animated(false));
+                });
+            }
+        }
         let fv = devs.fview.get();
         let mut v = view().pb(px(sp::SM)).test_id("dev-files");
         let mut head = view()
@@ -926,6 +1197,7 @@ fn listing(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
             );
         }
         match &rt.entries {
+            None if rt.edit.is_some() => {}
             None => v = v.child(text("Listing…").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())).px(px(sp::XL)).py(px(sp::SM))),
             Some(Err(e)) => v = v.child(text(format!("Could not list {}: {e}", rt.dir)).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::ERROR.get())).px(px(sp::XL)).py(px(sp::SM)).test_id("dev-list-error")),
             Some(Ok(entries)) => {
@@ -938,8 +1210,15 @@ fn listing(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
                 }
                 let picks = picked(&rt);
                 let glob = device::is_glob(&rt.path);
+                if let Some(ed) = rt.edit.as_ref().filter(|e| !matches!(e.kind, super::EditKind::Rename(_))) {
+                    v = v.child(edit_row(w, &n, ed, matches!(ed.kind, super::EditKind::NewFolder)));
+                }
                 for e in rows {
-                    v = v.child(file_row(w, &n, &rt, e, &picks, glob, fv, &more));
+                    let full = format!("{}{}", rt.dir, e.name);
+                    match rt.edit.as_ref() {
+                        Some(ed) if matches!(&ed.kind, super::EditKind::Rename(p) if *p == full) => v = v.child(edit_row(w, &n, ed, e.is_dir)),
+                        _ => v = v.child(file_row(w, &n, &rt, e, &picks, glob, fv, &more, &cur)),
+                    }
                 }
             }
         }
@@ -977,6 +1256,124 @@ fn cols_menu(w: Ws) -> View {
         .child(item("Owner", "dev-col-owner", |v| v.owner, |v| v.owner = !v.owner))
 }
 
+/// The name field of a row being renamed, or of a new folder or file at the
+/// top of the list: Enter saves, Esc cancels, a click elsewhere saves a
+/// Rename and cancels a new one; a name refused is said under it.
+fn edit_row(w: Ws, name: &str, ed: &super::Edit, folder: bool) -> View {
+    let text = super::edit_text(name);
+    // The name without its extension is selected (a folder's whole name).
+    let stem = match text.rfind('.') {
+        Some(i) if i > 0 && !folder => i,
+        _ => text.encode_utf16().count(),
+    };
+    let stem = text[..stem.min(text.len())].encode_utf16().count() as u32;
+    let (id, what) = match &ed.kind {
+        super::EditKind::Rename(_) => ("dev-rename-name", "New name"),
+        super::EditKind::NewFolder => ("dev-mkdir-name", "Name of the new folder"),
+        super::EditKind::NewFile => ("dev-newfile-name", "Name of the new file"),
+    };
+    let (na, nb, nc, nd) = (name.to_string(), name.to_string(), name.to_string(), name.to_string());
+    let devs = w.dev;
+    let mut v = view().pl(px(sp::LG)).pr(px(sp::SM)).py(px(sp::TINY)).test_id("dev-edit-row").child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(sp::SM))
+            .child(icon(if folder { ic::FOLDER } else { ic::FILE }, size::ICON).text_color(rgb(pal::MUTED.get())))
+            .child(
+                input()
+                    .flex_1()
+                    .h(px(size::ROW_H))
+                    .px(px(sp::SM))
+                    .rounded(px(radius::MD))
+                    .border_1()
+                    .border_color(rgb(if ed.error.is_some() { pal::ERROR.get() } else { pal::ACCENT_BORDER.get() }))
+                    .bg(rgb(pal::BG.get()))
+                    .font_family(MONO)
+                    .text_size(px(font::SM))
+                    .label(format!("{what}: Enter saves, Esc cancels"))
+                    .value(text.clone())
+                    .selected_range((0, stem))
+                    .auto_focus(true)
+                    .on_focus(move || super::set_list_focus(devs, &nd, false))
+                    .on_change(move |s: &str| super::set_edit_text(&na, s))
+                    .on_submit(move |s: &str| super::edit_commit(w, &nb, s))
+                    .on_key_press({
+                        let n = nc.clone();
+                        move |k: &str| {
+                            if k.eq_ignore_ascii_case("escape") {
+                                super::edit_cancel(w, &n);
+                            }
+                        }
+                    })
+                    .on_blur(move || super::edit_blur(w, &nc))
+                    .test_id(id),
+            ),
+    );
+    if let Some(e) = &ed.error {
+        v = v.child(ui(e.clone()).pl(px(NAME_INSET - sp::LG)).text_size(px(font::CAP)).text_color(rgb(pal::ERROR.get())).whitespace_normal().test_id("dev-edit-error"));
+    }
+    v
+}
+
+/// The menu of the folder shown (a right click on the list's empty space).
+fn dir_menu(w: Ws, name: &str) -> View {
+    let devs = w.dev;
+    let dir = devs.rt_with(name, |rt| rt.dir.clone());
+    let n = name.to_string();
+    let (a, b, c, d, e, f) = (n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone());
+    let (d1, d2, d3) = (dir.clone(), dir.clone(), dir.clone());
+    let mut m = menu_box("dev-dir-menu")
+        .child(menu_item(w, name, "New folder", "", false, false, "dev-dm-mkdir", Box::new(move || super::start_new(w, &a, true))))
+        .child(menu_item(w, name, "New file", "", false, false, "dev-dm-newfile", Box::new(move || super::start_new(w, &b, false))))
+        .child(menu_item(w, name, "Upload here…", "", false, false, "dev-dm-upload", Box::new(move || upload_into(w, &c, d1.clone(), false))))
+        .child(menu_sep())
+        .child(menu_item(w, name, "Refresh", if apple_keys() { "⌘R" } else { "F5" }, false, false, "dev-dm-refresh", Box::new(move || super::refresh(w, &d))))
+        .child(menu_item(w, name, "Copy path", "", false, false, "dev-dm-copy-path", Box::new(move || {
+            let _ = set_clipboard_text(d2.clone());
+        })));
+    if is_ssh(devs, name) {
+        m = m.child(menu_item(w, name, "Open in Shell", "cd", false, false, "dev-dm-cd", Box::new(move || super::cd_shell(w, &e, &d3))));
+    }
+    let _ = f;
+    m
+}
+
+/// A menu of Files: its box.
+fn menu_box(id: &str) -> View {
+    view().w(px(ROW_MENU_W)).py(px(sp::XS)).rounded(px(radius::LG)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id(id)
+}
+
+fn menu_sep() -> View {
+    view().h(px(1.0)).mx(px(sp::SM)).my(px(sp::TINY)).bg(rgb(pal::LINE_SOFT.get()))
+}
+
+/// An item of a Files menu: pressing it closes the menu first. The default
+/// one (what a double click does) is bold.
+#[allow(clippy::too_many_arguments)]
+fn menu_item(w: Ws, name: &str, label: &str, key: &str, danger: bool, bold: bool, id: &str, go: Box<dyn Fn()>) -> View {
+    let devs = w.dev;
+    let n = name.to_string();
+    let mut l = ui(label.to_string()).flex_1().text_color(rgb(if danger { pal::ERROR.get() } else { pal::FG.get() }));
+    if bold {
+        l = l.font_weight(font::weight::semibold());
+    }
+    row_btn()
+        .h(px(size::ROW_H))
+        .gap(px(sp::MD))
+        .px(px(sp::LG))
+        .test_id(id)
+        .on_press(move || {
+            devs.update(&n, |rt| {
+                rt.menu = None;
+                rt.dir_menu = None;
+            });
+            go()
+        })
+        .child(l)
+        .child(mono(key.to_string()).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
+}
+
 /// The list in its scroll; files or folders dragged over it: drop them to upload here.
 fn list_box(w: Ws, name: &str, files: Memo<Rt>) -> View {
     let devs = w.dev;
@@ -1005,10 +1402,29 @@ fn list_box(w: Ws, name: &str, files: Memo<Rt>) -> View {
         }
     });
     let (na, nb, nc) = (n.clone(), n.clone(), n.clone());
+    let (ne, nf) = (n.clone(), n.clone());
+    let ng = n.clone();
+    let dmenu = computed(move || devs.rt_with(&ng, |rt| rt.dir_menu));
+    let nm = n.clone();
+    let menu = dynamic(move || {
+        let Some(at) = dmenu.get() else { return view() };
+        let (n1, n2) = (nm.clone(), nm.clone());
+        view().child(
+            overlay()
+                .anchor_point(move || at)
+                .placement(Placement::Bottom)
+                .align(Align::Start)
+                .on_press_outside(move |_: &Point<Points>| devs.update(&n1, |rt| rt.dir_menu = None))
+                .on_cancel(move || devs.update(&n2, |rt| rt.dir_menu = None))
+                .child(untracked(|| dir_menu(w, &nm))),
+        )
+    });
     view()
         .flex_1()
         .min_h(px(0.0))
         .relative()
+        .on_press(move || super::empty_pressed(w, &ne))
+        .on_context_menu(move |e: &ContextMenuEvent| super::dir_context(w, &nf, e.page_position))
         .on_file_drag_enter(move |_: &FileDragEvent| devs.update(&na, |rt| rt.dropping = true))
         .on_file_drag_leave(move |_: &()| devs.update(&nb, |rt| rt.dropping = false))
         .on_file_drop(move |e: &FileDropEvent| {
@@ -1018,11 +1434,12 @@ fn list_box(w: Ws, name: &str, files: Memo<Rt>) -> View {
         .test_id("dev-drop-target")
         .child(scroll().flex_1().min_h(px(0.0)).child(list))
         .child(drop_note)
+        .child(menu)
 }
 
 /// `more` is put on the ⋯ of the row whose menu is open only.
 #[allow(clippy::too_many_arguments)]
-fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: bool, fv: files_view::FilesView, more: &ElementRef) -> View {
+fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: bool, fv: files_view::FilesView, more: &ElementRef, cur: &ElementRef) -> View {
     let devs = w.dev;
     let full = format!("{}{}", rt.dir, e.name);
     let key = if e.is_dir { format!("{full}/") } else { full.clone() };
@@ -1051,8 +1468,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
         (Some(t), true) => format!("Broken link → {t}"),
         (Some(t), false) => format!("→ {t}"),
         _ if e.is_dir => format!("{full}/ · double-click opens it"),
-        _ if archive => format!("{full} · archive: double-click opens a copy"),
-        _ => format!("{full} · double-click follows it"),
+        _ => format!("{full} · double-click opens a copy"),
     };
     let mut row = row_btn()
         .h(px(size::ROW_H))
@@ -1067,7 +1483,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
         .label(label)
         .test_id(&format!("dev-file-{}", e.name))
         .on_press(move |p: &PressEvent| super::row_pressed(w, &n1, &k1, p))
-        .on_context_menu(move |_: &ContextMenuEvent| super::row_context(w, &n3, &k2, &f3))
+        .on_context_menu(move |c: &ContextMenuEvent| super::row_context(w, &n3, &k2, &f3, Some(c.page_position)))
         .child(
             view()
                 .relative()
@@ -1115,7 +1531,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
                         if devs.rt_with(&n2, |rt| rt.menu.as_deref() == Some(f2.as_str())) {
                             devs.update(&n2, |rt| rt.menu = None);
                         } else {
-                            super::row_context(w, &n2, &k, &f2);
+                            super::row_context(w, &n2, &k, &f2, None);
                         }
                     }
                 })
@@ -1124,17 +1540,20 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
     if menu_open {
         // It floats under the ⋯, over the rows below: nothing moves. Beside
         // the row, not in it, so its presses do not reach the row's.
+        // A right click opens it at the pointer; the ⋯, under it.
         let (na, nb) = (name.to_string(), name.to_string());
+        let o = match rt.menu_at {
+            Some(at) => overlay().anchor_point(move || at).placement(Placement::Bottom).align(Align::Start),
+            None => overlay().anchor(more).placement(Placement::Bottom).align(Align::End).offset(Points(sp::XS)),
+        };
         row = view().child(row).child(
-            overlay()
-                .anchor(more)
-                .placement(Placement::Bottom)
-                .align(Align::End)
-                .offset(Points(sp::XS))
-                .on_press_outside(move |_: &Point<Points>| devs.update(&na, |rt| rt.menu = None))
+            o.on_press_outside(move |_: &Point<Points>| devs.update(&na, |rt| rt.menu = None))
                 .on_cancel(move || devs.update(&nb, |rt| rt.menu = None))
                 .child(row_menu(w, name, &full, e.is_dir, archive)),
         );
+    }
+    if cursor {
+        row = row.element_ref(cur);
     }
     row
 }
@@ -1169,27 +1588,11 @@ fn upload_into(w: Ws, name: &str, dir: String, folders: bool) {
     });
 }
 
-/// The ⋯ menu of a file or folder.
+/// The menu of a file or folder (a right click, its ⋯): what a double
+/// click does first, in bold.
 fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View {
     let devs = w.dev;
-    let item = |label: &str, key: &str, danger: bool, enabled: bool, id: &str, go: Box<dyn Fn()>| {
-        let n = name.to_string();
-        row_btn()
-            .h(px(size::ROW_H))
-            .gap(px(sp::MD))
-            .px(px(sp::LG))
-            .opacity(if enabled { 1.0 } else { alpha::MUTED })
-            .test_id(id)
-            .on_press(move || {
-                devs.update(&n, |rt| rt.menu = None);
-                if enabled {
-                    go()
-                }
-            })
-            .child(ui(label.to_string()).flex_1().text_color(rgb(if danger { pal::ERROR.get() } else { pal::FG.get() })))
-            .child(mono(key.to_string()).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
-    };
-    let sep = || view().h(px(1.0)).mx(px(sp::SM)).my(px(sp::TINY)).bg(rgb(pal::LINE_SOFT.get()));
+    let item = |label: &str, key: &str, danger: bool, bold: bool, id: &str, go: Box<dyn Fn()>| menu_item(w, name, label, key, danger, bold, id, go);
     let n = name.to_string();
     let ssh = is_ssh(devs, name);
     // What the menu acts on: the selection when this row is in it, else this row.
@@ -1199,30 +1602,31 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
     let as_items = |v: &[String]| v.iter().map(|p| (p.clone(), p.ends_with('/'))).collect::<Vec<_>>();
     let (t_dl, t_dlto, t_del, t_perm) = (targets.clone(), targets.clone(), targets.clone(), as_items(&targets));
     let f = full.to_string();
-    let mut m = view().w(px(ROW_MENU_W)).py(px(sp::XS)).rounded(px(radius::LG)).border_1().border_color(rgb(pal::LINE.get())).bg(rgb(pal::BG.get())).test_id("dev-row-menu");
+    let mut m = menu_box("dev-row-menu");
     let (a, b, c, d, e, g, h, i) = (n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone());
+    let k_rename = key.clone();
     if is_dir {
-        let (fa, fb, fc, fd, fe, ff, fg) = (f.clone(), f.clone(), f.clone(), f.clone(), f.clone(), f.clone(), f.clone());
+        let (fa, fb, fc, fd, ff, fg) = (f.clone(), f.clone(), f.clone(), f.clone(), f.clone(), f.clone());
         m = m.child(item("Open", "", false, true, "dev-m-open", Box::new(move || super::list(w, &a, &format!("{fa}/")))));
         if ssh {
             let nn = n.clone();
-            m = m.child(item("Open in Shell", "cd", false, true, "dev-m-cd", Box::new(move || super::cd_shell(w, &nn, &format!("{ff}/")))));
+            m = m.child(item("Open in Shell", "cd", false, false, "dev-m-cd", Box::new(move || super::cd_shell(w, &nn, &format!("{ff}/")))));
         }
         m = m
-            .child(item("Upload here…", "", false, true, "dev-m-upload", Box::new(move || upload_into(w, &b, format!("{fb}/"), false))))
-            .child(item("Upload a folder here…", "", false, true, "dev-m-upload-folder", Box::new(move || upload_into(w, &i, format!("{fg}/"), true))))
-            .child(sep())
-            .child(item("Pick every log in it", "*.log", false, true, "dev-m-glob", Box::new(move || super::list(w, &c, &format!("{fc}/*.log")))))
-            .child(sep())
-            .child(item("Download", "folder", false, true, "dev-m-download", Box::new(move || super::download(w, &g, t_dl.clone()))))
-            .child(item("Download to…", "", false, true, "dev-m-download-to", Box::new(move || super::download_to(w, &h, t_dlto.clone()))))
-            .child(item("Copy path", "", false, true, "dev-m-copy-path", Box::new(move || {
+            .child(item("Follow logs in it", "*.log", false, false, "dev-m-follow-logs", Box::new(move || super::follow_logs_in(w, &c, &fc))))
+            .child(menu_sep())
+            .child(item("Upload here…", "", false, false, "dev-m-upload", Box::new(move || upload_into(w, &b, format!("{fb}/"), false))))
+            .child(item("Upload a folder here…", "", false, false, "dev-m-upload-folder", Box::new(move || upload_into(w, &i, format!("{fg}/"), true))))
+            .child(menu_sep())
+            .child(item("Download", "folder", false, false, "dev-m-download", Box::new(move || super::download(w, &g, t_dl.clone()))))
+            .child(item("Download to…", "", false, false, "dev-m-download-to", Box::new(move || super::download_to(w, &h, t_dlto.clone()))))
+            .child(item("Copy path", "", false, false, "dev-m-copy-path", Box::new(move || {
                 let _ = set_clipboard_text(fd.clone());
             })))
-            .child(item("Rename…", "F2", false, true, "dev-m-rename", Box::new(move || devs.update(&e, |rt| rt.rename = Some(fe.clone())))));
+            .child(item("Rename…", "F2", false, false, "dev-m-rename", Box::new(move || super::start_rename(w, &e, &k_rename))));
     } else {
-        let (fd, fe) = (f.clone(), f.clone());
-        // Follow and Open a copy read the files of the targets (an archive is not followed).
+        let fd = f.clone();
+        // Open a copy reads every file of the targets; Follow those it can read live (not an archive).
         let files: Vec<String> = targets.iter().filter(|p| !p.ends_with('/')).cloned().collect();
         let live: Vec<String> = files.iter().filter(|p| !super::is_archive(p)).cloned().collect();
         let (follow, copy) = if files.len() > 1 {
@@ -1230,22 +1634,27 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
         } else {
             ("Follow in a Log Space".to_string(), "Open a copy".to_string())
         };
+        let can_follow = !live.is_empty();
         m = m
-            .child(item(&follow, if archive && files.len() == 1 { "archive" } else { "" }, false, !live.is_empty(), "dev-m-follow", Box::new(move || super::open_files(w, &a, live.clone(), true))))
             .child(item(&copy, "", false, true, "dev-m-copy", Box::new(move || super::open_files(w, &b, files.clone(), false))))
-            .child(sep())
-            .child(item("Download", "", false, true, "dev-m-download", Box::new(move || super::download(w, &g, t_dl.clone()))))
-            .child(item("Download to…", "", false, true, "dev-m-download-to", Box::new(move || super::download_to(w, &h, t_dlto.clone()))))
-            .child(item("Copy path", "", false, true, "dev-m-copy-path", Box::new(move || {
+            .child(if can_follow {
+                item(&follow, "", false, false, "dev-m-follow", Box::new(move || super::open_files(w, &a, live.clone(), true)))
+            } else {
+                item(&follow, if archive { "archive" } else { "" }, false, false, "dev-m-follow", Box::new(|| {})).opacity(alpha::MUTED)
+            })
+            .child(menu_sep())
+            .child(item("Download", "", false, false, "dev-m-download", Box::new(move || super::download(w, &g, t_dl.clone()))))
+            .child(item("Download to…", "", false, false, "dev-m-download-to", Box::new(move || super::download_to(w, &h, t_dlto.clone()))))
+            .child(item("Copy path", "", false, false, "dev-m-copy-path", Box::new(move || {
                 let _ = set_clipboard_text(fd.clone());
             })))
-            .child(item("Rename…", "F2", false, true, "dev-m-rename", Box::new(move || devs.update(&e, |rt| rt.rename = Some(fe.clone())))));
+            .child(item("Rename…", "F2", false, false, "dev-m-rename", Box::new(move || super::start_rename(w, &e, &k_rename))));
     }
     if ssh {
         let nn = n.clone();
-        m = m.child(item("Permissions…", "", false, true, "dev-m-perms", Box::new(move || devs.update(&nn, |rt| rt.perms = Some(t_perm.clone())))));
+        m = m.child(item("Permissions…", "", false, false, "dev-m-perms", Box::new(move || super::open_perms(w, &nn, t_perm.clone()))));
     }
-    m.child(sep()).child(item("Delete…", "", true, true, "dev-m-delete", Box::new(move || super::ask_delete(w, &d, t_del.clone()))))
+    m.child(menu_sep()).child(item("Delete…", "", true, false, "dev-m-delete", Box::new(move || super::ask_delete(w, &d, t_del.clone()))))
 }
 
 fn transfers_panel(w: Ws, name: String) -> View {
@@ -1311,6 +1720,16 @@ fn transfers_panel(w: Ws, name: String) -> View {
                     .on_press(move || xfer::cancel(w, &n, id))
                     .child(ui("Cancel").text_size(px(font::CAP)).text_color(rgb(pal::ACCENT.get())))
             });
+            // Failed: Retry copies again only the files that failed.
+            let retry = (t.finished && t.error.is_some() && xfer::can_retry(t.id)).then(|| {
+                let (n, id) = (n.clone(), t.id);
+                pressable()
+                    .px(px(sp::SM))
+                    .rounded(px(radius::MD))
+                    .test_id(&format!("dev-x-retry-{id}"))
+                    .on_press(move || xfer::retry(w, &n, id))
+                    .child(ui("Retry").text_size(px(font::CAP)).text_color(rgb(pal::ACCENT.get())))
+            });
             // A finished download: Show in Finder.
             let reveal = t.saved.clone().map(|p| {
                 pressable()
@@ -1354,6 +1773,7 @@ fn transfers_panel(w: Ws, name: String) -> View {
                             .items_center()
                             .gap(px(sp::MD))
                             .child(ui(state).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(if t.error.is_some() { pal::ERROR.get() } else { pal::HINT.get() })).test_id(&format!("dev-x-state-{}", t.id)))
+                            .child(retry.unwrap_or_else(view))
                             .child(reveal.unwrap_or_else(view))
                             .child(cancel.unwrap_or_else(view)),
                     ),

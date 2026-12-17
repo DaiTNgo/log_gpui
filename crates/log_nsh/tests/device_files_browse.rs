@@ -1,7 +1,8 @@
-//! Device Files as an SFTP browser (openspec files-panel-sftp-parity, A):
-//! sorting by the header, the quick Filter, Home, the Permissions column,
-//! symlinks, Shift-click and folder ticks, the list's keys, Open in Shell
-//! and New file. Headless (`nsh-testing`), over a `FakeRemote`: no network.
+//! Device Files as an SFTP browser (openspec files-panel-sftp-parity, A,
+//! 7b, 7c): sorting by the header, the quick Filter, Home, the Permissions
+//! column, symlinks, clicks that select, the list's keys and type-ahead,
+//! the menus (a row's, the empty space's), names typed on the row, Back
+//! and Forward, the path's breadcrumb and suggestions, Open in Shell. Headless (`nsh-testing`), over a `FakeRemote`: no network.
 //! Its own test binary: the config folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
@@ -204,10 +205,13 @@ fn device_files_browse() {
     settle(&mut app, 100);
     assert!(fake.has("/var/log/api/app.log"), "nothing deleted");
     app.press_key("f2").unwrap();
-    until(&mut app, "rename field", |a| shows(a, "id:dev-rename-name"));
-    app.press("id:dev-rename-cancel").unwrap();
-    settle(&mut app, 100);
-    // ↓ moves the cursor and the selection; Shift+↓ grows it; Space takes the cursor's row out.
+    until(&mut app, "the name on its row is a field", |a| shows(a, "id:dev-rename-name") && shows(a, "id:dev-edit-row"));
+    assert!(!shows(&app, "id:dev-file-app.log"), "the field stands in the row");
+    app.press_key("escape").unwrap();
+    until(&mut app, "Esc: the row again", |a| shows(a, "id:dev-file-app.log") && !shows(a, "id:dev-rename-name"));
+    assert!(fake.has("/var/log/api/app.log"), "nothing renamed");
+    app.press("id:dev-file-app.log").unwrap();
+    // ↓ moves the cursor and the selection; Shift+↓ grows it; ⌘Space takes the cursor's row out, Space alone does nothing.
     app.press_key("down").unwrap();
     settle(&mut app, 150);
     assert!(has(&app, "1 selected: current.log"), "the selection follows the cursor: {:?}", texts(&app));
@@ -216,7 +220,27 @@ fn device_files_browse() {
     assert!(has(&app, "2 selected: current.log, worker.log"), "{:?}", texts(&app));
     app.press_key("space").unwrap();
     settle(&mut app, 150);
-    assert!(has(&app, "1 selected: current.log"), "Space takes the cursor's row out: {:?}", texts(&app));
+    assert!(has(&app, "2 selected: current.log, worker.log"), "Space alone does nothing: {:?}", texts(&app));
+    app.press_key("mod+space").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "1 selected: current.log"), "⌘Space takes the cursor's row out: {:?}", texts(&app));
+    // Home and End: the first row and the last.
+    app.press_key("end").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "1 selected: worker.log.1"), "{:?}", texts(&app));
+    app.press_key("home").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "1 selected · 0 files to read"), "the folder is first: {:?}", texts(&app));
+    // Type-ahead: letters typed within a second go to the first name they start, any case.
+    app.press_key("w").unwrap();
+    settle(&mut app, 100);
+    assert!(has(&app, "1 selected: worker.log"), "{:?}", texts(&app));
+    settle(&mut app, 1200);
+    app.press_key("a").unwrap();
+    app.press_key("p").unwrap();
+    settle(&mut app, 100);
+    assert!(has(&app, "1 selected: app.log"), "“ap”: {:?}", texts(&app));
+    settle(&mut app, 1200);
 
     // ---- A double click on a folder opens it; Enter on a folder selected alone too; ⌘↑ goes up.
     app.press("id:dev-file-old").unwrap();
@@ -224,16 +248,73 @@ fn device_files_browse() {
     until(&mut app, "in old/", |a| shows(a, "id:dev-file-x.log"));
     settle(&mut app, 800);
     app.press("id:dev-file-x.log").unwrap();
+    // On the Mac, Backspace does not go up.
+    app.press_key("backspace").unwrap();
+    settle(&mut app, 300);
+    assert!(shows(&app, "id:dev-file-x.log"), "Backspace on the Mac stays: {:?}", texts(&app));
     app.press_key("mod+up").unwrap();
-    until(&mut app, "back up", |a| shows(a, "id:dev-file-old"));
-    assert!(has(&app, "Select files, or type a glob, to read them"), "another folder: nothing selected: {:?}", texts(&app));
+    until(&mut app, "back up", |a| shows(a, "id:dev-file-old") && has(a, "1 selected · 0 files to read"));
+    // ---- Back and Forward: the folder left is selected again.
+    app.press_key("mod+[").unwrap();
+    until(&mut app, "Back: old/", |a| shows(a, "id:dev-file-x.log"));
+    app.press_key("mod+]").unwrap();
+    until(&mut app, "Forward: the folder above, old/ selected", |a| shows(a, "id:dev-file-old") && has(a, "1 selected · 0 files to read"));
+    app.press("id:dev-back").unwrap();
+    until(&mut app, "the Back button", |a| shows(a, "id:dev-file-x.log"));
+    app.press("id:dev-forward").unwrap();
+    until(&mut app, "the Forward button", |a| shows(a, "id:dev-file-old"));
     // Not taken with the press on x.log (same place) as a double click.
     settle(&mut app, 800);
     app.press("id:dev-file-old").unwrap();
     app.press_key("enter").unwrap();
     until(&mut app, "in old/ again", |a| shows(a, "id:dev-file-x.log"));
-    app.press_key("backspace").unwrap();
+    app.press_key("alt+up").unwrap();
     until(&mut app, "up again", |a| shows(a, "id:dev-file-app.log"));
+
+    // ---- The path: a breadcrumb; a click makes it a field; a folder goes there only on Enter.
+    assert!(shows(&app, "id:dev-crumb-api") && shows(&app, "id:dev-crumb-var"), "{:?}", texts(&app));
+    app.press("id:dev-path").unwrap();
+    until(&mut app, "the field", |a| a.screen().count("id:dev-path").unwrap_or(0) > 0 && shows(a, "id:dev-path-hint") && !shows(a, "id:dev-crumb-api"));
+    app.clear("id:dev-path").unwrap();
+    app.type_text("id:dev-path", "/var/log/api/o").unwrap();
+    until(&mut app, "a folder suggested", |a| shows(a, "id:dev-suggest-old"));
+    app.press_key("tab").unwrap();
+    settle(&mut app, 500);
+    assert!(shows(&app, "id:dev-file-app.log"), "typing does not go there: {:?}", texts(&app));
+    app.submit("id:dev-path").unwrap();
+    until(&mut app, "Enter goes there", |a| shows(a, "id:dev-file-x.log"));
+    assert!(shows(&app, "id:dev-crumb-old"), "the breadcrumb again: {:?}", texts(&app));
+    app.press("id:dev-crumb-api").unwrap();
+    until(&mut app, "a part of the breadcrumb goes there", |a| shows(a, "id:dev-file-app.log"));
+    // A glob in this folder dims what it does not match at once; Esc puts the path back.
+    app.press("id:dev-path").unwrap();
+    settle(&mut app, 200);
+    app.clear("id:dev-path").unwrap();
+    app.type_text("id:dev-path", "/var/log/api/w*").unwrap();
+    until(&mut app, "the glob picks", |a| has(a, "w* in /var/log/api/ — 2 files now"));
+    app.press_key("escape").unwrap();
+    until(&mut app, "Esc: the path as it was", |a| shows(a, "id:dev-crumb-api") && !has_part(a, "w* in"));
+
+    // ---- The empty space: a click selects nothing; a right click opens the folder's menu.
+    app.press("id:dev-file-app.log").unwrap();
+    settle(&mut app, 150);
+    app.press("id:dev-drop-target").unwrap();
+    settle(&mut app, 200);
+    assert!(has(&app, "Select files, or type a glob, to read them"), "{:?}", texts(&app));
+    app.press("id:dev-file-app.log").unwrap();
+    settle(&mut app, 150);
+    app.right_click("id:dev-drop-target").unwrap();
+    until(&mut app, "the folder's menu", |a| shows(a, "id:dev-dir-menu"));
+    assert!(has(&app, "New folder") && has(&app, "Upload here…") && has(&app, "Refresh") && has(&app, "Open in Shell"), "{:?}", texts(&app));
+    assert!(has(&app, "1 selected: app.log"), "the selection stays: {:?}", texts(&app));
+    // New folder: a row named “New folder” to type over; Enter makes it, selected.
+    app.press("id:dev-dm-mkdir").unwrap();
+    until(&mut app, "the new row", |a| shows(a, "id:dev-mkdir-name"));
+    app.clear("id:dev-mkdir-name").unwrap();
+    app.type_text("id:dev-mkdir-name", "archive").unwrap();
+    app.submit("id:dev-mkdir-name").unwrap();
+    until(&mut app, "made and selected", |a| shows(a, "id:dev-file-archive") && has(a, "1 selected · 0 files to read"));
+    assert!(fake.has("/var/log/api/archive/"), "the folder is there");
 
     // ---- Keys typed in the Shell stay in the Shell.
     app.press("id:dev-file-worker.log").unwrap();
@@ -242,19 +323,24 @@ fn device_files_browse() {
     settle(&mut app, 200);
     assert!(shows(&app, "id:dev-file-app.log"), "Backspace after typing in the Shell does not go up: {:?}", texts(&app));
 
-    // ---- New file: an empty file, a name already there refused.
+    // ---- New file: an empty file, a name already there refused under the field, which stays.
     app.press("id:dev-newfile").unwrap();
     until(&mut app, "name field", |a| shows(a, "id:dev-newfile-name"));
+    app.clear("id:dev-newfile-name").unwrap();
     app.type_text("id:dev-newfile-name", "notes.txt").unwrap();
     app.submit("id:dev-newfile-name").unwrap();
-    until(&mut app, "made", |a| shows(a, "id:dev-file-notes.txt"));
+    until(&mut app, "made", |a| shows(a, "id:dev-file-notes.txt") && has(a, "1 selected: notes.txt"));
     assert_eq!(fake.content("/var/log/api/notes.txt").as_deref(), Some(""));
     app.press("id:dev-newfile").unwrap();
     until(&mut app, "name field", |a| shows(a, "id:dev-newfile-name"));
+    app.clear("id:dev-newfile-name").unwrap();
     app.type_text("id:dev-newfile-name", "app.log").unwrap();
     app.submit("id:dev-newfile-name").unwrap();
-    until(&mut app, "refused", |a| has_part(a, "app.log already exists"));
+    until(&mut app, "refused", |a| shows(a, "id:dev-edit-error") && has(a, "app.log already exists"));
+    assert!(shows(&app, "id:dev-newfile-name"), "the field stays");
     assert_eq!(fake.content("/var/log/api/app.log").as_deref(), Some("a\n"), "not emptied");
+    app.press_key("escape").unwrap();
+    until(&mut app, "Esc: no new row", |a| !shows(a, "id:dev-newfile-name"));
 
     // ---- Open in Shell types cd into the Shell.
     app.press("id:dev-cd-here").unwrap();
@@ -264,10 +350,41 @@ fn device_files_browse() {
     app.press("id:dev-home").unwrap();
     until(&mut app, "home", |a| shows(a, "id:dev-file-.profile"));
 
-    // ---- A double click on a file follows it, that file alone.
+    // ---- A double click on a file opens a copy of it (Follow is its own command).
     app.press("id:dev-file-.profile").unwrap();
     app.press("id:dev-file-.profile").unwrap();
-    until(&mut app, "followed", |a| has(a, "Following .profile of prod-2 in a new Live Log Space “prod-2”"));
+    until(&mut app, "a copy opens", |a| has(a, "Static · 1 file"));
+    assert!(!has_part(&app, "Following .profile"), "not followed: {:?}", texts(&app));
+
+    // ---- Follow logs in it, on a folder with no .log file yet: Files waits (Cancel stops it),
+    // and follows the first one that comes.
+    app.press("id:tab-page-device-prod-2").unwrap();
+    settle(&mut app, 200);
+    app.press("id:dev-path").unwrap();
+    settle(&mut app, 200);
+    app.clear("id:dev-path").unwrap();
+    app.type_text("id:dev-path", "/var/log/api/").unwrap();
+    app.submit("id:dev-path").unwrap();
+    until(&mut app, "api listed", |a| shows(a, "id:dev-file-archive"));
+    app.right_click("id:dev-file-archive").unwrap();
+    until(&mut app, "the folder's menu", |a| shows(a, "id:dev-m-follow-logs"));
+    app.press("id:dev-m-follow-logs").unwrap();
+    until(&mut app, "waiting", |a| has(a, "Waiting for *.log in /var/log/api/archive/…"));
+    app.press("id:dev-waiting-cancel").unwrap();
+    until(&mut app, "cancelled", |a| !shows(a, "id:dev-waiting-logs"));
+    app.right_click("id:dev-file-archive").unwrap();
+    until(&mut app, "the menu again", |a| shows(a, "id:dev-m-follow-logs"));
+    app.press("id:dev-m-follow-logs").unwrap();
+    until(&mut app, "waiting again", |a| shows(a, "id:dev-waiting-logs"));
+    fake.put("/var/log/api/archive/new.log", "2026-12-17 10:00:00.000 INFO up\n");
+    // It looks again every "Look for new files every" (5 s).
+    for _ in 0..200 {
+        if has_part(&app, "Following new.log of prod-2") {
+            break;
+        }
+        settle(&mut app, 50);
+    }
+    assert!(has_part(&app, "Following new.log of prod-2"), "{:?}", texts(&app));
 
     let _ = std::fs::remove_dir_all(&root);
 }
