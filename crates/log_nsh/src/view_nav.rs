@@ -9,7 +9,8 @@
 //!
 //! A Time Gap is a thin rule along the top edge of a row, with a label such
 //! as "+12.4 s" starting in the gutter, when the line comes more than the
-//! Time Gap setting after the nearest line above it with a time of its own.
+//! Time Gap setting after the nearest line above it with a time of its own
+//! (not a Late Line, which has no mark and is not measured from).
 //! It is worked out while the row is drawn, from the Line Index: nothing is
 //! kept per line. It is not a row: no number, no Match, never copied.
 
@@ -121,15 +122,19 @@ pub fn has_subsecond(time: &str) -> bool {
 }
 
 /// The Time Gap label of row `n`, whose time cell is `time`: from the
-/// nearest row above with a time of its own (Continuation Lines and lines
-/// without a time passed over, at most [`GAP_LOOKBACK`] rows up).
+/// nearest row above with a time of its own (Continuation Lines, Late Lines
+/// and lines without a time passed over, at most [`GAP_LOOKBACK`] rows up).
+/// A Late Line has no mark itself.
 pub fn row_gap(sp: &SharedSpace, n: usize, time: &str, threshold_s: u64) -> Option<String> {
     if threshold_s == 0 || n == 0 {
         return None;
     }
     let (Some(cur), false) = sp.space.row_time(n)? else { return None };
+    if sp.space.late(n).is_some() {
+        return None;
+    }
     let prev = (n.saturating_sub(GAP_LOOKBACK)..n).rev().find_map(|k| match sp.space.row_time(k) {
-        Some((Some(t), false)) => Some(Some(t)),
+        Some((Some(t), false)) if sp.space.late(k).is_none() => Some(Some(t)),
         Some(_) => None,
         None => Some(None),
     })??;
@@ -222,5 +227,25 @@ mod tests {
         assert!(has_subsecond("10:00:12,5"));
         assert!(!has_subsecond("2026-12-08 10:00:12"));
         assert!(!has_subsecond("2026-12-08T10:00:12Z"));
+    }
+
+    /// A Received Log Space of two files, the text of `a` and of `b`, its
+    /// rows the (file, line) pairs of `order`.
+    fn received(a: &str, b: &str, order: &[(usize, usize)]) -> SharedSpace {
+        use crate::space::{Reading, Space, SpaceFile};
+        use log_core::index::view_rows::{ViewRows, pack};
+        use log_core::space_view::ParsedFile;
+        let files = vec![SpaceFile::read("a.log".into(), "h:/a".into(), ParsedFile::from_text(a)), SpaceFile::read("b.log".into(), "h:/b".into(), ParsedFile::from_text(b))];
+        let rows = ViewRows::Merged(order.iter().map(|&(f, l)| pack(f, l)).collect::<Vec<_>>().into());
+        SharedSpace { id: 1, space: std::sync::Arc::new(Space::of_arrival_with("r".into(), files, rows, Reading::default(), vec![None, None], 4, 2)), part: None }
+    }
+
+    #[test]
+    fn a_late_line_has_no_gap_and_the_next_row_measures_from_the_line_above_it() {
+        // Row 0 10:00:00 (a), row 1 09:59:58 (b, late), row 2 10:00:09 (a); threshold 5 s.
+        let sp = received("2026-12-08 10:00:00 INFO a one\n2026-12-08 10:00:09 INFO a three\n", "2026-12-08 09:59:58 INFO b late\n", &[(0, 0), (1, 0), (0, 1)]);
+        assert_eq!(sp.space.late(1), Some(2.0));
+        assert_eq!(row_gap(&sp, 1, "2026-12-08 09:59:58", 5), None, "a Late Line has no mark");
+        assert_eq!(row_gap(&sp, 2, "2026-12-08 10:00:09", 5).as_deref(), Some("+9 s"), "measured from row 0, not from the Late Line");
     }
 }

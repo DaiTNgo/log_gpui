@@ -860,10 +860,17 @@ impl FilterIndex {
         Some((self.min_entry.as_ref()?.0, self.max_entry.as_ref()?.0))
     }
 
-    /// Start of the (naive UTC) day of the first timestamped row. A time of
-    /// day typed without a date is read as being on this day.
+    /// Start of the (naive UTC) day of the earliest timestamp of the rows (the
+    /// first timestamped row's when the rows are in time order, which it
+    /// equals then; a Late Line may be earlier). A time of day typed without
+    /// a date is read as being on this day.
     pub fn anchor_day(&self) -> f64 {
-        self.first_ts.map_or(0.0, |t| (t / 86400.0).floor() * 86400.0)
+        let least = self.min_entry.as_ref().map(|(t, _)| *t);
+        let earliest = match (least, self.first_ts) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        earliest.map_or(0.0, |t| (t / 86400.0).floor() * 86400.0)
     }
 
     /// Display forms of the earliest and latest timestamp, as hints.
