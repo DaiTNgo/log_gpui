@@ -181,7 +181,8 @@ fn field_hint(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, placeho
             }
         });
     }
-    if ssh && id == "set-user" {
+    // An SSH or Telnet User left empty stands for the login of this computer.
+    if id == "set-user" && draft(w, name).is_some_and(|d| matches!(d.kind, Kind::Ssh | Kind::Telnet)) {
         if let Some(user) = log_core::fs_util::user_name().filter(|u| !u.is_empty()) {
             input = input.placeholder(user);
         }

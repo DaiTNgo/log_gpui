@@ -276,7 +276,7 @@ const HTTP_WAIT: Duration = Duration::from_secs(3);
 /// Err: nothing answers, or what answers is not a Chromium browser.
 pub fn browser_version(port: u16) -> Result<String, String> {
     let (status, body) = http("GET", port, "/json/version", HTTP_WAIT)?;
-    version_of(status, &body).ok_or_else(|| format!("What answers on 127.0.0.1:{port} is not a Chromium browser (Chrome, Edge or Brave): use another port in the Device's Settings"))
+    version_of(status, &body).ok_or_else(|| format!("What answers on 127.0.0.1:{port} is not a Chromium browser (Chrome or Edge): use another port in the Device's Settings"))
 }
 
 /// The browser's name in the answer of `/json/version`.
