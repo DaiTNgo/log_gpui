@@ -44,9 +44,9 @@ fn until(app: &mut Headless, what: &str, f: impl Fn(&Headless) -> bool) {
     panic!("never: {what}\n{:?}", texts(app));
 }
 
-/// The top edge of `id` on screen.
+/// The top edge of `id` in the Add Device dialog (the Settings page beneath holds the same ids).
 fn top_of(app: &Headless, id: &str) -> f32 {
-    app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds.origin.y.0
+    app.screen().layout(&format!("id:add-dialog >> id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds.origin.y.0
 }
 
 fn adb(name: &str, serial: &str) -> Device {
@@ -119,9 +119,9 @@ fn adb_devices_in_the_dock() {
     app.press("id:open-files").unwrap();
     until(&mut app, "the Add Device dialog", |a| shows(a, "id:add-dialog-add"));
     app.press("id:add-dialog >> id:set-kind-adb").unwrap();
-    until(&mut app, "the ADB form in the dialog", |a| shows(a, "id:add-dialog-add") && shows(a, "id:set-adb-by-hand") && shows(a, "id:set-adb-found"));
+    until(&mut app, "the ADB form in the dialog", |a| shows(a, "id:add-dialog-add") && shows(a, "id:add-dialog >> id:set-adb-by-hand") && shows(a, "id:add-dialog >> id:set-adb-found"));
     // ---- The list comes first (under Name, above Enter by hand), nothing is picked, no Port is shown for USB.
-    until(&mut app, "the devices adb sees", |a| shows(a, "id:set-adb-found-emulator-5554"));
+    until(&mut app, "the devices adb sees", |a| shows(a, "id:add-dialog >> id:set-adb-found-emulator-5554"));
     assert!(top_of(&app, "set-name") < top_of(&app, "set-adb-found") && top_of(&app, "set-adb-found") < top_of(&app, "set-adb-summary") && top_of(&app, "set-adb-summary") < top_of(&app, "set-adb-by-hand"), "{:?}", texts(&app));
     assert!(has_part(&app, "Nothing picked yet"), "{:?}", texts(&app));
     assert!(!shows(&app, "id:add-dialog >> id:set-adb-serial") && !shows(&app, "id:add-dialog >> id:set-host") && !shows(&app, "id:add-dialog >> id:set-port"), "Enter by hand starts closed: {:?}", texts(&app));
@@ -186,7 +186,7 @@ fn adb_devices_in_the_dock() {
     app.press("id:add-dialog >> id:set-kind-adb").unwrap();
     until(&mut app, "the error and its fix", |a| shows(a, "id:set-adb-found-error") && shows(a, "id:set-adb-found-fix") && shows(a, "id:set-adb-retry"));
     assert!(has_part(&app, "Settings › Live & remote › ADB program"), "{:?}", texts(&app));
-    app.press("id:set-adb-retry").unwrap();
+    app.press("id:add-dialog >> id:set-adb-retry").unwrap();
     until(&mut app, "the error again", |a| shows(a, "id:set-adb-found-error"));
     fake.adb_found(Ok(vec![FakeRemote::adb_device("R58Nunauth", "Pixel_7", DeviceState::Unauthorized), FakeRemote::adb_device("emulator-5554", "sdk_gphone64_arm64", DeviceState::Device)]));
     until(&mut app, "the list is back", |a| shows(a, "id:set-adb-found-emulator-5554") && !shows(a, "id:set-adb-found-error"));
