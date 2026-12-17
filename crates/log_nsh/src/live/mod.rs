@@ -16,6 +16,7 @@
 //! Command). Breaks show above rows: older lines that left the Live Window
 //! (with Load more), a cleared file, a rotated file, a lost connection.
 
+pub mod android;
 pub mod browser;
 pub mod call;
 pub mod edit;
@@ -170,6 +171,8 @@ pub struct Live {
     /// Rows added while the view was scrolled up.
     pub unseen: Signal<usize>,
     pub pk: picker::PkState,
+    /// "Android devices" in the Open picker.
+    pub android: android::AndroidState,
     /// Edit… on a Remote File or a Live Glob.
     pub edit: edit::EditState,
     running: Signal<bool>,
@@ -194,7 +197,7 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Self {
-        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new() }
+        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), android: android::AndroidState::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new() }
     }
 }
 
@@ -1571,6 +1574,7 @@ pub fn follow_end(w: Ws) {
 pub fn install(w: Ws) {
     register(w);
     picker::install(w);
+    android::install(w);
     picker::install_leave(w);
     watch::install(w);
     new_lines::install(w);

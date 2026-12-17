@@ -428,6 +428,9 @@ impl Remote for Router {
     fn exec(&self, d: &Device, command: &str, stop: &AtomicBool, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
         self.of(d).exec(d, command, stop, out)
     }
+    fn pipe(&self, d: &Device, command: &str) -> Result<Pipe, String> {
+        self.of(d).pipe(d, command)
+    }
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
         self.of(d).follow(d, what, window)
     }

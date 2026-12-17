@@ -1214,7 +1214,7 @@ fn start_list(w: Ws) -> View {
         o.quick.set(true);
         pk_field.focus();
     }));
-    v.child(this_part())
+    v.child(this_part()).child(crate::live::android::part(w))
 }
 
 // ----- Back: where the picker was before ------------------------------------------

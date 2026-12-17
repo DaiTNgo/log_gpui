@@ -19,10 +19,12 @@ mod ssh;
 mod store;
 #[cfg(any(test, feature = "testing"))]
 mod fake;
+#[cfg(any(test, feature = "testing"))]
+mod fake_shell;
 
 pub use adb::{AdbInfo, AdbRemote, LogcatSpec};
 pub use remote::{
-    CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, Remote, Router, Shell, ShellIn, download_until, glob_newest, glob_picks, is_glob, remote, set_remote,
+    CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, Pipe, Remote, Router, Shell, ShellIn, download_until, glob_newest, glob_picks, is_glob, remote, set_remote,
 };
 pub use ssh::SshRemote;
 pub use store::Store;

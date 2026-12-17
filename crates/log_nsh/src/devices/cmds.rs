@@ -78,6 +78,8 @@ pub fn commands() -> Vec<Command> {
         // A Device Browser: start its browser, and read the console of its tabs. Neither runs script in a page.
         on_device("devices.open_browser", "Open a browser", DEVICE_ARGS, open_browser),
         on_device("devices.follow_browser", "Follow browser tabs", FOLLOW_BROWSER_ARGS, follow_browser),
+        // The Open picker, whose "Android devices" lists what adb sees.
+        d("devices.follow_logcat", "Follow Android logcat…", follow_logcat),
     ]
 }
 
@@ -223,6 +225,13 @@ fn quick_connect(cx: &Ctx) -> Result<Value, String> {
     };
     let (name, path) = super::quick_save(cx.w, &typed, SignIn::Agent, None)?;
     Ok(json!({ "device": name, "path": path }))
+}
+
+/// Follow Android logcat…: the Open picker, at its "Android devices".
+fn follow_logcat(cx: &Ctx) -> Result<Value, String> {
+    let w = cx.window()?;
+    w.open_picker();
+    Ok(Value::Null)
 }
 
 /// Why a Device cannot be made `kind` (devices-review 04).

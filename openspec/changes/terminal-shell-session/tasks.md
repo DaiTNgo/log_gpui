@@ -7,9 +7,9 @@
 
 ## 2. Channel không PTY, stdin mở
 
-- [ ] 2.1 `log_core::remote::Session::open_pipe(command) -> (PipeOut, PipeIn)`: exec không `request_pty`, không gửi EOF, stdout và stderr tách riêng
-- [ ] 2.2 `Remote::pipe(&self, d, command) -> Result<Pipe, String>` mặc định "cannot run commands"; cài cho `SshRemote`
-- [ ] 2.3 `FakeRemote::pipe`: một shell giả hiểu khối khởi tạo và giao thức (`cd`, `export`, `alias`, `exit`, lệnh dài để Stop, vòng lặp không ngắt được, rc in ra lúc khởi động, rc treo, shell fish)
+- [x] 2.1 `log_core::remote::Session::open_pipe(command) -> (PipeOut, PipeIn)`: exec không `request_pty`, không gửi EOF, stdout và stderr tách riêng
+- [x] 2.2 `Remote::pipe(&self, d, command) -> Result<Pipe, String>` mặc định "cannot run commands"; cài cho `SshRemote`
+- [x] 2.3 `FakeRemote::pipe`: một shell giả hiểu khối khởi tạo và giao thức (`cd`, `export`, `alias`, `exit`, lệnh dài để Stop, vòng lặp không ngắt được, rc in ra lúc khởi động, rc treo, shell fish)
 
 ## 3. Phiên shell riêng
 

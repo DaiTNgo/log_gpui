@@ -37,7 +37,7 @@
 ## 6. Model and UI
 
 - [x] 6.1 `crates/log_nsh/src/device/mod.rs`, `store.rs`: `logcat_buffers` on `Device` and `Extra` (`serde(default)`); the default app read from and written to the Device Variable `package`; test that an older `devices.json` reads
-- [ ] 6.2 `crates/log_nsh/src/devices/settings.rs` ADB: the live list of devices adb sees (click fills serial and the new-device name), the port note, "Pair with code…" (address and port, code, result, the version question), the Logcat section (default buffers, at least one; default app)
+- [x] 6.2 `crates/log_nsh/src/devices/settings.rs` ADB: the live list of devices adb sees (click fills serial and the new-device name), the port note, "Pair with code…" (address and port, code, result, the version question), the Logcat section (default buffers, at least one; default app)
 - [x] 6.3 `crates/log_nsh/src/devices/tab.rs`: for ADB the what-to-read panel (decision 11): Logcat with buffers, App field and last lines; command box with recent commands and last lines; target and Follow; Connect's steps above it; status bar "Connected · USB · 4 ms"
 - [x] 6.4 The App field (one widget for the picker row, the tab and Edit…): suggestions from `packages`, third-party first, empty = every app
 - [ ] 6.5 `crates/log_nsh/src/live/picker.rs`: the "Android devices" part (decision 9): live rows, greyed saved Devices not seen, the not-found and sees-nothing lines, "Follow logcat" doing reuse-or-save, connect with steps on the row, follow into the target; `pixel-7:logcat` in the list of a saved ADB Device; the Command Palette item "Follow Android logcat…"

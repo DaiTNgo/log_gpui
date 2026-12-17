@@ -19,8 +19,8 @@ type ShellSlot = Arc<Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>>;
 /// and [`FakeRemote::drop_shells`] loses the connection.
 #[derive(Default)]
 pub struct FakeRemote {
-    files: Mutex<HashMap<String, Vec<u8>>>,
-    dirs: Mutex<Vec<String>>,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    dirs: Arc<Mutex<Vec<String>>>,
     shells: Mutex<Vec<ShellSlot>>,
     cwd: Mutex<String>,
     pub downloads: Mutex<Vec<String>>,
@@ -29,10 +29,10 @@ pub struct FakeRemote {
     /// How long an upload takes, in ms.
     upload_ms: std::sync::atomic::AtomicU64,
     /// Every command [`Remote::exec`] ran, oldest first.
-    pub ran: Mutex<Vec<String>>,
+    pub ran: Arc<Mutex<Vec<String>>>,
     /// Every command [`Remote::exec`] ended because its `stop` was turned
     /// on (it was still running), oldest first.
-    pub cancelled: Mutex<Vec<String>>,
+    pub cancelled: Arc<Mutex<Vec<String>>>,
     /// The files and commands followed, newest last.
     follows: Mutex<Vec<FakeFollow>>,
     /// The Devices whose connection was ended ([`Remote::disconnect`]), in order.
@@ -62,6 +62,25 @@ pub struct FakeRemote {
     links: Mutex<HashMap<String, String>>,
     /// Files and folders [`Remote::delete`] and [`Remote::chmod`] refuse ("Permission denied").
     refused: Mutex<std::collections::HashSet<String>>,
+    /// The Terminal's own shells ([`Remote::pipe`]) running now.
+    pipes: Arc<Mutex<Vec<FakePipe>>>,
+    /// How many Terminal shells were started, ever.
+    pub pipes_started: Arc<std::sync::atomic::AtomicUsize>,
+    /// The login shell of every Device (`bash` when empty); `fish` is one
+    /// the Terminal's own shell does not run on.
+    pub login_shell: Arc<Mutex<String>>,
+    /// The rc file never ends: a Terminal shell never says it is ready.
+    pub rc_hangs: Arc<AtomicBool>,
+    /// Folders gone from every Device: `cd` there fails.
+    pub gone: Arc<Mutex<std::collections::HashSet<String>>>,
+}
+
+/// One Terminal shell a [`FakeRemote`] runs: its pid, and what a Stop
+/// (`pkill -INT -P <pid>`) or a kill (`kill -KILL <pid>`) tells it.
+struct FakePipe {
+    pid: u32,
+    interrupt: Arc<AtomicBool>,
+    kill: Arc<AtomicBool>,
 }
 
 /// One file or command a [`FakeRemote`] follows: what it sends and what the app told it.
@@ -157,6 +176,9 @@ impl FakeRemote {
     pub fn drop_shells(&self) {
         for slot in self.shells.lock().unwrap().drain(..) {
             slot.lock().unwrap().take();
+        }
+        for p in self.pipes.lock().unwrap().drain(..) {
+            p.kill.store(true, Ordering::SeqCst);
         }
     }
 
@@ -752,6 +774,37 @@ impl Remote for FakeRemote {
         Ok(Shell { output: orx, input: itx, pid: Arc::new(AtomicU32::new(4242)) })
     }
 
+    fn pipe(&self, d: &Device, _command: &str) -> Result<Pipe, String> {
+        if self.down.load(Ordering::SeqCst) || d.host.contains("down") {
+            return Err("Network is unreachable".into());
+        }
+        let (otx, orx) = mpsc::unbounded_channel();
+        let (itx, irx) = mpsc::unbounded_channel::<ShellIn>();
+        let pid = 5000 + self.pipes_started.fetch_add(1, Ordering::SeqCst) as u32;
+        let (interrupt, kill) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        self.pipes.lock().unwrap().push(FakePipe { pid, interrupt: interrupt.clone(), kill: kill.clone() });
+        let login = self.login_shell.lock().unwrap().clone();
+        super::fake_shell::spawn(
+            super::fake_shell::Shared {
+                ran: self.ran.clone(),
+                cancelled: self.cancelled.clone(),
+                files: self.files.clone(),
+                dirs: self.dirs.clone(),
+                gone: self.gone.clone(),
+                login,
+                rc_hangs: self.rc_hangs.load(Ordering::SeqCst),
+                name: d.name.clone(),
+                home: format!("/home/{}", d.user),
+                pid,
+                interrupt,
+                kill,
+            },
+            otx,
+            irx,
+        );
+        Ok(Pipe { output: orx, input: itx })
+    }
+
     /// Like the real sources: the last `window` lines of the file at once,
     /// older ones as the window grows (Load more), new ones as [`FakeRemote::grow`] writes them.
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
@@ -789,8 +842,18 @@ impl Remote for FakeRemote {
         if self.down.load(Ordering::SeqCst) || d.host.contains("down") {
             return Err("Network is unreachable".into());
         }
-        self.ran.lock().unwrap().push(command.to_string());
         let c = command.trim();
+        // A Stop of the Terminal's own shell, or its kill: told to that shell.
+        for (pre, kill) in [("pkill -INT -P ", false), ("kill -KILL ", true)] {
+            if let Some(rest) = c.strip_prefix(pre) {
+                let pid: u32 = rest.split_whitespace().next().and_then(|p| p.parse().ok()).unwrap_or(0);
+                if let Some(p) = self.pipes.lock().unwrap().iter().find(|p| p.pid == pid) {
+                    (if kill { &p.kill } else { &p.interrupt }).store(true, Ordering::SeqCst);
+                }
+                return Ok(Some(0));
+            }
+        }
+        self.ran.lock().unwrap().push(command.to_string());
         if let Some(file) = c.strip_prefix("tail -f ") {
             out(ExecOut::Stdout(format!("following {}\n", file.trim()).into_bytes()));
             while !stop.load(Ordering::SeqCst) {
