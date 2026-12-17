@@ -146,6 +146,9 @@ impl Store {
             s.user = d.user.clone();
             s.port = if d.port == 0 { 22 } else { d.port };
             s.auth = auth;
+            if let Some(alias) = &d.imported {
+                s.origin = Some(Origin::SshConfig { alias: alias.clone() });
+            }
             s.needs_sign_in_prompt = d.asks;
             s.tags = d.tags.clone();
             s.jump_server_id = d.jump.as_ref().and_then(|j| self.servers.by_name(j)).map(|j| j.id.clone());

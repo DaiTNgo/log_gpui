@@ -52,10 +52,27 @@ fn add_device_dialog() {
     let root = std::env::temp_dir().join(format!("log_nsh_add_device_dialog_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("cfg")).unwrap();
+    // A home with a ~/.ssh of its own: two Hosts (one with a user, port, key and Jump Server), two
+    // keys (one without its .pub).
+    let home_ssh = root.join("home").join(".ssh");
+    std::fs::create_dir_all(&home_ssh).unwrap();
+    std::fs::write(
+        home_ssh.join("config"),
+        format!(
+            "Host bastion\n  HostName 10.9.0.1\n\nHost prod-db\n  HostName 10.9.0.7\n  User dba\n  Port 2222\n  IdentityFile {}\n  ProxyJump bastion\n",
+            home_ssh.join("id_ed25519").display()
+        ),
+    )
+    .unwrap();
+    for file in ["id_ed25519", "id_ed25519.pub", "id_rsa"] {
+        std::fs::write(home_ssh.join(file), "key").unwrap();
+    }
     // SAFETY: set before the engine starts, in this test binary's only test.
     unsafe {
         std::env::set_var("LOG_NSH_CONFIG_DIR", root.join("cfg"));
         std::env::set_var("LOG_NSH_DOWNLOAD_DIR", root.join("downloads"));
+        std::env::set_var("HOME", root.join("home"));
+        std::env::set_var("USER", "tester");
     }
     let fake = FakeRemote::new();
     fake.adb_found(Ok(vec![FakeRemote::adb_device("R58N", "Pixel_7", DeviceState::Device), FakeRemote::adb_device("emulator-5554", "sdk_gphone64_arm64", DeviceState::Device)]));
@@ -235,6 +252,69 @@ fn add_device_dialog() {
     app.press_key("mod+enter").unwrap();
     until(&mut app, "added by ⌘Enter", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-lab-3"));
     assert_eq!(saved("lab-3").map(|d| d.variables), Some(vec![("unit".to_string(), "api.service".to_string())]));
+
+    // ---- SSH: a pasted address is split; the User field shows the local login name.
+    open_dialog(&mut app);
+    assert!(shows(&app, "text:tester"), "User shows the local login name: {:?}", texts(&app));
+    let paste = |app: &mut Headless, id: &str, text: &str| {
+        let mut p = nsh_core::PasteEvent::default();
+        p.text = text.to_string();
+        app.paste(id, &p).unwrap();
+    };
+    paste(&mut app, "id:set-host", "deploy@10.20.4.12:2222");
+    until(&mut app, "the address split", |a| text_of(a, "id:set-user") == "deploy" && text_of(a, "id:set-port") == "2222");
+    assert_eq!(text_of(&app, "id:set-host"), "10.20.4.12");
+    assert!(has_part(&app, "Filled user and port from the address"), "{:?}", texts(&app));
+    app.clear("id:set-host").unwrap();
+    paste(&mut app, "id:set-host", "ssh -p 2200 ops@box");
+    until(&mut app, "the ssh command split", |a| text_of(a, "id:set-user") == "ops" && text_of(a, "id:set-port") == "2200");
+    assert_eq!(text_of(&app, "id:set-host"), "box");
+    // Typed text is split when the field is left, not key by key.
+    app.clear("id:set-host").unwrap();
+    app.type_text("id:set-host", "dba@db.internal:2022").unwrap();
+    assert_eq!(text_of(&app, "id:set-host"), "dba@db.internal:2022", "typing does not split");
+    app.press("id:set-user").unwrap();
+    until(&mut app, "the typed address split on leaving", |a| text_of(a, "id:set-user") == "dba" && text_of(a, "id:set-port") == "2022");
+    assert_eq!(text_of(&app, "id:set-host"), "db.internal");
+
+    // ---- SSH: the Hosts of ~/.ssh/config are offered under Host and fill the form, Source included.
+    app.clear("id:set-host").unwrap();
+    until(&mut app, "every Host of the config", |a| shows(a, "id:set-host-pick-bastion") && shows(a, "id:set-host-pick-prod-db"));
+    app.type_text("id:set-host", "prod").unwrap();
+    until(&mut app, "the list narrows", |a| shows(a, "id:set-host-pick-prod-db") && !shows(a, "id:set-host-pick-bastion"));
+    app.clear("id:set-host").unwrap();
+    until(&mut app, "the list is whole again", |a| shows(a, "id:set-host-pick-bastion"));
+    app.press("id:set-host-pick-bastion").unwrap();
+    until(&mut app, "bastion filled", |a| text_of(a, "id:set-name") == "bastion" && text_of(a, "id:set-host") == "10.9.0.1");
+    assert_eq!((text_of(&app, "id:set-user").as_str(), text_of(&app, "id:set-port").as_str()), ("tester", "22"), "no User in the config: the local login name");
+    assert!(has_part(&app, "Filled from Host bastion of ~/.ssh/config"), "{:?}", texts(&app));
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "bastion added", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-bastion"));
+    let b = saved("bastion").expect("saved");
+    assert_eq!((b.host.as_str(), b.user.as_str(), b.port, b.imported.as_deref()), ("10.9.0.1", "tester", 22, Some("bastion")), "Source is the Host, as Import sets it");
+    open_dialog(&mut app);
+    app.press("id:set-host-pick-prod-db").unwrap();
+    until(&mut app, "prod-db filled", |a| text_of(a, "id:set-name") == "prod-db" && text_of(a, "id:set-port") == "2222" && shows(a, "id:set-key"));
+    assert_eq!((text_of(&app, "id:set-host").as_str(), text_of(&app, "id:set-user").as_str()), ("10.9.0.7", "dba"));
+    assert_eq!(text_of(&app, "id:set-key"), home_ssh.join("id_ed25519").display().to_string());
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "prod-db added", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-prod-db"));
+    let p = saved("prod-db").expect("saved");
+    assert_eq!((p.sign_in, p.jump.as_deref(), p.imported.as_deref()), (device::SignIn::Key, Some("bastion"), Some("prod-db")));
+    assert_eq!(p.key_path, home_ssh.join("id_ed25519").display().to_string());
+
+    // ---- SSH: Key file has Browse… and a menu of the keys of ~/.ssh that have a .pub.
+    open_dialog(&mut app);
+    app.press("id:set-signin-key-file").unwrap();
+    until(&mut app, "the Key file field", |a| shows(a, "id:set-key") && shows(a, "id:set-key-browse") && shows(a, "id:set-key-menu"));
+    app.press("id:set-key-menu").unwrap();
+    app.choose_menu_item("id_ed25519").unwrap();
+    until(&mut app, "the key from the menu", |a| text_of(a, "id:set-key") == home_ssh.join("id_ed25519").display().to_string());
+    app.on_pick_paths(vec![home_ssh.join("id_rsa")]).unwrap();
+    app.press("id:set-key-browse").unwrap();
+    until(&mut app, "the key from Browse…", |a| text_of(a, "id:set-key") == home_ssh.join("id_rsa").display().to_string());
+    app.press("id:add-dialog-cancel").unwrap();
+    until(&mut app, "closed", |a| !shows(a, "id:add-dialog-add"));
 
     // ---- Settings of a saved Device shows the same line beside Save.
     app.press("id:dev-lab-1").unwrap();

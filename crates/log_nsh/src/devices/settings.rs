@@ -65,7 +65,7 @@ pub(super) fn draft(w: Ws, name: &str) -> Option<Device> {
     w.dev.drafts.with(|m| m.get(name).cloned()).or_else(|| w.dev.get(name))
 }
 
-fn edit(w: Ws, name: &str, f: impl FnOnce(&mut Device)) {
+pub(super) fn edit(w: Ws, name: &str, f: impl FnOnce(&mut Device)) {
     let Some(mut d) = draft(w, name) else { return };
     f(&mut d);
     // What it said was wrong is not any more said once the form is edited.
@@ -105,6 +105,10 @@ fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Dev
         }
     });
     let creating = name == ADDING;
+    let ssh = draft(w, name).is_some_and(|d| d.kind == Kind::Ssh);
+    // An SSH Host takes a pasted `user@host:port` or `ssh …` apart (on a paste, on leaving it, on Enter).
+    let ssh_host = ssh && id == "set-host";
+    let pasted = signal(false);
     let mut input = input()
         .h(px(size::SMALL_BAR_H))
         .px(px(sp::MD))
@@ -118,13 +122,44 @@ fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Dev
         .value(value)
         .on_change(move |s: &str| {
             value.set(s.to_string());
-            let s = s.to_string();
-            edit(w, &n, move |d| set(d, &s));
+            let typed = s.to_string();
+            let pasted_now = pasted.get_untracked();
+            if pasted_now {
+                pasted.set(false);
+            }
+            let set_to = typed.clone();
+            edit(w, &n, move |d| set(d, &set_to));
+            if ssh_host && pasted_now {
+                if let Some(host) = super::ssh_fill::take_address(w, &n, &typed) {
+                    value.set(host);
+                }
+            }
         })
         .test_id(id);
+    if ssh_host {
+        let nb = name.to_string();
+        input = input.on_paste(move |_: &nsh_core::PasteEvent| pasted.set(true)).on_blur(move || {
+            if let Some(host) = super::ssh_fill::take_address(w, &nb, &value.get_untracked()) {
+                value.set(host);
+            }
+        });
+    }
+    if ssh && id == "set-user" {
+        if let Some(user) = log_core::fs_util::user_name().filter(|u| !u.is_empty()) {
+            input = input.placeholder(user);
+        }
+    }
     if creating {
         // Enter in a one-line field is Add; the cursor starts on Name.
-        input = input.on_submit(move |_: &str| super::add_dialog::add(w));
+        let ns = name.to_string();
+        input = input.on_submit(move |typed: &str| {
+            if ssh_host {
+                if let Some(host) = super::ssh_fill::take_address(w, &ns, typed) {
+                    value.set(host);
+                }
+            }
+            super::add_dialog::add(w)
+        });
         if id == "set-name" {
             input = input.placeholder("A name for this Device").auto_focus(true);
         }
@@ -304,17 +339,26 @@ fn connect_with(v: View, w: Ws, n: &str, d: &Device) -> View {
 fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
     let name_f = field(w, n, "Name", "set-name", false, |d| d.name.clone(), |d, s| d.name = s.to_string());
     match d.kind {
-        Kind::Ssh | Kind::Telnet => v
-            .child(section("Address", if d.kind == Kind::Ssh { "Where the app reaches this machine." } else { "For devices with no SSH." }))
-            .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string())))
-            .child(
+        Kind::Ssh | Kind::Telnet => {
+            let v = v
+                .child(section("Address", if d.kind == Kind::Ssh { "Where the app reaches this machine." } else { "For devices with no SSH." }))
+                .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string())));
+            let v = match d.kind {
+                Kind::Ssh => match super::ssh_fill::host_suggestions(w, n) {
+                    Some(suggestions) => v.child(suggestions),
+                    None => v,
+                },
+                _ => v,
+            };
+            v.child(
                 view()
                     .flex_row()
                     .gap(px(sp::LG))
                     .pt(px(sp::MD))
                     .child(field(w, n, "User", "set-user", true, |d| d.user.clone(), |d, s| d.user = s.to_string()))
                     .child(field(w, n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
-            ),
+            )
+        }
         Kind::Adb => v
             .child(section("Device", "Over a USB cable (its serial), or over Wi-Fi with Wireless debugging (its address)."))
             .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, "Serial (USB)", "set-adb-serial", true, |d| d.adb_serial.clone(), |d, s| d.adb_serial = s.to_string())))
@@ -422,7 +466,7 @@ fn sign_in(v: View, w: Ws, n: &str, d: &Device) -> View {
         SignIn::Key => view()
             .pt(px(sp::MD))
             .gap(px(sp::XS))
-            .child(field(w, n, "Key file", "set-key", true, |d| d.key_path.clone(), |d, s| d.key_path = s.to_string()))
+            .child(super::ssh_fill::key_row(w, n, field(w, n, "Key file", "set-key", true, |d| d.key_path.clone(), |d, s| d.key_path = s.to_string())))
             .child(text("If the key has a passphrase, the app asks for it when connecting.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get()))),
         SignIn::Password => view().pt(px(sp::SM)).child(text("Asked when connecting; kept in the Keychain only if you say so there.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get()))),
     }));
