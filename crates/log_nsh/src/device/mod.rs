@@ -74,17 +74,16 @@ impl Kind {
             Kind::Browser => "Reads the Console of the tabs of Chrome or Edge.",
         }
     }
-    /// Whether a Device of this type has a Device Shell (`ssh`): only SSH
-    /// for now; ADB gets `adb shell` with Device Files (openspec
-    /// `adb-files`). The others' tab is the part that chooses what to read.
+    /// Whether a Device of this type has a Device Shell (`ssh`, `adb shell`):
+    /// SSH and ADB. The others' tab is the part that chooses what to read.
     /// The one place that says so.
     pub fn has_shell(self) -> bool {
-        matches!(self, Kind::Ssh)
+        matches!(self, Kind::Ssh | Kind::Adb)
     }
-    /// Whether a Device of this type has Device Files (and Transfers): only
-    /// SSH for now; ADB with `adb-files`.
+    /// Whether a Device of this type has Device Files (and Transfers): SSH
+    /// and ADB.
     pub fn has_files(self) -> bool {
-        matches!(self, Kind::Ssh)
+        matches!(self, Kind::Ssh | Kind::Adb)
     }
     /// Whether a Device of this type runs Terminal Commands: only SSH and
     /// ADB. The Commands tab's "Connection Types" row, "Run on" and the run
@@ -542,8 +541,8 @@ mod tests {
         let built: Vec<Kind> = Kind::ALL.into_iter().filter(|k| k.built()).collect();
         assert_eq!(built, vec![Kind::Ssh, Kind::Adb, Kind::Browser]);
         assert!(!Kind::Serial.built() && !Kind::Telnet.built());
-        // ADB reads its Logcat and runs commands; Files and the Shell come with `adb-files`.
-        assert!(Kind::Adb.runs_commands() && !Kind::Adb.has_files() && !Kind::Adb.has_shell());
+        // ADB reads its Logcat, runs commands, and has Files and a Shell like SSH.
+        assert!(Kind::Adb.runs_commands() && Kind::Adb.has_files() && Kind::Adb.has_shell());
     }
 
     #[test]
@@ -603,13 +602,12 @@ mod tests {
     }
 
     #[test]
-    fn only_ssh_has_a_shell_and_files_ssh_and_adb_run_commands() {
+    fn ssh_and_adb_have_a_shell_files_and_run_commands() {
         assert_eq!(Kind::ALL.len(), 5);
         assert_eq!(Kind::command_kinds(), vec![Kind::Ssh, Kind::Adb]);
         for k in Kind::ALL {
-            let ssh = k == Kind::Ssh;
             let ssh_or_adb = matches!(k, Kind::Ssh | Kind::Adb);
-            assert_eq!((k.has_shell(), k.has_files(), k.runs_commands()), (ssh, ssh, ssh_or_adb), "{k:?}");
+            assert_eq!((k.has_shell(), k.has_files(), k.runs_commands()), (ssh_or_adb, ssh_or_adb, ssh_or_adb), "{k:?}");
             // Connecting at all is only what is built.
             assert_eq!(Device::new("x", k).supported(), k.built());
         }

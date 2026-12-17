@@ -316,10 +316,10 @@ fn devices_dock_and_device_tab() {
     until(&mut app, "stg-db disconnected", |_| fake.disconnected.lock().unwrap().iter().any(|d| d == "stg-db"));
     assert!(!shows(&app, "id:tab-page-device-stg-db"));
 
-    // ---- ADB: listed and set up; a click opens its Settings, the gear its tab (a stub).
+    // ---- ADB: listed and set up; a click opens its Settings, the gear its tab (not connected: Connect).
     app.press("id:dev-pixel-7").unwrap();
     settle(&mut app, 200);
-    assert!(has(&app, "ADB · not built yet"), "{:?}", texts(&app));
+    assert!(has(&app, "Not connected"), "{:?}", texts(&app));
     assert!(shows(&app, "id:dev-settings") && has(&app, "Connect with") && has(&app, "Tags") && has(&app, "Default Logs"), "{:?}", texts(&app));
     assert!(!has(&app, "Device Group"));
     app.type_text("id:set-tag-new", "usb").unwrap();
@@ -330,7 +330,7 @@ fn devices_dock_and_device_tab() {
     assert!(has(&app, "Saved pixel-7"), "{:?}", texts(&app));
     app.press("id:dev-gear").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:dev-unsupported"), "the gear closes Settings");
+    assert!(shows(&app, "id:dev-connect") && !shows(&app, "id:dev-settings"), "the gear closes Settings");
     app.type_text("id:dev-filter", "usb").unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:dev-pixel-7") && !shows(&app, "id:dev-prod-2"), "the new tag is found: {:?}", texts(&app));

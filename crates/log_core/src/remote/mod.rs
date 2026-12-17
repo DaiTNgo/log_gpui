@@ -25,7 +25,7 @@ pub mod ssh_config;
 pub mod ssh_import;
 
 pub use command::PresetFields;
-pub(crate) use command::shell_quote;
+pub use command::shell_quote;
 pub use hub::{ConnectError, RemoteHub, TestStep, TestStepKind};
 pub use session::{ExecEvent, ExecOutput, ExecStream, RemoteSession, ShellInput, ShellOutput};
 pub use known_hosts::{HostKeyStatus, KnownHosts};

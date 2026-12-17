@@ -13,7 +13,7 @@
 //! with the editor of this computer (`edit`).
 
 use super::files_view::{self, SortKey};
-use super::{Conn, DPanel, Devs, Rt, View as DView, base, edit, picked, xfer};
+use super::{Conn, DPanel, Devs, Rt, View as DView, adb_tab, base, edit, picked, xfer};
 use crate::device::{self, FileEntry, Kind};
 use log_core::units::format_bytes;
 use crate::kit::*;
@@ -59,6 +59,8 @@ mod tic {
     pub const BACK: &str = "M10 3L5 8l5 5";
     pub const FORWARD: &str = "M6 3l5 5-5 5";
     pub const LINK: &str = "M6.5 9.5l3-3 M7 4.5l1-1a2.5 2.5 0 0 1 3.5 3.5l-1 1 M9 11.5l-1 1a2.5 2.5 0 0 1-3.5-3.5l1-1";
+    /// A package: Install APK….
+    pub const INSTALL: &str = "M8 1.8l5.5 2.7v7L8 14.2l-5.5-2.7v-7z M2.5 4.5L8 7.2l5.5-2.7 M8 7.2v7";
 }
 
 /// The dock, whenever it is on and the Shell side of the tab shows: it does
@@ -206,6 +208,7 @@ fn files_of(devs: Devs, name: &str) -> Memo<Rt> {
             dir: rt.dir.clone(),
             entries: rt.entries.clone(),
             ticks: rt.ticks.clone(),
+            logcat_tick: rt.logcat_tick,
             menu: rt.menu.clone(),
             menu_at: rt.menu_at,
             dir_menu: rt.dir_menu,
@@ -221,6 +224,12 @@ fn files_of(devs: Devs, name: &str) -> Memo<Rt> {
 /// Whether the Device `name` is reached over SSH (Edit…, Open in Shell).
 fn is_ssh(devs: Devs, name: &str) -> bool {
     devs.get(name).is_some_and(|d| d.kind == Kind::Ssh)
+}
+
+/// Whether the Device `name` is an ADB one: the Logcat row, Install APK…,
+/// and no Rename, New file or "Files follows the Shell's folder".
+fn is_adb(devs: Devs, name: &str) -> bool {
+    devs.get(name).is_some_and(|d| d.kind == Kind::Adb)
 }
 
 /// The keys of the list (`super::list_key`), bound only while the list was
@@ -293,6 +302,8 @@ fn toolbar(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
         let dir = rt.dir.clone();
         let (picks2, dir2) = (picks.clone(), dir.clone());
         let ssh = is_ssh(devs, &n);
+        let adb = is_adb(devs, &n);
+        let nin = n.clone();
         view()
             .h(px(size::TITLE_BAR_H))
             .flex_none()
@@ -325,10 +336,15 @@ fn toolbar(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
                 let n = n.clone();
                 move || super::start_new(w, &n, true)
             }))
-            .child(tool(tic::NEW_FILE, "New file".to_string(), "dev-newfile", true, false, {
-                let n = n.clone();
-                move || super::start_new(w, &n, false)
-            }))
+            // `adb` has no way to make an empty file (Files makes folders, as it deletes).
+            .child(if adb {
+                view()
+            } else {
+                tool(tic::NEW_FILE, "New file".to_string(), "dev-newfile", true, false, {
+                    let n = n.clone();
+                    move || super::start_new(w, &n, false)
+                })
+            })
             .child(tool(
                 tic::DELETE,
                 if names.is_empty() { "Select files or folders to delete them".to_string() } else { format!("Delete {} selected — asks first", names.len()) },
@@ -337,6 +353,12 @@ fn toolbar(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
                 false,
                 move || super::ask_delete(w, &e, picks2.clone()),
             ))
+            // Install APK…: an ADB Device's, and no other Connection Type's.
+            .child(if adb {
+                tool(tic::INSTALL, format!("Install APK… on {nin}: pick one or more .apk files; each is a Transfer"), "dev-install", true, false, move || install_apks(w, &nin))
+            } else {
+                view()
+            })
             .child(spacer())
             .child(if ssh {
                 tool(tic::SHELL_HERE, format!("Open in Shell: types cd {dir2} into the Shell, as if you typed it"), "dev-cd-here", true, false, {
@@ -346,19 +368,58 @@ fn toolbar(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
             } else {
                 view()
             })
-            .child(tool(
-                tic::FOLLOW_CWD,
-                if rt.follow_cwd { "Files follows the Shell’s folder — click to stop".to_string() } else { "Make Files follow the Shell’s folder".to_string() },
-                "dev-follow-cwd",
-                true,
-                rt.follow_cwd,
-                move || {
-                    devs.update(&c, |rt| rt.follow_cwd = !rt.follow_cwd);
-                    super::sync_cwd(w, &c, true);
-                },
-            ))
+            // Over ADB Files does not follow the Shell's folder (the shell's folder is not asked of the phone).
+            .child(if adb {
+                view()
+            } else {
+                tool(
+                    tic::FOLLOW_CWD,
+                    if rt.follow_cwd { "Files follows the Shell’s folder — click to stop".to_string() } else { "Make Files follow the Shell’s folder".to_string() },
+                    "dev-follow-cwd",
+                    true,
+                    rt.follow_cwd,
+                    move || {
+                        devs.update(&c, |rt| rt.follow_cwd = !rt.follow_cwd);
+                        super::sync_cwd(w, &c, true);
+                    },
+                )
+            })
             .child(tool(tic::REFRESH, format!("Refresh  {}", crate::palette_ui::key_label(if apple_keys() { "mod+r" } else { "f5" })), "dev-refresh", true, false, move || super::refresh(w, &d)))
     })
+}
+
+/// Install APK…: picks one or more `.apk` files on this computer; each is a Transfer "Install <name>".
+fn install_apks(w: Ws, name: &str) {
+    let n = name.to_string();
+    w.root.run(|| {
+        spawn(async move {
+            // A test answers for the native dialog: `LOG_NSH_APK_PICK` names a file that lists the paths, one a line.
+            #[cfg(any(test, feature = "testing"))]
+            {
+                if let Some(paths) = test_picked_apks() {
+                    super::install(w, &n, paths);
+                    return;
+                }
+            }
+            let dialog = nsh_core::file_dialog::OpenDialog::files()
+                .multiple(true)
+                .title("Install APK")
+                .button_label("Install")
+                .filter(nsh_core::file_dialog::FileFilter::new("Android apps", ["apk"]));
+            if let Ok(Some(paths)) = nsh_core::element::pick_paths(dialog).await {
+                super::install(w, &n, paths);
+            }
+        })
+    });
+}
+
+/// What a test picked for Install APK…: the paths listed in the file `LOG_NSH_APK_PICK` names (read when the icon is pressed).
+#[cfg(any(test, feature = "testing"))]
+fn test_picked_apks() -> Option<Vec<PathBuf>> {
+    let file = std::env::var_os("LOG_NSH_APK_PICK")?;
+    let text = std::fs::read_to_string(file).ok()?;
+    let paths: Vec<PathBuf> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect();
+    (!paths.is_empty()).then_some(paths)
 }
 
 /// The last part of a path (`app.log`, `old/`).
@@ -1012,7 +1073,13 @@ fn selection(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
         let picks = super::picked_files(&rt);
         let names: Vec<String> = picks.iter().map(|p| short(p)).collect();
         let glob = device::is_glob(&rt.path);
-        let what = if all.is_empty() {
+        // The Logcat row of an ADB Device, ticked: read live with the files, first.
+        let logcat = rt.logcat_tick;
+        let reads = picks.len() + usize::from(logcat);
+        let what = if logcat {
+            let named: Vec<String> = std::iter::once("logcat".to_string()).chain(names.iter().cloned()).collect();
+            format!("{} selected: {}", named.len(), named.join(", "))
+        } else if all.is_empty() {
             "Select files, or type a glob, to read them".to_string()
         } else if glob {
             format!("{} in {} — {} now", &rt.path[rt.dir.len()..], rt.dir, plural(picks.len(), "file"))
@@ -1021,10 +1088,17 @@ fn selection(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
         } else {
             format!("{} selected: {}", names.len(), names.join(", "))
         };
-        let live = rt.conn == Conn::On && !picks.is_empty();
+        // Follow reads the Logcat and the files; Open a copy only the files.
+        let live = rt.conn == Conn::On && reads > 0;
+        let copy_live = rt.conn == Conn::On && !picks.is_empty();
         let (a, b, c) = (n.clone(), n.clone(), n.clone());
-        let picks_shown = !all.is_empty();
-        let follow = if picks.is_empty() { "Follow".to_string() } else { format!("Follow {}", plural(picks.len(), "file")) };
+        let picks_shown = !all.is_empty() || logcat;
+        let follow = match (logcat, picks.len()) {
+            (false, 0) => "Follow".to_string(),
+            (false, k) => format!("Follow {}", plural(k, "file")),
+            (true, 0) => "Follow logcat".to_string(),
+            (true, k) => format!("Follow logcat and {}", plural(k, "file")),
+        };
         let (p1, p2) = (picks.clone(), picks);
         let mut head = view()
             .flex_row()
@@ -1057,18 +1131,27 @@ fn selection(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
                 view()
                     .flex_row()
                     .gap(px(sp::SM))
-                    .opacity(if live { 1.0 } else { alpha::DIM })
                     .child(spacer())
-                    .child(super::tab::button("Open a copy", "dev-copy", false, move || {
-                        if live {
-                            super::open_files(w, &a, p1.clone(), false)
-                        }
-                    }))
-                    .child(super::tab::button(follow, "dev-follow", true, move || {
-                        if live {
-                            super::open_files(w, &b, p2.clone(), true)
-                        }
-                    })),
+                    .child(
+                        super::tab::button("Open a copy", "dev-copy", false, move || {
+                            if copy_live {
+                                super::open_files(w, &a, p1.clone(), false)
+                            }
+                        })
+                        .opacity(if copy_live { 1.0 } else { alpha::DIM }),
+                    )
+                    .child(
+                        super::tab::button(follow, "dev-follow", true, move || {
+                            if live {
+                                if logcat {
+                                    super::follow_sources(w, &b, p2.clone(), true)
+                                } else {
+                                    super::open_files(w, &b, p2.clone(), true)
+                                }
+                            }
+                        })
+                        .opacity(if live { 1.0 } else { alpha::DIM }),
+                    ),
             )
     })
 }
@@ -1132,6 +1215,32 @@ fn listing(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
     let cur = element_ref();
     let last_cursor: std::rc::Rc<std::cell::RefCell<Option<String>>> = Default::default();
     let devs = w.dev;
+    // An ADB Device: the Logcat row's App field. Its text and the apps found for it are made
+    // here, not in the region: the list is made again on a tick, the typing stays.
+    let adb = is_adb(devs, name);
+    let logcat_app = signal(devs.rt_with(name, |rt| rt.adb.app.clone()));
+    let logcat_apps: Signal<Vec<String>> = signal(Vec::new());
+    if adb {
+        let na = name.to_string();
+        let listed = computed(move || devs.rt_with(&na, |rt| match &rt.adb.apps {
+            Some(Ok(v)) => v.clone(),
+            _ => Vec::new(),
+        }));
+        // The Device's default app lands in the field when connecting has set it.
+        let nd = name.to_string();
+        effect(move || {
+            let v = devs.rt_with(&nd, |rt| rt.adb.app.clone());
+            if logcat_app.get_untracked() != v {
+                logcat_app.set(v);
+            }
+        });
+        // The apps are offered once something is typed: not under the row of every folder.
+        effect(move || {
+            let typed = logcat_app.get();
+            let all = listed.get();
+            logcat_apps.set(if typed.trim().is_empty() { Vec::new() } else { all });
+        });
+    }
     dynamic(move || {
         let rt = files.get();
         if *last_cursor.borrow() != rt.cursor {
@@ -1172,6 +1281,10 @@ fn listing(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
                     .child(icon(ic::COLUMNS, size::ICON_SM).text_color(rgb(pal::MUTED.get()))),
             );
         v = v.child(head);
+        // The Logcat: the first row of every folder of an ADB Device, before what the folder holds.
+        if adb {
+            v = v.child(logcat_row(w, &n, &rt, &more, logcat_app, logcat_apps));
+        }
         if cols_open.get() {
             v = v.child(
                 overlay()
@@ -1212,6 +1325,91 @@ fn listing(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
         }
         v
     })
+}
+
+/// The Logcat, the first row of every folder of an ADB Device's Files: `logcat`,
+/// what it reads (the Device's buffers), its ⋯ menu, and under it the App
+/// field. Ticking it and pressing Follow adds a Logcat to the Live Log Space,
+/// as a file is added; there is no Open a copy of it.
+fn logcat_row(w: Ws, name: &str, rt: &Rt, more: &ElementRef, app: Signal<String>, apps: Signal<Vec<String>>) -> View {
+    let devs = w.dev;
+    let on = rt.logcat_tick;
+    let menu_open = rt.menu.as_deref() == Some(super::LOGCAT_KEY);
+    let buffers = devs.get(name).map(|d| adb_tab::buffers_text(&d)).unwrap_or_default();
+    let (n1, n2, n3, n4) = (name.to_string(), name.to_string(), name.to_string(), name.to_string());
+    let mut dots = view().w(px(size::BTN_SM)).h(px(size::BTN_XS)).rounded(px(radius::MD)).items_center().justify_center();
+    if menu_open {
+        dots = dots.element_ref(more);
+    }
+    let mut line = row_btn()
+        .h(px(size::ROW_H))
+        .gap(px(sp::SM))
+        .pl(px(sp::LG))
+        .pr(px(sp::SM))
+        .focusable(false)
+        .bg(rgb(if on { pal::ACCENT_WASH.get() } else { pal::DOCK.get() }))
+        .border_l(px(CURSOR_EDGE))
+        .border_color(rgb(if on { pal::ACCENT_WASH.get() } else { pal::DOCK.get() }))
+        .label(format!("logcat · reads {buffers} · click selects it, then Follow reads it live"))
+        .test_id("dev-logcat")
+        .on_press(move |p: &PressEvent| super::logcat_pressed(w, &n1, p))
+        .on_context_menu(move |c: &ContextMenuEvent| super::logcat_context(w, &n3, Some(c.page_position)))
+        .child(icon(super::dock::kind_icon(Kind::Adb), size::ICON).text_color(rgb(pal::FG2.get())))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_row()
+                .items_center()
+                .gap(px(sp::SM))
+                .child(mono("logcat").flex_none().text_color(rgb(pal::FG.get())).test_id("dev-logcat-name"))
+                .child(mono(buffers).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())).test_id("dev-logcat-buffers")),
+        )
+        .child(
+            dots.bg(rgb(if menu_open { pal::ACCENT_SOFT.get() } else { pal::DOCK.get() }))
+                .hover_bg()
+                .label("More for logcat")
+                .test_id("dev-more-logcat")
+                .on_press(move || {
+                    if devs.rt_with(&n2, |rt| rt.menu.as_deref() == Some(super::LOGCAT_KEY)) {
+                        devs.update(&n2, |rt| rt.menu = None);
+                    } else {
+                        super::logcat_context(w, &n2, None);
+                    }
+                })
+                .child(ui("⋯").text_color(rgb(pal::MUTED.get()))),
+        );
+    if menu_open {
+        let (na, nb) = (name.to_string(), name.to_string());
+        let o = match rt.menu_at {
+            Some(at) => overlay().anchor_point(move || at).placement(Placement::Bottom).align(Align::Start),
+            None => overlay().anchor(more).placement(Placement::Bottom).align(Align::End).offset(Points(sp::XS)),
+        };
+        line = view().child(line).child(
+            o.on_press_outside(move |_: &Point<Points>| devs.update(&na, |rt| rt.menu = None))
+                .on_cancel(move || devs.update(&nb, |rt| rt.menu = None))
+                .child(logcat_menu(w, name)),
+        );
+    }
+    let field = adb_tab::app_field(app, apps, "dev-logcat-app", move |s| devs.update(&n4, |rt| rt.adb.app = s));
+    view()
+        .flex_none()
+        .border_b(px(1.0))
+        .border_color(rgb(pal::LINE_SOFT.get()))
+        .test_id("dev-logcat-row")
+        .child(line)
+        .child(view().pl(px(NAME_INSET)).pr(px(sp::MD)).pb(px(sp::SM)).child(field))
+}
+
+/// The menu of the Logcat row: Follow in a Log Space, and Logcat settings…
+/// (no Open a copy). Follow acts on the selection when the Logcat is in it.
+fn logcat_menu(w: Ws, name: &str) -> View {
+    let (together, files) = w.dev.rt_with(name, |rt| (rt.logcat_tick, super::picked_files(rt)));
+    let files: Vec<String> = if together { files.into_iter().filter(|p| !super::is_archive(p)).collect() } else { Vec::new() };
+    let (a, b) = (name.to_string(), name.to_string());
+    menu_box("dev-logcat-menu")
+        .child(menu_item(w, name, "Follow in a Log Space", "", false, true, "dev-m-logcat-follow", Box::new(move || super::follow_sources(w, &a, files.clone(), true))))
+        .child(menu_item(w, name, "Logcat settings…", "", false, false, "dev-m-logcat-settings", Box::new(move || super::open_logcat_settings(w, &b))))
 }
 
 /// The Columns menu of the header: Permissions and Owner, on or off.
@@ -1311,9 +1509,11 @@ fn dir_menu(w: Ws, name: &str) -> View {
     let n = name.to_string();
     let (a, b, c, d, e, f) = (n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone());
     let (d1, d2, d3) = (dir.clone(), dir.clone(), dir.clone());
-    let mut m = menu_box("dev-dir-menu")
-        .child(menu_item(w, name, "New folder", "", false, false, "dev-dm-mkdir", Box::new(move || super::start_new(w, &a, true))))
-        .child(menu_item(w, name, "New file", "", false, false, "dev-dm-newfile", Box::new(move || super::start_new(w, &b, false))))
+    let mut m = menu_box("dev-dir-menu").child(menu_item(w, name, "New folder", "", false, false, "dev-dm-mkdir", Box::new(move || super::start_new(w, &a, true))));
+    if !is_adb(devs, name) {
+        m = m.child(menu_item(w, name, "New file", "", false, false, "dev-dm-newfile", Box::new(move || super::start_new(w, &b, false))));
+    }
+    m = m
         .child(menu_item(w, name, "Upload here…", "", false, false, "dev-dm-upload", Box::new(move || upload_into(w, &c, d1.clone(), false))))
         .child(menu_sep())
         .child(menu_item(w, name, "Refresh", if apple_keys() { "⌘R" } else { "F5" }, false, false, "dev-dm-refresh", Box::new(move || super::refresh(w, &d))))
@@ -1594,6 +1794,7 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
     let (t_dl, t_dlto, t_del) = (targets.clone(), targets.clone(), targets.clone());
     let f = full.to_string();
     let mut m = menu_box("dev-row-menu");
+    let adb = is_adb(devs, name);
     let (a, b, c, d, e, g, h, i) = (n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone(), n.clone());
     let k_rename = key.clone();
     if is_dir {
@@ -1613,8 +1814,11 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
             .child(item("Download to…", "", false, false, "dev-m-download-to", Box::new(move || super::download_to(w, &h, t_dlto.clone()))))
             .child(item("Copy path", "", false, false, "dev-m-copy-path", Box::new(move || {
                 let _ = set_clipboard_text(fd.clone());
-            })))
-            .child(item("Rename…", "F2", false, false, "dev-m-rename", Box::new(move || super::start_rename(w, &e, &k_rename))));
+            })));
+        // `adb` has no rename.
+        if !adb {
+            m = m.child(item("Rename…", "F2", false, false, "dev-m-rename", Box::new(move || super::start_rename(w, &e, &k_rename))));
+        }
     } else {
         let fd = f.clone();
         // Open a copy reads every file of the targets; Follow those it can read live (not an archive).
@@ -1652,8 +1856,11 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
             .child(item("Download to…", "", false, false, "dev-m-download-to", Box::new(move || super::download_to(w, &h, t_dlto.clone()))))
             .child(item("Copy path", "", false, false, "dev-m-copy-path", Box::new(move || {
                 let _ = set_clipboard_text(fd.clone());
-            })))
-            .child(item("Rename…", "F2", false, false, "dev-m-rename", Box::new(move || super::start_rename(w, &e, &k_rename))));
+            })));
+        // `adb` has no rename.
+        if !adb {
+            m = m.child(item("Rename…", "F2", false, false, "dev-m-rename", Box::new(move || super::start_rename(w, &e, &k_rename))));
+        }
     }
     m.child(menu_sep()).child(item("Delete…", "", true, false, "dev-m-delete", Box::new(move || super::ask_delete(w, &d, t_del.clone()))))
 }
@@ -1742,7 +1949,7 @@ fn transfers_panel(w: Ws, name: String) -> View {
             let state = match (&t.error, t.finished) {
                 _ if t.cancelled => format!("Cancelled{files}"),
                 (Some(e), _) => format!("Failed: {e}"),
-                (None, true) => format!("{}{files}", if t.up { "Uploaded" } else { "Saved" }),
+                (None, true) => format!("{}{files}", if t.install { "Installed" } else if t.up { "Uploaded" } else { "Saved" }),
                 (None, false) if t.waiting || (t.done == 0 && t.files.is_none()) => "Waiting".to_string(),
                 (None, false) => match (t.speed(super::now_ms()), t.files.is_some() && t.total > 0) {
                     (Some(b), true) => format!("{pct}%{files} · {}/{} · {}/s", format_bytes(t.done), format_bytes(t.total), format_bytes(b)),
@@ -1822,7 +2029,12 @@ fn transfers_panel(w: Ws, name: String) -> View {
                             .flex_row()
                             .items_center()
                             .gap(px(sp::MD))
-                            .child(ui(state).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(if t.error.is_some() { pal::ERROR.get() } else { pal::HINT.get() })).test_id(&format!("dev-x-state-{}", t.id)))
+                            .child({
+                                // An install's refusal is read whole: its hint is the part that helps.
+                                let line = ui(state).flex_1().min_w(px(0.0));
+                                let line = if t.install && t.error.is_some() { line.whitespace_normal() } else { line.truncate() };
+                                line.text_size(px(font::CAP)).text_color(rgb(if t.error.is_some() { pal::ERROR.get() } else { pal::HINT.get() })).test_id(&format!("dev-x-state-{}", t.id))
+                            })
                             .child(retry.unwrap_or_else(view))
                             .child(reveal.unwrap_or_else(view))
                             .child(cancel.unwrap_or_else(view)),

@@ -35,6 +35,8 @@ const SIGN_IN_NOTE_H: f32 = 73.0;
 const ASKS_LINE_H: f32 = 35.0;
 /// The Variables field shows about three `name = value` lines before it grows.
 const VARS_MIN_H: f32 = 64.0;
+/// The form scrolls to a part once it is laid out.
+const REVEAL_WAIT_MS: u64 = 30;
 /// A line that says what "Open a browser" or Test did keeps one line of room
 /// while it says nothing, so what follows does not move when it does.
 const NOTE_H: f32 = 20.0;
@@ -812,6 +814,16 @@ fn pair_now(addr: &str, code: &str, sure: bool) -> Result<String, PairOut> {
     program::pair(&prog, addr, code).map_err(PairOut::Failed)
 }
 
+thread_local! {
+    /// "Logcat settings…" of Files asked for the form to show its Logcat part when it is built.
+    static REVEAL_LOGCAT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The next form built scrolls to its Logcat part ("Logcat settings…" of the Logcat row in Files).
+pub(super) fn reveal_logcat_when_built() {
+    REVEAL_LOGCAT.with(|r| r.set(true));
+}
+
 /// The Logcat's defaults: the buffers a Logcat reads when none are chosen
 /// (at least one ticked), and the default app.
 fn logcat_defaults(v: View, w: Ws, n: &str) -> View {
@@ -851,7 +863,13 @@ fn logcat_defaults(v: View, w: Ws, n: &str) -> View {
         }
         row
     });
-    v.child(section("Logcat", "What its Logcat reads unless chosen there. The apps (several: separated by commas) are the Device Variable package: the Android commands use the first one."))
+    // Where "Logcat settings…" of Files brings the page to.
+    let at = element_ref();
+    if REVEAL_LOGCAT.with(|r| r.replace(false)) {
+        let at = at.clone();
+        set_timeout(std::time::Duration::from_millis(REVEAL_WAIT_MS), move || at.reveal(nsh_core::RevealOptions::default().vertical(nsh_core::ScrollAlignment::Nearest).animated(false)));
+    }
+    v.child(section("Logcat", "What its Logcat reads unless chosen there. The apps (several: separated by commas) are the Device Variable package: the Android commands use the first one.").element_ref(&at).test_id("set-adb-logcat"))
         .child(ticks)
         .child(view().pt(px(sp::MD)).child(field(w, n, "Default app", "set-adb-app", true, |d| d.app().to_string(), |d, s| d.set_app(s))))
 }
