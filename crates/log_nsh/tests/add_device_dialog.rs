@@ -236,6 +236,34 @@ fn add_device_dialog() {
     until(&mut app, "added by ⌘Enter", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-lab-3"));
     assert_eq!(saved("lab-3").map(|d| d.variables), Some(vec![("unit".to_string(), "api.service".to_string())]));
 
+    // ---- Add and Connect: a save that fails keeps the dialog and connects nothing.
+    open_dialog(&mut app);
+    assert!(shows(&app, "id:add-dialog-add-connect"), "the foot has Add and Connect beside Add");
+    app.press("id:add-dialog-add-connect").unwrap();
+    until(&mut app, "the reason", |a| has_part(a, "A Device needs a name"));
+    assert!(shows(&app, "id:add-dialog-add") && !shows(&app, "id:dev-shell") && !shows(&app, "id:dev-settings"), "a failed save opens no tab: {:?}", texts(&app));
+    assert!(saved("lab-4").is_none());
+
+    // ---- Add and Connect saves as Add does, then opens the Device's tab and connects (Shell for SSH).
+    app.type_text("id:set-name", "lab-4").unwrap();
+    app.type_text("id:set-host", "10.0.0.9").unwrap();
+    app.type_text("id:set-user", "pi").unwrap();
+    app.press("id:add-dialog-add-connect").unwrap();
+    until(&mut app, "the tab and its Shell", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:tab-page-device-lab-4") && shows(a, "id:dev-shell"));
+    until(&mut app, "connected", |a| has_part(a, "Connected"));
+    assert!(shows(&app, "id:dev-lab-4"), "the row is in the dock");
+    let d = saved("lab-4").expect("saved");
+    assert_eq!((d.kind, d.host.as_str(), d.user.as_str(), d.port), (Kind::Ssh, "10.0.0.9", "pi", 22));
+
+    // ---- ⌘⇧Enter is Add and Connect.
+    open_dialog(&mut app);
+    app.type_text("id:set-name", "lab-5").unwrap();
+    app.type_text("id:set-host", "10.0.0.10").unwrap();
+    app.type_text("id:set-user", "pi").unwrap();
+    app.press_key("mod+shift+enter").unwrap();
+    until(&mut app, "the tab", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:tab-page-device-lab-5") && shows(a, "id:dev-shell"));
+    assert!(saved("lab-5").is_some());
+
     // ---- Settings of a saved Device shows the same line beside Save.
     app.press("id:dev-lab-1").unwrap();
     until(&mut app, "Settings", |a| shows(a, "id:dev-settings") && shows(a, "id:set-host"));

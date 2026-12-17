@@ -1,7 +1,7 @@
 //! The Add Device dialog: a card over the window in the style of the Open
 //! picker, holding the Device Settings form (`settings::sections`) with
 //! its own head ("Add Device") and foot (the reason a save failed, Cancel,
-//! Add). Nothing is written until Add: the draft is
+//! Add and Connect, Add). Nothing is written until Add: the draft is
 //! `drafts[settings::ADDING]`, which is neither in the Devices list nor in
 //! the files. Duplicate opens it filled from a Device.
 
@@ -62,7 +62,20 @@ fn changed(w: Ws) -> bool {
 /// Add (Enter in a one-line field, ⌘/Ctrl+Enter): saves the Device. When it cannot be saved the
 /// dialog stays and says why on its foot.
 pub fn add(w: Ws) {
-    let Some(d) = settings::draft(w, ADDING) else { return };
+    save(w);
+}
+
+/// Add and Connect (⌘/Ctrl+Shift+Enter): saves as Add does, then connects as a double click on the row
+/// does. A save that fails connects nothing; a connect that fails leaves the Device saved and says so in its tab.
+pub fn add_and_connect(w: Ws) {
+    if let Some(name) = save(w) {
+        super::open(w, &name);
+    }
+}
+
+/// The save both buttons share: the saved Device's name, or `None` with the reason on the dialog's foot.
+fn save(w: Ws) -> Option<String> {
+    let d = settings::draft(w, ADDING)?;
     let from = w.dev.adding.with_untracked(|a| a.as_ref().and_then(|a| a.from.clone()));
     match super::cmds::save_device_from(w, ADDING, &d, false, from.as_deref()) {
         Ok(()) => {
@@ -84,8 +97,12 @@ pub fn add(w: Ws) {
                 })
             });
             w.say(format!("Added {name}"));
+            Some(name)
         }
-        Err(e) => w.dev.form_error.set(Some((ADDING.to_string(), e))),
+        Err(e) => {
+            w.dev.form_error.set(Some((ADDING.to_string(), e)));
+            None
+        }
     }
 }
 
@@ -95,6 +112,7 @@ pub fn overlay(w: Ws) -> impl IntoElement {
         let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
         on_key_with("escape", always, move |_| cancel(w));
         on_key_with("mod+enter", always, move |_| add(w));
+        on_key_with("mod+shift+enter", always, move |_| add_and_connect(w));
         view()
             .absolute()
             .top(px(0.0))
@@ -149,6 +167,7 @@ fn card(w: Ws) -> View {
                 .border_color(rgb(pal::LINE.get()))
                 .child(view().flex_1().min_w(px(0.0)).child(settings::error_line(w, ADDING, "add-dialog-error")))
                 .child(super::tab::button("Cancel", "add-dialog-cancel", false, move || cancel(w)))
+                .child(super::tab::button("Add and Connect", "add-dialog-add-connect", false, move || add_and_connect(w)))
                 .child(super::tab::button("Add", "add-dialog-add", true, move || add(w))),
         )
 }

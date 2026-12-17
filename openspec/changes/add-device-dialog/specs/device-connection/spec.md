@@ -7,6 +7,8 @@ Dialog SHALL mở với SSH được chọn và Name để trống; "Connect wit
 
 Dialog SHALL NOT ghi gì vào danh sách Device, `servers.json` hay `devices.json` cho tới khi bấm Add. Add SHALL kiểm tra và lưu Device, đóng dialog, báo "Added <tên>", và SHALL NOT mở tab hay kết nối. Dòng của Device mới trong dock Devices SHALL được làm nổi bằng màu nhấn trong khoảng 1,5 giây rồi trở lại như các dòng khác, nó SHALL hiện trong dock (bộ lọc đang che nó SHALL được xoá), và việc làm nổi SHALL NOT mở tab của Device. Nếu không lưu được, dialog SHALL ở lại và ghi lý do (ví dụ "Enter an address", "Enter a user", "A Device is already called …") ở một dòng ngay trên chân, cạnh nút Add; sửa bất kỳ trường nào SHALL xoá dòng đó. Nút Add SHALL luôn bấm được.
 
+Chân SHALL có thêm nút phụ "Add and Connect" (giữa Cancel và Add; Add vẫn là nút chính). Add and Connect SHALL lưu đúng như Add (cùng kiểm tra, cùng dòng lỗi, cùng việc làm nổi dòng và xoá bộ lọc), rồi kết nối như khi bấm đúp dòng của Device: mở tab của Device và kết nối (SSH: Shell; ADB: Logcat; Browser: các tab của nó). Lưu không được thì dialog ở lại và không kết nối gì; lưu được mà kết nối hỏng thì Device vẫn được lưu và lỗi hiện trong tab của nó. Phím tắt của nó là ⌘ hoặc Ctrl + Shift + Enter.
+
 Esc và Cancel SHALL đóng dialog và bỏ mọi thứ đã nhập. Bấm vào lớp phủ SHALL đóng dialog chỉ khi form còn nguyên như lúc mở; đã sửa gì thì bấm lớp phủ không làm gì. Enter trong ô một dòng và ⌘ hoặc Ctrl + Enter SHALL là Add; trong ô Variables Enter xuống dòng. Con trỏ ban đầu SHALL ở ô Name. Mở Add Device khi dialog đang mở SHALL giữ dialog như đang có, không đặt lại form. Mở dialog SHALL đóng Open picker và Command Palette nếu đang mở.
 
 Lệnh `devices.add` kèm `name` (agent hoặc script) SHALL vẫn lưu ngay không qua dialog. Dòng mô tả dưới Add Device ở trang mở đầu và ở menu ▾ SHALL ghi "SSH, ADB or Browser".
@@ -20,6 +22,14 @@ Lỗi lưu của Device Settings trong tab Device SHALL hiện cùng một dòng
 #### Scenario: Add thành công
 - **WHEN** người dùng điền Name "lab-1", Host "10.0.0.5", User "pi" rồi bấm Add
 - **THEN** dialog đóng, dock có dòng "lab-1" được làm nổi bằng màu nhấn, status báo "Added lab-1", không có tab nào mở và "lab-1" chưa kết nối
+
+#### Scenario: Add and Connect
+- **WHEN** người dùng điền Name "lab-4", Host "10.0.0.9", User "pi" rồi bấm Add and Connect (hoặc ⌘ Shift Enter)
+- **THEN** dialog đóng, "lab-4" được lưu như khi bấm Add, tab của "lab-4" mở với Shell và Device kết nối
+
+#### Scenario: Add and Connect không lưu được
+- **WHEN** form chưa hợp lệ và người dùng bấm Add and Connect
+- **THEN** dialog ở lại với dòng lý do trên chân, không có Device nào được lưu và không có tab nào mở
 
 #### Scenario: Dòng mới hết nổi
 - **WHEN** "lab-1" vừa được Add và đã qua 1,5 giây
