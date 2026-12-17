@@ -397,7 +397,7 @@ impl Remote for AdbRemote {
             if i > 0 {
                 std::thread::sleep(MDNS_WAIT);
             }
-            if let Ok(services) = program::mdns_services(&prog) {
+            if let Ok(services) = self.rt.block_on(adb::transport::mdns_services(&self.server)) {
                 connect = program::connect_endpoint(&services, host);
                 if connect.is_some() {
                     break;

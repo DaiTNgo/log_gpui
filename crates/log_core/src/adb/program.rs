@@ -225,15 +225,8 @@ pub fn pair(program: &Program, addr: &str, code: &str) -> Result<String, String>
     }
 }
 
-/// `adb mdns services`: what the server found by mDNS, one service per line
-/// (`adb-R58N-xxxx  _adb-tls-connect._tcp  192.168.1.23:41234`).
-pub fn mdns_services(program: &Program) -> Result<String, String> {
-    let (out, err, ok) = output(&program.path, &["mdns", "services"])?;
-    if ok { Ok(out) } else { Err(err.trim().to_string()) }
-}
-
 /// The address and port to `adb connect` to the device at `host`, from the output of
-/// [`mdns_services`]: the `_adb-tls-connect` service on that host. A host that
+/// [`super::transport::mdns_services`]: the `_adb-tls-connect` service on that host. A host that
 /// advertises it twice gives the last one. None: not advertised (yet).
 pub fn connect_endpoint(services: &str, host: &str) -> Option<(String, u16)> {
     let host = host.trim().trim_matches(['[', ']']);

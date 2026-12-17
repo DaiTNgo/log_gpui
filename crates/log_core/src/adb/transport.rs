@@ -81,6 +81,12 @@ pub async fn connect_wifi(server: &AdbServer, addr: &str) -> Result<String, Stri
     }
 }
 
+/// `host:mdns:services`: what the adb server found by mDNS, one service a line
+/// (`adb-R58N-xxxx  _adb-tls-connect._tcp  192.168.1.23:41234`); empty while it found none.
+pub async fn mdns_services(server: &AdbServer) -> Result<String, String> {
+    server.query("host:mdns:services").await.map_err(|e| e.to_string())
+}
+
 /// Words for a state that is waited out (the device may become ready).
 pub fn waiting_words(state: &DeviceState) -> Option<&'static str> {
     match state {

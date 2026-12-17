@@ -74,7 +74,7 @@ pub struct Pipe {
 pub struct Paired {
     /// "Paired with 192.168.1.23".
     pub said: String,
-    /// The address and port to connect to, found by mDNS (`adb mdns services`) once paired;
+    /// The address and port to connect to, found by mDNS (the server's `host:mdns:services`) once paired;
     /// None: the device did not advertise it in time.
     pub connect: Option<(String, u16)>,
 }

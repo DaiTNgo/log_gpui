@@ -214,6 +214,14 @@ async fn wifi_connect_that_needs_pairing() {
     assert!(transport::needs_pairing(&err));
 }
 
+#[tokio::test]
+async fn mdns_services_give_the_connect_port_of_a_paired_host() {
+    let lines = "adb-R58N-abc\t_adb-tls-pairing._tcp\t192.168.1.23:37000\nadb-R58N-abc\t_adb-tls-connect._tcp\t192.168.1.23:41234\n";
+    let server = fake(vec![vec![(Expect::Service("host:mdns:services"), okay_block(lines))]]).await;
+    let services = transport::mdns_services(&server).await.unwrap();
+    assert_eq!(log_core::adb::program::connect_endpoint(&services, "192.168.1.23"), Some(("192.168.1.23".to_string(), 41234)));
+}
+
 // ---------------------------------------------------------------------------
 // A Remote Command over ADB (AdbCommandSource)
 // ---------------------------------------------------------------------------
