@@ -310,17 +310,17 @@ fn add_device_dialog() {
     app.press("id:add-dialog-add-connect").unwrap();
     until(&mut app, "the reason", |a| has_part(a, "A Device needs a name"));
     assert!(shows(&app, "id:add-dialog-add") && !shows(&app, "id:dev-shell") && !shows(&app, "id:dev-settings"), "a failed save opens no tab: {:?}", texts(&app));
-    assert!(saved("lab-4").is_none());
+    assert!(saved("lab-ac").is_none());
 
     // ---- Add and Connect saves as Add does, then opens the Device's tab and connects (Shell for SSH).
-    app.type_text("id:set-name", "lab-4").unwrap();
+    app.type_text("id:set-name", "lab-ac").unwrap();
     app.type_text("id:set-host", "10.0.0.9").unwrap();
     app.type_text("id:set-user", "pi").unwrap();
     app.press("id:add-dialog-add-connect").unwrap();
-    until(&mut app, "the tab and its Shell", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:tab-page-device-lab-4") && shows(a, "id:dev-shell"));
+    until(&mut app, "the tab and its Shell", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:tab-page-device-lab-ac") && shows(a, "id:dev-shell"));
     until(&mut app, "connected", |a| has_part(a, "Connected"));
-    assert!(shows(&app, "id:dev-lab-4"), "the row is in the dock");
-    let d = saved("lab-4").expect("saved");
+    assert!(shows(&app, "id:dev-lab-ac"), "the row is in the dock");
+    let d = saved("lab-ac").expect("saved");
     assert_eq!((d.kind, d.host.as_str(), d.user.as_str(), d.port), (Kind::Ssh, "10.0.0.9", "pi", 22));
 
     // ---- ⌘⇧Enter is Add and Connect.
@@ -352,7 +352,7 @@ fn add_device_dialog() {
     app.clear("id:set-host").unwrap();
     app.type_text("id:set-host", "dba@db.internal:2022").unwrap();
     assert_eq!(text_of(&app, "id:set-host"), "dba@db.internal:2022", "typing does not split");
-    app.press("id:set-user").unwrap();
+    app.type_text("id:set-user", "").unwrap(); // focus moves to User: Host loses it
     until(&mut app, "the typed address split on leaving", |a| text_of(a, "id:set-user") == "dba" && text_of(a, "id:set-port") == "2022");
     assert_eq!(text_of(&app, "id:set-host"), "db.internal");
 
