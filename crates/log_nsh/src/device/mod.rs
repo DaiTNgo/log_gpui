@@ -218,9 +218,23 @@ impl Device {
         self.kind = kind;
     }
 
-    /// ADB: its default app (the Device Variable `package`), empty for none.
+    /// ADB: its default app (the Device Variable `package`) as written,
+    /// empty for none. It may name several apps (`com.a, com.b`): see
+    /// [`Device::apps`].
     pub fn app(&self) -> &str {
         self.var(APP_VAR).map(str::trim).unwrap_or("")
+    }
+
+    /// ADB: its default apps, the Device Variable `package` read as a list
+    /// (separated by commas or spaces); empty for none.
+    pub fn apps(&self) -> Vec<String> {
+        adb::parse_packages(self.app())
+    }
+
+    /// ADB: the app the Android commands' `{package}` stands for: the first
+    /// of its default apps, or None.
+    pub fn first_app(&self) -> Option<String> {
+        self.apps().into_iter().next()
     }
 
     /// Sets its default app (empty: none), as the Device Variable `package`.
@@ -234,7 +248,7 @@ impl Device {
 
     /// ADB: the Logcat it reads when nothing else is chosen: its buffers and default app.
     pub fn logcat(&self) -> LogcatSpec {
-        LogcatSpec { buffers: self.logcat_buffers.clone(), package: self.app().to_string() }
+        LogcatSpec { buffers: self.logcat_buffers.clone(), packages: self.apps() }
     }
 
     /// Where it is reached, as the status bar writes it.
@@ -482,11 +496,22 @@ mod tests {
         let mut d = Device::new("pixel-7", Kind::Adb);
         d.variables = e.variables;
         assert_eq!(d.app(), "com.example.shop");
-        assert_eq!(d.logcat(), LogcatSpec { buffers: vec![], package: "com.example.shop".into() });
+        assert_eq!(d.logcat(), LogcatSpec { buffers: vec![], packages: vec!["com.example.shop".into()] });
         d.set_app(" com.example.other ");
         assert_eq!(d.var(APP_VAR), Some("com.example.other"));
         d.set_app("");
         assert_eq!(d.var(APP_VAR), None);
+    }
+
+    #[test]
+    fn the_package_variable_may_hold_several_apps() {
+        let mut d = Device::new("pixel-7", Kind::Adb);
+        assert!(d.apps().is_empty() && d.first_app().is_none());
+        d.set_app(" com.a, com.b  com.c ");
+        assert_eq!(d.apps(), vec!["com.a", "com.b", "com.c"]);
+        assert_eq!(d.first_app().as_deref(), Some("com.a"));
+        assert_eq!(d.logcat().packages, vec!["com.a", "com.b", "com.c"]);
+        assert_eq!(d.logcat().name("pixel-7"), "pixel-7:logcat · com.a +2");
     }
 
     #[test]

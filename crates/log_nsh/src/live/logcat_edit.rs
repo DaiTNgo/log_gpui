@@ -48,12 +48,13 @@ fn ticked(buffers: &[String]) -> Vec<String> {
     if buffers.is_empty() { crate::device::adb::DEFAULT_BUFFERS.iter().map(|s| s.to_string()).collect() } else { buffers.to_vec() }
 }
 
-/// What is typed, as a Logcat: buffers in their usual order (the defaults kept as none).
+/// What is typed, as a Logcat: buffers in their usual order (the defaults kept as none)
+/// and the apps (`com.a, com.b`, separated by commas or spaces) as a list.
 pub fn spec_of(buffers: &[String], app: &str) -> LogcatSpec {
     use crate::devices::adb_tab::BUFFERS;
     let ordered: Vec<String> = BUFFERS.iter().filter(|b| buffers.iter().any(|x| x == *b)).map(|s| s.to_string()).collect();
     let defaults = ticked(&[]);
-    LogcatSpec { buffers: if ordered == defaults { Vec::new() } else { ordered }, package: app.trim().to_string() }
+    LogcatSpec { buffers: if ordered == defaults { Vec::new() } else { ordered }, packages: crate::device::adb::parse_packages(app) }
 }
 
 /// Edit… on the Logcat `ix` of the Live Log Space `id`.
@@ -62,7 +63,7 @@ pub fn edit(w: Ws, id: u64, ix: usize) {
     let Follow::Logcat(was) = what else { return };
     let e = w.live.logcat_edit;
     e.buffers.set(ticked(&was.buffers));
-    e.app.set(was.package.clone());
+    e.app.set(crate::device::adb::packages_text(&was.packages));
     e.error.set(None);
     e.editing.set(Some(Editing { id, ix, device, was }));
 }
@@ -81,7 +82,7 @@ fn save(w: Ws) {
     }
     let Some(d) = w.dev.get(&ed.device) else { return e.error.set(Some(format!("No Device called {}", ed.device))) };
     let window = super::limits(w).window;
-    // The app's uid is looked up on the device: off the UI thread.
+    // The Device is reached for the Replace: off the UI thread.
     w.root.run(|| {
         spawn(async move {
             let spec = new.clone();
@@ -105,13 +106,14 @@ pub fn apply(w: Ws, ed: &Editing, new: LogcatSpec, cmd: log_core::live::SourceCo
         let f = ls.files.iter_mut().find(|f| f.device == ed.device && f.what == old)?;
         f.send(cmd);
         f.what = what.clone();
+        f.processes.clear();
         Some(())
     })
     .flatten();
     if done.is_none() {
         return Err(format!("The Logcat of {} is no longer in {}", ed.device, w.name_of(ed.id).unwrap_or_default()));
     }
-    let spec = SourceSpec::Logcat { device: ed.device.clone(), buffers: new.buffers.clone(), package: new.package.clone() };
+    let spec = SourceSpec::Logcat { device: ed.device.clone(), buffers: new.buffers.clone(), packages: new.apps() };
     w.spaces.update(|v| {
         if let Some(e) = v.iter_mut().find(|e| e.id == ed.id) {
             match e.sources.iter().position(|s| super::is_source_of(s, &ed.device, &old)) {
@@ -173,7 +175,7 @@ pub fn overlay(w: Ws) -> impl IntoElement {
             }
             let same = spec_of(&e.buffers.get(), &e.app.get()) == was;
             view().child(
-                ui(if same { "Change the buffers or the app to save".to_string() } else { "The lines read so far stay; a Break shows where the new Logcat starts".to_string() })
+                ui(if same { "Change the buffers or the apps to save".to_string() } else { "The lines read so far stay; a Break shows where the new Logcat starts".to_string() })
                     .text_size(px(font::MONO))
                     .text_color(rgb(if same { pal::FAINT.get() } else { pal::FG2.get() }))
                     .test_id("logcat-edit-note"),
@@ -222,8 +224,17 @@ mod tests {
     #[test]
     fn the_defaults_are_kept_as_none_and_buffers_in_their_order() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(spec_of(&s(&["crash", "main", "system"]), " com.x "), LogcatSpec { buffers: Vec::new(), package: "com.x".into() });
+        assert_eq!(spec_of(&s(&["crash", "main", "system"]), " com.x "), LogcatSpec { buffers: Vec::new(), packages: vec!["com.x".into()] });
         assert_eq!(spec_of(&s(&["events", "main"]), "").buffers, s(&["main", "events"]));
         assert_eq!(ticked(&[]), s(&["main", "system", "crash"]));
+    }
+
+    #[test]
+    fn the_apps_typed_are_a_list_and_none_is_every_app() {
+        assert_eq!(spec_of(&[], "com.a, com.b  com.c,").packages, vec!["com.a", "com.b", "com.c"]);
+        assert!(spec_of(&[], " , ").packages.is_empty());
+        // The same list in another writing is not a change.
+        assert_eq!(spec_of(&[], "com.a com.b"), spec_of(&[], "com.a,com.b"));
+        assert_ne!(spec_of(&[], "com.a"), spec_of(&[], "com.a, com.b"));
     }
 }

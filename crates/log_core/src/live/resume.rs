@@ -358,7 +358,7 @@ mod tests {
     }
 
     fn logcat_preset() -> PresetFields {
-        PresetFields::Logcat { buffers: "main,system,crash".into(), uid: None, lines: 100 }
+        PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 100 }
     }
 
     #[test]
@@ -374,7 +374,7 @@ mod tests {
         let last = lines.iter().rev().find_map(|l| parse_logcat(l)).unwrap();
         let cmd = rp.command().unwrap();
         let since = format!("{}.{:03}", last.epoch_seconds(), last.nanos.rem_euclid(1_000_000_000) / 1_000_000);
-        assert_eq!(cmd, format!("logcat -v threadtime -v year -v zone -b main,system,crash -T {since}"));
+        assert_eq!(cmd, format!("logcat -v threadtime -v year -v zone -v uid -b main,system,crash -T {since}"));
         // logcat sends the lines of that millisecond again: they are dropped,
         // a newer one is kept.
         rp.begin_resume();
@@ -393,6 +393,16 @@ mod tests {
         assert_eq!(t.nanos, utc.nanos);
         assert_eq!(t.seconds_of_day, 8 * 3600 + 36 * 60 + 7);
         assert!(parse_logcat("12-17 08:36:07.701  1251  1918 I X: no year").is_none());
+    }
+
+    #[test]
+    fn logcat_time_does_not_depend_on_the_uid_column() {
+        // The source cuts the `-v uid` column out before a line is stored, so
+        // resuming sees the `-v threadtime` shape; the time is the first three
+        // tokens in both.
+        let stored = parse_logcat("2026-12-18 00:01:06.205 +0700  5019  5019 I tag: x").unwrap();
+        let raw = parse_logcat("2026-12-18 00:01:06.205 +0700 10145  5019  5019 I tag: x").unwrap();
+        assert_eq!(stored, raw);
     }
 
     #[test]

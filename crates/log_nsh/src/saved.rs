@@ -74,14 +74,30 @@ pub enum SourceSpec {
     /// matches is read as a Browser Console source, those opened later too.
     UrlPattern { device: String, pattern: String },
     /// The Logcat of an ADB Device (openspec adb-logcat): its buffers (empty:
-    /// main, system, crash) and app (empty: every app).
+    /// main, system, crash) and apps (empty: every app). A file written when
+    /// a Logcat had one app has `package` (a string, maybe empty): it reads
+    /// as a list of that one.
     Logcat {
         device: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         buffers: Vec<String>,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        package: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty", alias = "package", deserialize_with = "one_or_many")]
+        packages: Vec<String>,
     },
+}
+
+/// A list of strings, or one string (the older `package`: empty is none).
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::One(p) => Some(p.trim().to_string()).filter(|p| !p.is_empty()).into_iter().collect(),
+        OneOrMany::Many(v) => v,
+    })
 }
 
 impl SourceSpec {
@@ -201,7 +217,7 @@ impl SourceSpec {
             SourceSpec::LiveGlob { device, dir, pattern, .. } => format!("{device}:{dir}{pattern}"),
             SourceSpec::BrowserTab { device, url, .. } => format!("{device} › {}", crate::device::browser_url::host_path(url)),
             SourceSpec::UrlPattern { device, pattern } => format!("{device} › {}", crate::device::browser_url::pattern_text(pattern)),
-            SourceSpec::Logcat { device, buffers, package } => crate::device::LogcatSpec { buffers: buffers.clone(), package: package.clone() }.name(device),
+            SourceSpec::Logcat { device, buffers, packages } => crate::device::LogcatSpec { buffers: buffers.clone(), packages: packages.clone() }.name(device),
         }
     }
 }
@@ -1066,9 +1082,28 @@ mod tests {
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(Vec::new()) },
             SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: "http://localhost:3000/checkout#pay".into() },
             SourceSpec::UrlPattern { device: "chrome-dev".into(), pattern: "localhost:3000/*".into() },
+            SourceSpec::Logcat { device: "pixel-7".into(), buffers: vec!["main".into()], packages: vec!["com.a".into(), "com.b".into()] },
+            SourceSpec::Logcat { device: "pixel-7".into(), buffers: Vec::new(), packages: Vec::new() },
         ] {
             round_trip(&s);
         }
+    }
+
+    #[test]
+    fn an_older_logcat_with_one_package_reads_as_a_list() {
+        let one: SourceSpec = serde_json::from_str(r#"{"Logcat":{"device":"pixel-7","buffers":["main"],"package":"com.example.shop"}}"#).unwrap();
+        assert_eq!(one, SourceSpec::Logcat { device: "pixel-7".into(), buffers: vec!["main".into()], packages: vec!["com.example.shop".into()] });
+        assert_eq!(one.label(), "pixel-7:logcat · com.example.shop");
+        // An empty package was every app; none at all too.
+        let empty: SourceSpec = serde_json::from_str(r#"{"Logcat":{"device":"pixel-7","package":""}}"#).unwrap();
+        assert_eq!(empty, SourceSpec::Logcat { device: "pixel-7".into(), buffers: Vec::new(), packages: Vec::new() });
+        let none: SourceSpec = serde_json::from_str(r#"{"Logcat":{"device":"pixel-7"}}"#).unwrap();
+        assert_eq!(none, empty);
+        // The new file writes `packages`, and a file of several reads.
+        let many = SourceSpec::Logcat { device: "pixel-7".into(), buffers: Vec::new(), packages: vec!["com.a".into(), "com.b".into()] };
+        let json = serde_json::to_string(&many).unwrap();
+        assert!(json.contains("\"packages\":[\"com.a\",\"com.b\"]") && !json.contains("\"package\""), "{json}");
+        assert_eq!(many.label(), "pixel-7:logcat · com.a +1");
     }
 
     #[test]

@@ -98,8 +98,8 @@ pub fn target_of(d: &Device) -> Target {
 pub struct LogcatSpec {
     /// `main`, `system`, `crash`…; empty: those three.
     pub buffers: Vec<String>,
-    /// One app (`com.example.shop`); empty: every app.
-    pub package: String,
+    /// The apps (`com.example.shop`, …); empty: every app.
+    pub packages: Vec<String>,
 }
 
 /// The buffers a Logcat reads when none are chosen.
@@ -113,10 +113,50 @@ impl LogcatSpec {
     }
 
     /// Its name in Sources and tabs: `pixel-7:logcat`, with the app
-    /// (`pixel-7:logcat · com.example.shop`).
+    /// (`pixel-7:logcat · com.example.shop`), with the first of several and
+    /// how many more (`pixel-7:logcat · com.example.shop +2`).
     pub fn name(&self, device: &str) -> String {
-        if self.package.trim().is_empty() { format!("{device}:logcat") } else { format!("{device}:logcat · {}", self.package.trim()) }
+        let all = self.apps();
+        match all.as_slice() {
+            [] => format!("{device}:logcat"),
+            [one] => format!("{device}:logcat · {one}"),
+            [first, rest @ ..] => format!("{device}:logcat · {first} +{}", rest.len()),
+        }
     }
+
+    /// The apps without blanks and repeats.
+    pub fn apps(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for p in self.packages.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+            if !out.iter().any(|o| o == p) {
+                out.push(p.to_string());
+            }
+        }
+        out
+    }
+
+    /// Its tooltip: every app, one per line (empty: every app of the device).
+    pub fn tooltip(&self, device: &str) -> String {
+        let all = self.apps();
+        if all.is_empty() { format!("{device}: every app") } else { format!("{device}: {}", all.join("\n")) }
+    }
+}
+
+/// The apps in a text typed or stored as one: separated by commas, spaces or
+/// line breaks (`com.a, com.b`); no blanks, no repeats.
+pub fn parse_packages(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).map(str::trim).filter(|p| !p.is_empty()) {
+        if !out.iter().any(|o| o == p) {
+            out.push(p.to_string());
+        }
+    }
+    out
+}
+
+/// The apps as the one text a field shows: `com.a, com.b`.
+pub fn packages_text(packages: &[String]) -> String {
+    packages.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ")
 }
 
 impl Remote for AdbRemote {
@@ -234,17 +274,17 @@ impl Remote for AdbRemote {
             name: String::new(),
             window,
             previous: Vec::new(),
-            package: None,
+            packages: Vec::new(),
         };
         Ok(match what {
             Follow::Command(command) => adb::AdbCommandSource { command: command.clone(), name: format!("{}$ {command}", d.name), ..base }.spawn(),
-            // The app's uid is looked up by the source itself, on the device,
-            // before its first Run: nothing here waits for the device.
+            // The source finds the apps' processes itself, on the device (and
+            // fails a missing package), before its first Run: nothing here
+            // waits for the device.
             Follow::Logcat(spec) => {
-                let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), uid: None, lines: window.min(u32::MAX as usize) as u32 };
+                let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), lines: window.min(u32::MAX as usize) as u32 };
                 let command = preset.first_command().unwrap_or_default();
-                let package = Some(spec.package.trim().to_string()).filter(|p| !p.is_empty());
-                adb::AdbCommandSource { command, preset: Some(preset), restart_on_exit: true, name: spec.name(&d.name), package, ..base }.spawn()
+                adb::AdbCommandSource { command, preset: Some(preset), restart_on_exit: true, name: spec.name(&d.name), packages: spec.apps(), ..base }.spawn()
             }
             Follow::File(_) => return Err(format!("{}: {FILES_LATER}", d.name)),
             Follow::Tab(_) | Follow::UrlPattern(_) => return Err(format!("{} is not a browser: a tab's console is read from a Device Browser", d.name)),
@@ -322,15 +362,10 @@ impl Remote for AdbRemote {
     }
 
     fn logcat_replace(&self, d: &Device, spec: &LogcatSpec, window: usize) -> Result<log_core::live::SourceCommand, String> {
-        let s = self.session(d)?;
-        let package = spec.package.trim().to_string();
-        let uid = if package.is_empty() {
-            None
-        } else {
-            let uid = self.rt.block_on(adb::packages::uid(&s.server, &s.serial, &package, s.v2)).map_err(|e| e.to_string())?;
-            Some(uid.ok_or_else(|| format!("{package} is not installed on {}", d.name))?)
-        };
-        Ok(replace_with(d, spec, uid, window))
+        // The source works out the apps' processes itself; a missing package
+        // fails there ("<pkg> is not installed on <device>").
+        self.session(d)?;
+        Ok(replace_with(d, spec, window))
     }
 
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
@@ -339,14 +374,14 @@ impl Remote for AdbRemote {
     }
 }
 
-/// The Replace that tells a followed Logcat of `d` to read `spec` (its app's
-/// `uid`) from now on.
-pub fn replace_with(d: &Device, spec: &LogcatSpec, uid: Option<u32>, window: usize) -> log_core::live::SourceCommand {
-    let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), uid, lines: window.min(u32::MAX as usize) as u32 };
+/// The Replace that tells a followed Logcat of `d` to read `spec` (its apps)
+/// from now on.
+pub fn replace_with(d: &Device, spec: &LogcatSpec, window: usize) -> log_core::live::SourceCommand {
+    let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), lines: window.min(u32::MAX as usize) as u32 };
     let command = preset.first_command().unwrap_or_default();
     log_core::live::SourceCommand::Replace {
         server_id: d.name.clone(),
-        target: log_core::workspace::RemoteTarget::Command { command, preset: Some(preset), restart_on_exit: true },
+        target: log_core::workspace::RemoteTarget::Command { command, preset: Some(preset), restart_on_exit: true, packages: spec.apps() },
         name: spec.name(&d.name),
     }
 }
@@ -387,8 +422,27 @@ mod tests {
         let s = LogcatSpec::default();
         assert_eq!(s.buffers_arg(), "main,system,crash");
         assert_eq!(s.name("pixel-7"), "pixel-7:logcat");
-        let s = LogcatSpec { buffers: vec!["main".into(), " events ".into(), String::new()], package: "com.example.shop".into() };
+        let s = LogcatSpec { buffers: vec!["main".into(), " events ".into(), String::new()], packages: vec!["com.example.shop".into()] };
         assert_eq!(s.buffers_arg(), "main,events");
         assert_eq!(s.name("pixel-7"), "pixel-7:logcat · com.example.shop");
+    }
+
+    #[test]
+    fn logcat_spec_name_of_several_apps_is_the_first_and_how_many_more() {
+        let s = LogcatSpec { buffers: vec![], packages: vec![" com.a ".into(), "com.b".into(), String::new(), "com.c".into(), "com.b".into()] };
+        assert_eq!(s.apps(), vec!["com.a", "com.b", "com.c"]);
+        assert_eq!(s.name("pixel-7"), "pixel-7:logcat · com.a +2");
+        assert_eq!(s.tooltip("pixel-7"), "pixel-7: com.a\ncom.b\ncom.c");
+        let none = LogcatSpec { buffers: vec![], packages: vec!["  ".into()] };
+        assert_eq!(none.name("pixel-7"), "pixel-7:logcat");
+        assert_eq!(none.tooltip("pixel-7"), "pixel-7: every app");
+    }
+
+    #[test]
+    fn apps_are_parsed_from_commas_spaces_and_lines() {
+        assert_eq!(parse_packages("com.a, com.b  com.c\ncom.a;com.d"), vec!["com.a", "com.b", "com.c", "com.d"]);
+        assert!(parse_packages("  , ").is_empty());
+        assert_eq!(parse_packages("com.a"), vec!["com.a"]);
+        assert_eq!(packages_text(&["com.a".to_string(), " ".to_string(), "com.b".to_string()]), "com.a, com.b");
     }
 }

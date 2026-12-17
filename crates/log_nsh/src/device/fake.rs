@@ -284,6 +284,16 @@ impl FakeRemote {
         self.send(path, SourceEvent::Append { lines, bytes, streams: None, arrival_ms: None });
     }
 
+    /// The running processes of the Logcat `path` (`"logcat"`) now: `(pid,
+    /// full process name)`, as the real source says them
+    /// (`SourceEvent::Processes`, sorted by pid). Call it again to change them
+    /// (a process starts or dies).
+    pub fn processes(&self, path: &str, list: Vec<(u32, &str)>) {
+        let mut list: Vec<(u32, String)> = list.into_iter().map(|(pid, name)| (pid, name.to_string())).collect();
+        list.sort();
+        self.send(path, SourceEvent::Processes(list));
+    }
+
     /// The connection of the sources that follow `path` drops: they reconnect.
     pub fn lose(&self, path: &str) {
         self.send(path, SourceEvent::Break { kind: BreakKind::Disconnected });
@@ -610,7 +620,7 @@ impl Remote for FakeRemote {
 
     fn logcat_replace(&self, d: &Device, spec: &LogcatSpec, window: usize) -> Result<SourceCommand, String> {
         self.adb.replaced.lock().unwrap().push(spec.clone());
-        Ok(super::adb::replace_with(d, spec, None, window))
+        Ok(super::adb::replace_with(d, spec, window))
     }
 
     fn connect(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) {

@@ -18,7 +18,7 @@ use std::collections::HashMap;
 pub struct AndroidState {
     /// What adb sees (None: not asked yet; Err: no server and no program).
     pub found: Signal<Option<Result<Vec<Found>, String>>>,
-    /// The App typed on each row, by serial.
+    /// The App typed on each row (several, separated by commas), by serial.
     pub apps: Signal<HashMap<String, String>>,
     /// A Logcat waiting for its Device to connect: (Device, Logcat, into).
     pub waiting: Signal<Option<(String, LogcatSpec, Option<u64>)>>,
@@ -99,7 +99,7 @@ pub fn follow_logcat(w: Ws, f: &Found) {
     };
     let Some(d) = w.dev.get(&name) else { return };
     let app = w.live.android.apps.with_untracked(|m| m.get(&f.serial).cloned()).unwrap_or_else(|| d.app().to_string());
-    let spec = LogcatSpec { buffers: d.logcat_buffers.clone(), package: app.trim().to_string() };
+    let spec = LogcatSpec { buffers: d.logcat_buffers.clone(), packages: crate::device::adb::parse_packages(&app) };
     let into = w.pk.into.get_untracked().filter(|id| crate::live::spaces(w).iter().any(|(i, _)| i == id));
     if w.dev.rt_of(&name).conn == Conn::On {
         crate::live::follow(w, &name, vec![Follow::Logcat(spec)], into, None);

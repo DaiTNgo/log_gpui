@@ -64,6 +64,10 @@ pub(crate) trait CommandSession {
     fn is_closed(&self) -> bool;
     /// The place's name, for "may still be running on <place>".
     fn place_name(&self) -> String;
+    /// What the next Run is: the Command Preset it is written from and the
+    /// apps a Logcat keeps (ADB). Called before each Run; nothing to do for
+    /// SSH.
+    fn use_apps(&self, _preset: Option<&PresetFields>, _packages: &[String]) {}
 }
 
 /// One Run of a command.
@@ -72,6 +76,13 @@ pub(crate) trait CommandRun {
     async fn next(&mut self) -> Option<ExecEvent>;
     /// End the Run; `false` when it may still be running.
     async fn terminate(self) -> bool;
+    /// The processes of the apps a Logcat keeps, when they are new or have
+    /// changed (all of them, on the first call of a Run that filters): sent to
+    /// the app as `SourceEvent::Processes`. `None` for a Run that does not
+    /// filter by app.
+    fn processes(&mut self) -> Option<Vec<(u32, String)>> {
+        None
+    }
 }
 
 impl CommandSession for RemoteSession {
@@ -110,6 +121,8 @@ pub(crate) struct CommandSpec {
     pub(crate) name: String,
     pub(crate) window: usize,
     pub(crate) previous: Vec<(Stream, String)>,
+    /// The apps of a Logcat (ADB); empty: every app.
+    pub(crate) packages: Vec<String>,
 }
 
 impl LineSource for RemoteCommandSource {
@@ -180,6 +193,7 @@ struct Replacement {
     command: String,
     preset: Option<PresetFields>,
     name: String,
+    packages: Vec<String>,
 }
 
 /// What survives a lost connection and the end of a Run.
@@ -188,6 +202,11 @@ struct State {
     server_id: String,
     command: String,
     preset: Option<PresetFields>,
+    /// The apps of a Logcat (ADB); empty: every app.
+    packages: Vec<String>,
+    /// A Run told the app its processes (so an empty list is told when a
+    /// Run stops filtering).
+    listed: bool,
     /// `<server>$ <command>`.
     name: String,
     /// An edit waiting to be applied (when no Run is in the way).
@@ -217,8 +236,8 @@ impl State {
             SourceCommand::Close => return Wake::Closed,
             SourceCommand::Restart => return Wake::Restart,
             SourceCommand::Reconnect => return Wake::Reconnect,
-            SourceCommand::Replace { server_id, target: RemoteTarget::Command { command, preset, .. }, name } => {
-                self.replacement = Some(Replacement { server_id, command, preset, name });
+            SourceCommand::Replace { server_id, target: RemoteTarget::Command { command, preset, packages, .. }, name } => {
+                self.replacement = Some(Replacement { server_id, command, preset, name, packages });
                 return Wake::Replace;
             }
             // A file is never swapped into a command.
@@ -251,6 +270,7 @@ impl State {
         self.server_id = new.server_id;
         self.command = new.command;
         self.preset = new.preset;
+        self.packages = new.packages;
         self.name = new.name;
         self.resume_disabled = false;
         self.next = Plan::Replaced;
@@ -406,6 +426,7 @@ impl RemoteCommandSource {
             name: self.name,
             window: self.window,
             previous: self.previous,
+            packages: Vec::new(),
         };
         run_command(&SshConnector { hub: &self.hub, servers: &self.servers }, spec, events, commands).await;
     }
@@ -421,6 +442,8 @@ where
         server_id: spec.server_id.clone(),
         command: spec.command.clone(),
         preset: spec.preset.clone(),
+        packages: spec.packages.clone(),
+        listed: false,
         name: spec.name.clone(),
         replacement: None,
         next: if spec.previous.is_empty() { Plan::First } else { Plan::Reopened },
@@ -471,6 +494,7 @@ impl Runner {
             }
             let start = self.prepare(plan, st, events);
             events.flush().await;
+            session.use_apps(st.preset.as_ref(), &st.packages);
             let mut stream = match session.exec_stream(&start.command).await {
                 Ok(stream) => stream,
                 Err(_) if session.is_closed() => return Served::Lost,
@@ -480,6 +504,18 @@ impl Runner {
             };
             events.push(SourceEvent::Run { command: start.command.clone() });
             events.push(SourceEvent::Status(SourceStatus::Live));
+            match stream.processes() {
+                Some(list) => {
+                    st.listed = true;
+                    events.push(SourceEvent::Processes(list));
+                }
+                // The Run before listed processes and this one filters no more.
+                None if st.listed => {
+                    st.listed = false;
+                    events.push(SourceEvent::Processes(Vec::new()));
+                }
+                None => {}
+            }
             st.started = true;
             st.next = Plan::AfterDisconnect;
             let started = Instant::now();
@@ -651,6 +687,10 @@ impl Runner {
         };
         st.splitters = [LineSplitter::new(), LineSplitter::new()];
         loop {
+            // The processes of a Logcat's apps, when the last output changed them.
+            if let Some(list) = stream.processes() {
+                events.push(SourceEvent::Processes(list));
+            }
             // Backpressure: what the last output gave is taken by the app
             // before more output is read.
             events.flush().await;

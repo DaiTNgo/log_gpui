@@ -82,6 +82,11 @@ struct Group {
     offset: i64,
     /// Its files: name and `device:path` / `device$ command`.
     files: Vec<(String, String)>,
+    /// The running processes of its Logcats of apps, by the file's name:
+    /// "3 processes: main 4127 · :remote 4190 · :sync 4201".
+    processes: Vec<(String, String)>,
+    /// The tooltip of a Logcat's row, by the file's name: every app, one per line.
+    tips: Vec<(String, String)>,
     /// What to know about its clock (an Android device's): under its row.
     notes: Vec<String>,
 }
@@ -105,6 +110,46 @@ pub fn adb_notes(info: Option<&crate::device::AdbInfo>) -> Vec<String> {
     out
 }
 
+/// Whether Android `release` (`6.0.1`, `16`) is 6 or older: no `-v uid` and
+/// no year in Logcat times. Not read (a word, nothing): not old.
+fn android_6_or_older(release: &str) -> bool {
+    release.split('.').next().and_then(|v| v.trim().parse::<u32>().ok()).is_some_and(|major| major < 7)
+}
+
+/// What Sources says under a device of Android 6 or older that has a Logcat
+/// of apps: its source cannot tell the uid of a line, so it keeps the lines
+/// of the processes it finds in the process list, asked every 2 s.
+pub fn old_android_app_note(info: Option<&crate::device::AdbInfo>, logcat_of_apps: bool) -> Option<String> {
+    let i = info?;
+    (logcat_of_apps && android_6_or_older(&i.android)).then(|| "On this Android version the first lines of a new process of the app may be missed".to_string())
+}
+
+/// The name of process `full` after the package, as Sources lists it: with
+/// one app `main` for the process named as the package and `:remote` for
+/// `<package>:remote`; with several apps (`main` would not say which) the
+/// full name. A name that is not of the apps is shown as it is.
+pub fn short_process_name(full: &str, packages: &[String]) -> String {
+    let [one] = packages else { return full.to_string() };
+    if full == one.as_str() {
+        "main".to_string()
+    } else if let Some(rest) = full.strip_prefix(one.as_str()).filter(|r| r.starts_with(':')) {
+        rest.to_string()
+    } else {
+        full.to_string()
+    }
+}
+
+/// "3 processes: main 4127 · :remote 4190 · :sync 4201" (singular "1 process:
+/// main 4127"); None for no process.
+pub fn processes_text(processes: &[(u32, String)], packages: &[String]) -> Option<String> {
+    if processes.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = processes.iter().map(|(pid, name)| format!("{} {pid}", short_process_name(name, packages))).collect();
+    let n = processes.len();
+    Some(format!("{n} process{}: {}", if n == 1 { "" } else { "es" }, list.join(" · ")))
+}
+
 /// What the panel draws, made from what the Log Space shows: the same
 /// value while only lines come, so the panel is not made again.
 #[derive(Clone, PartialEq, Debug)]
@@ -124,17 +169,24 @@ fn tone_of(s: &SourceStatus) -> u8 {
     }
 }
 
-fn panel_of(id: u64, info: &Info, notes_of: impl Fn(&str) -> Vec<String>) -> Panel {
+fn panel_of(id: u64, info: &Info, notes_of: impl Fn(&str, bool) -> Vec<String>) -> Panel {
     let states = device_states_of(info);
     let mut groups: Vec<Group> = Vec::new();
     for f in &info.files {
         if !groups.iter().any(|g| g.device == f.device) {
             let st = states.iter().find(|(d, _)| *d == f.device).map(|(_, s)| s.clone()).unwrap_or(SourceStatus::Connecting);
             let offset = info.offsets.iter().find(|(d, _)| *d == f.device).map_or(0, |(_, o)| *o);
-            groups.push(Group { device: f.device.clone(), shown: shown_device_here(&f.device), state: st.label(), tone: tone_of(&st), offset, files: Vec::new(), notes: notes_of(&f.device) });
+            let with_apps = info.files.iter().any(|o| o.device == f.device && matches!(&o.what, crate::device::Follow::Logcat(s) if !s.apps().is_empty()));
+            groups.push(Group { device: f.device.clone(), shown: shown_device_here(&f.device), state: st.label(), tone: tone_of(&st), offset, files: Vec::new(), processes: Vec::new(), tips: Vec::new(), notes: notes_of(&f.device, with_apps) });
         }
         if let Some(g) = groups.iter_mut().find(|g| g.device == f.device) {
             g.files.push((f.name.clone(), f.label.clone()));
+            if let crate::device::Follow::Logcat(spec) = &f.what {
+                g.tips.push((f.name.clone(), spec.tooltip(&f.device)));
+                if let Some(text) = processes_text(&f.processes, &spec.apps()) {
+                    g.processes.push((f.name.clone(), text));
+                }
+            }
         }
     }
     Panel { id, raw: info.raw_time, groups }
@@ -142,8 +194,13 @@ fn panel_of(id: u64, info: &Info, notes_of: impl Fn(&str) -> Vec<String>) -> Pan
 
 /// The Log Space shown, as the panel draws it (None: no Live Log Space shows).
 fn shown_panel(w: Ws) -> Option<Panel> {
-    let notes = move |device: &str| match w.dev.get(device) {
-        Some(d) if d.kind == crate::device::Kind::Adb => adb_notes(crate::device::remote().adb_info(&d).as_ref()),
+    let notes = move |device: &str, with_apps: bool| match w.dev.get(device) {
+        Some(d) if d.kind == crate::device::Kind::Adb => {
+            let info = crate::device::remote().adb_info(&d);
+            let mut notes = adb_notes(info.as_ref());
+            notes.extend(old_android_app_note(info.as_ref(), with_apps));
+            notes
+        }
         _ => Vec::new(),
     };
     super::shown(w).map(|(id, _, info)| panel_of(id, &info, notes))
@@ -432,8 +489,9 @@ fn group(w: Ws, id: u64, g: Group, raw: bool) -> View {
     }
     for (name, label) in g.files {
         let (n_box, n_press) = (name.clone(), name.clone());
-        v = v.child(
-            row_btn()
+        let running = g.processes.iter().find(|(f, _)| *f == name).map(|(_, t)| t.clone());
+        let tip_text = g.tips.iter().find(|(f, _)| *f == name).map(|(_, t)| t.clone());
+        let mut row = row_btn()
                 .h(px(size::ROW_H))
                 .px(px(sp::LG))
                 .gap(px(sp::MD))
@@ -446,8 +504,15 @@ fn group(w: Ws, id: u64, g: Group, raw: bool) -> View {
                 })
                 .child(dynamic(move || checkbox(!is_hidden(w, &n_box), size::ICON, pal::ACCENT.get(), ic::CHECK)))
                 .child(mono(name.clone()).flex_none().text_size(px(font::MONO)).text_color(rgb(pal::FG.get())))
-                .child(mono(label).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
-        );
+                .child(mono(label).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())));
+        if let Some(t) = tip_text {
+            row = row.tooltip(crate::start::tip(t));
+        }
+        v = v.child(row);
+        // The processes of a Logcat of apps, under it: they start and die while it is read.
+        if let Some(procs) = running {
+            v = v.child(view().pr(px(sp::LG)).pl(px(sp::LG + size::ICON + sp::MD)).py(px(sp::XXS)).test_id(&format!("live-source-processes-{name}")).child(text(procs).font_family(SANS).text_size(px(font::CAP)).text_color(rgb(pal::HINT.get()))));
+        }
     }
     v
 }
@@ -465,5 +530,53 @@ mod adb_note_tests {
         assert!(adb_notes(Some(&i("16", Some(900)))).is_empty());
         assert_eq!(adb_notes(Some(&i("16", Some(-192_400)))), vec!["This device's clock is 3 min 12 s behind this computer's; the Clock Offset can make up for it".to_string()]);
         assert_eq!(adb_notes(Some(&i("6.0.1", None))), vec!["Logcat times have no year on this device: this year is taken".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod process_text_tests {
+    use super::{old_android_app_note, processes_text, short_process_name};
+    use crate::device::AdbInfo;
+
+    fn pkgs(p: &[&str]) -> Vec<String> {
+        p.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_process_is_named_after_the_package() {
+        let one = pkgs(&["com.example.maps"]);
+        assert_eq!(short_process_name("com.example.maps", &one), "main");
+        assert_eq!(short_process_name("com.example.maps:remote", &one), ":remote");
+        // Another app's process, or a name that only starts like the package: as it is.
+        assert_eq!(short_process_name("com.example.mapsplus", &one), "com.example.mapsplus");
+        assert_eq!(short_process_name("com.other", &one), "com.other");
+        // Several apps: `main` would not say whose.
+        let two = pkgs(&["com.example.maps", "com.example.mail"]);
+        assert_eq!(short_process_name("com.example.maps", &two), "com.example.maps");
+        assert_eq!(short_process_name("com.example.mail:sync", &two), "com.example.mail:sync");
+    }
+
+    #[test]
+    fn the_running_processes_are_listed_with_their_pids() {
+        let one = pkgs(&["com.example.maps"]);
+        let three = vec![(4127, "com.example.maps".to_string()), (4190, "com.example.maps:remote".to_string()), (4201, "com.example.maps:sync".to_string())];
+        assert_eq!(processes_text(&three, &one).as_deref(), Some("3 processes: main 4127 · :remote 4190 · :sync 4201"));
+        assert_eq!(processes_text(&three[..1], &one).as_deref(), Some("1 process: main 4127"));
+        assert_eq!(processes_text(&[], &one), None);
+        let two = pkgs(&["com.example.maps", "com.example.mail"]);
+        let mixed = vec![(4127, "com.example.maps".to_string()), (5100, "com.example.mail:sync".to_string())];
+        assert_eq!(processes_text(&mixed, &two).as_deref(), Some("2 processes: com.example.maps 4127 · com.example.mail:sync 5100"));
+    }
+
+    #[test]
+    fn android_6_and_older_say_the_first_lines_of_a_new_process_may_be_missed() {
+        let i = |android: &str| AdbInfo { android: android.into(), clock_ahead_ms: None, reach: "USB".into(), v2: true };
+        let said = "On this Android version the first lines of a new process of the app may be missed";
+        assert_eq!(old_android_app_note(Some(&i("6.0.1")), true).as_deref(), Some(said));
+        assert_eq!(old_android_app_note(Some(&i("5.1")), true).as_deref(), Some(said));
+        assert_eq!(old_android_app_note(Some(&i("6.0.1")), false), None, "no app, no note");
+        assert_eq!(old_android_app_note(Some(&i("7.0")), true), None);
+        assert_eq!(old_android_app_note(Some(&i("16")), true), None);
+        assert_eq!(old_android_app_note(None, true), None);
     }
 }

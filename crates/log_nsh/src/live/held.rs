@@ -161,6 +161,12 @@ pub struct LiveFile {
     /// A Browser Console tab: where its source says the tab's latest URL, and
     /// the one the Log Space kept as `last_url` ([`BrowserLink`]).
     pub browser: Option<BrowserLink>,
+    /// A Logcat of apps: the running processes of those apps as its source
+    /// last said them (`SourceEvent::Processes`: pid and full process name,
+    /// sorted by pid). Kept for Sources and the `pid` cell's tooltip, never
+    /// written into a line (ADR-0007). Empty for any other source, and while
+    /// the source is lost or ended.
+    pub processes: Vec<(u32, String)>,
 }
 
 /// What a Live file that follows a tab of a Device Browser keeps beside its
@@ -220,6 +226,7 @@ impl LiveFile {
             swapped: false,
             uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             browser: None,
+            processes: Vec::new(),
         }
     }
 
@@ -491,6 +498,7 @@ impl LiveFile {
         self.cleared = None;
         self.earlier = None;
         self.lost = None;
+        self.processes.clear();
         self.pending.clear();
         self.waiting = 0;
     }
@@ -608,7 +616,16 @@ impl LiveFile {
                     }
                     _ => {}
                 }
+                // The processes it listed are no longer known once it has ended.
+                if matches!(s, SourceStatus::Disconnected | SourceStatus::Gone | SourceStatus::Exited(_) | SourceStatus::Error(_)) {
+                    self.processes.clear();
+                }
                 self.status = s;
+                false
+            }
+            // Not rows: Sources and the `pid` cell's tooltip read it (the Info is made again).
+            SourceEvent::Processes(list) => {
+                self.processes = list;
                 false
             }
             SourceEvent::Problem(p) => {
@@ -982,7 +999,7 @@ impl LiveSpace {
                     _ => 1,
                 };
                 // While Paused, lines wait; how the connection is shows at once.
-                let now_too = matches!(ev, SourceEvent::Status(_) | SourceEvent::Problem(_));
+                let now_too = matches!(ev, SourceEvent::Status(_) | SourceEvent::Problem(_) | SourceEvent::Processes(_));
                 if self.paused.is_some() && !now_too {
                     if let SourceEvent::Append { lines, .. } = &ev {
                         f.waiting += lines.len();
