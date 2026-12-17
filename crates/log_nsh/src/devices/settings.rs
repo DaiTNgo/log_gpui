@@ -8,7 +8,7 @@
 
 use super::browser::{self, Note};
 use super::form_index::Nav;
-use crate::device::{Device, Kind, RESERVED_VARS, SignIn, Store, free_name_by, not_kept_text, parse_vars, vars_text};
+use crate::device::{Device, Kind, SignIn, Store, free_name_by, not_kept_text, parse_vars, vars_text};
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::{input, overlay};
@@ -92,19 +92,33 @@ fn port_of(s: &str) -> u16 {
     s.parse().unwrap_or(0)
 }
 
-fn section(title: &str, help: &str) -> View {
+/// A section's heading. It has no grey line under it: a line is added only where it tells the user
+/// something they would otherwise get wrong ([`section_help`]).
+fn section(title: &str) -> View {
     let v = view()
         .gap(px(sp::XXS))
         .pt(px(SECTION_TOP))
         .pb(px(sp::MD))
-        .child(ui(title.to_string()).text_size(px(font::LG)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())))
-        .child(text(help.to_string()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())));
+        .child(ui(title.to_string()).text_size(px(font::LG)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())));
     // The section index scrolls to it by its title.
     super::form_index::anchor(title, v)
 }
 
+/// A section's heading with one grey line of help under it.
+fn section_help(title: &str, help: &str) -> View {
+    section(title).child(text(help.to_string()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())))
+}
+
 /// A labeled text field of the draft.
 fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Device) -> String, set: fn(&mut Device, &str)) -> View {
+    field_hint(w, name, label, id, mono_font, "", get, set)
+}
+
+/// A labeled text field of the draft with `placeholder` (what an empty field stands for, or an
+/// example of what goes in it; empty: none). A Name in the Add Device dialog and an SSH User have
+/// placeholders of their own.
+#[allow(clippy::too_many_arguments)]
+fn field_hint(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, placeholder: &str, get: fn(&Device) -> String, set: fn(&mut Device, &str)) -> View {
     let n = name.to_string();
     let value = signal(draft(w, name).map(|d| get(&d)).unwrap_or_default());
     // The form body does not run again per keystroke, so the field follows
@@ -156,6 +170,9 @@ fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Dev
             }
         })
         .test_id(id);
+    if !placeholder.is_empty() {
+        input = input.placeholder(placeholder.to_string());
+    }
     if ssh_host {
         let nb = name.to_string();
         input = input.on_paste(move |_: &nsh_core::PasteEvent| pasted.set(true)).on_blur(move || {
@@ -222,7 +239,7 @@ fn segments_of(items: Vec<(String, bool, String, Option<Box<dyn Fn()>>)>) -> Vie
                 .opacity(alpha::DISABLED)
                 .label(format!("{label}, not built yet"))
                 .accessibility_state(AccessibilityState { disabled: true, ..AccessibilityState::default() })
-                .tooltip(crate::start::tip(format!("{label} is not built yet"))),
+                .tooltip(crate::start::tip("Not built yet")),
         };
         // One weight, chosen or not: chosen is said by color and ground,
         // so the segments after it do not shift (ticket 25).
@@ -288,11 +305,11 @@ fn body(w: Ws, name: &str, d: Device, mode: Mode) -> View {
     let mut v = address(v, w, &n, &d);
     if d.kind == Kind::Ssh {
         v = route(sign_in(v, w, &n, &d), w, &n, &d);
-        v = test_row(v, w, &n, Kind::Ssh);
+        v = test_row(v, w, &n);
     }
     if d.kind == Kind::Telnet {
         v = v
-            .child(section("Log command", "Runs after signing in; its output is the log."))
+            .child(section("Log command"))
             .child(field(w, &n, "Command", "set-log-command", true, |d| d.log_command.clone(), |d, s| d.log_command = s.to_string()))
             .child(text("Telnet sends the password and every line unencrypted. Use it only on a network you trust.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::WARN_TEXT.get())).pt(px(sp::SM)));
     }
@@ -319,7 +336,7 @@ fn body(w: Ws, name: &str, d: Device, mode: Mode) -> View {
     }
     if let Some(alias) = &d.imported {
         let nr = n.clone();
-        v = v.child(section("Source", "The app does not read the config while connecting. Edits here are kept.")).child(
+        v = v.child(section("Source")).child(
             view()
                 .flex_row()
                 .items_center()
@@ -380,7 +397,7 @@ fn connect_with(v: View, w: Ws, n: &str, d: &Device) -> View {
             (k.label().to_string(), d.kind == k, format!("set-kind-{}", k.word()), go)
         })
         .collect();
-    v.child(section("Connect with", "How the app reaches this device. The rest of the page follows the choice.")).child(segments_of(kinds)).child(text(d.kind.help()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::XS)))
+    v.child(section("Connect with")).child(segments_of(kinds)).child(text(d.kind.help()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::XS)))
 }
 
 /// Name: the Device's label, on its own row under Connect with. Empty, Add names it after its address.
@@ -393,8 +410,8 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
     match d.kind {
         Kind::Ssh | Kind::Telnet => {
             let v = v
-                .child(section("Address", if d.kind == Kind::Ssh { "Where the app reaches this machine." } else { "For devices with no SSH." }))
-                .child(view().flex_row().child(field(w, n, if d.kind == Kind::Ssh { "Host *" } else { "Host" }, "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string())));
+                .child(section("Address"))
+                .child(view().flex_row().child(field_hint(w, n, if d.kind == Kind::Ssh { "Host *" } else { "Host" }, "set-host", true, "10.0.0.5 or host.example.com", |d| d.host.clone(), |d, s| d.host = s.to_string())));
             let v = match d.kind {
                 Kind::Ssh => match super::ssh_fill::host_suggestions(w, n) {
                     Some(suggestions) => v.child(suggestions),
@@ -413,17 +430,17 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
         }
         Kind::Adb => v,
         Kind::Serial => v
-            .child(section("Port", "A USB-serial adapter or a board’s own USB port. Only one app can open a port at a time."))
+            .child(section("Port"))
             .child(view().flex_row().child(field(w, n, "Port", "set-serial-port", true, |d| d.serial_port.clone(), |d, s| d.serial_port = s.to_string())))
             .child(view().flex_row().gap(px(sp::LG)).pt(px(sp::MD)).child(field(w, n, "Baud rate", "set-baud", true, |d| d.baud.to_string(), |d, s| d.baud = s.trim().parse().unwrap_or(0))).child(view().flex_1())),
         // Its program, "Open a browser" and Test follow in `browser_section`.
         Kind::Browser => v
-            .child(section("Remote debugging port", "The host and port a Chrome or Edge was opened with --remote-debugging-port. Empty host: this computer (127.0.0.1)."))
+            .child(section("Remote debugging port"))
             .child(
                 view()
                     .flex_row()
                     .gap(px(sp::LG))
-                    .child(field(w, n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
+                    .child(field_hint(w, n, "Host", "set-host", true, "127.0.0.1", |d| d.host.clone(), |d, s| d.host = s.to_string()))
                     .child(field(w, n, "Port *", "set-port", true, |d| d.port.to_string(), |d, s| d.port = port_of(s))),
             )
             .child(open_port_warning(w, n)),
@@ -482,14 +499,37 @@ fn browser_section(v: View, w: Ws, n: &str) -> View {
         }
         browser::test_browser(w, browser::endpoint_of(&d), tested);
     });
-    let hint = |t: &str, id: &str| text(t.to_string()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::SM)).test_id(id);
-    v.child(section("Browser program", "The Chrome or Edge that Open a browser starts. Empty: the one found on this computer (Chrome, then Edge)."))
-        .child(field(w, n, "Path", "set-browser-path", true, |d| d.browser_path.clone(), |d, s| d.browser_path = s.to_string()))
-        .child(section("Open a browser", "Starts the browser with the port above, on 127.0.0.1 only, apart from this app: quitting the app leaves it open. A browser that already answers on the port is used as it is."))
+    let found = crate::device::browser_launch::found().map(|p| p.display().to_string()).unwrap_or_else(|| "Chrome or Edge not found".to_string());
+    v.child(section("Browser program"))
+        .child(field_hint(w, n, "Path", "set-browser-path", true, &found, |d| d.browser_path.clone(), |d, s| d.browser_path = s.to_string()))
+        .child(section("Open a browser"))
         .child(beside(view().flex_row().child(open), opened, "set-browser-open-result"))
-        .child(hint("The browser has a profile of this app’s own, kept between runs: sign in to a site once and it stays signed in. Chrome 136 and later ignore the debugging port on your default profile, so a browser you start yourself needs its own --user-data-dir.", "set-browser-profile-note"))
-        .child(section("Test", "Connects, checks that it is Chrome, Edge or Brave, and counts its open tabs. Nothing is read from them and no Log Space is made."))
+        .child(profile_about())
+        .child(section("Test"))
         .child(beside(view().flex_row().child(test), tested, "set-browser-test-result"))
+}
+
+/// "About the profile" under Open a browser: shut until asked for, it says what the browser Open a
+/// browser starts is (a profile of its own, apart from the app, on this computer's port only) and
+/// why a browser started by hand needs its own `--user-data-dir`.
+fn profile_about() -> impl IntoElement {
+    let open = signal(false);
+    dynamic(move || {
+        let shown = open.get();
+        let toggle = view().flex_row().pt(px(sp::SM)).child(text_btn(if shown { "Hide" } else { "About the profile" }, "set-browser-profile-toggle", move || open.set(!open.get_untracked())));
+        let mut v = view().child(toggle);
+        if shown {
+            v = v.child(
+                text("The browser has a profile of this app’s own, kept between runs: sign in to a site once and it stays signed in. It listens on 127.0.0.1 only and runs apart from this app, so quitting the app leaves it open; one already answering on the port is used as it is. Chrome 136 and later ignore the debugging port on your default profile, so a browser you start yourself needs its own --user-data-dir.")
+                    .font_family(SANS)
+                    .text_size(px(font::MONO))
+                    .text_color(rgb(pal::HINT.get()))
+                    .pt(px(sp::SM))
+                    .test_id("set-browser-profile-note"),
+            );
+        }
+        v
+    })
 }
 
 /// What a running Test asks, besides its note.
@@ -512,7 +552,7 @@ struct TestReplies {
 /// it found or which step failed. It saves nothing and runs nothing on the
 /// device; a host key never seen, and a password or passphrase, are asked
 /// under the button (the secret is not kept). It runs off the UI thread.
-fn test_row(v: View, w: Ws, n: &str, kind: Kind) -> View {
+fn test_row(v: View, w: Ws, n: &str) -> View {
     let note = signal(Note::None);
     let asking: Signal<Option<TestAsk>> = signal(None);
     let replies: std::sync::Arc<std::sync::Mutex<TestReplies>> = Default::default();
@@ -525,11 +565,6 @@ fn test_row(v: View, w: Ws, n: &str, kind: Kind) -> View {
         let Some(d) = draft(w, &name) else { return };
         test_device(w, d, note, asking, r.clone());
     });
-    let help = if kind == Kind::Adb {
-        "Asks adb for this device (over Wi-Fi it connects to the address first) and says its state. Nothing is saved."
-    } else {
-        "Reaches the host (through the Route), checks its key, signs in as chosen and disconnects. Nothing is saved and no command is run. A password or passphrase is asked and never kept."
-    };
     let secret = signal(String::new());
     let question = dynamic(move || match asking.get() {
         None => view(),
@@ -599,7 +634,7 @@ fn test_row(v: View, w: Ws, n: &str, kind: Kind) -> View {
                 )
         }
     });
-    v.child(section("Test", help)).child(beside(view().flex_row().child(test), note, "set-test-result")).child(question)
+    v.child(section("Test")).child(beside(view().flex_row().child(test), note, "set-test-result")).child(question)
 }
 
 /// Runs Test on `d` (the draft) off the UI thread, and says on `note` what
@@ -657,7 +692,7 @@ fn sign_in(v: View, w: Ws, n: &str, d: &Device) -> View {
             (s.label().to_string(), d.sign_in == s, format!("set-signin-{}", s.label().to_lowercase().replace(' ', "-")), Box::new(move || edit(w, &n, |d| d.sign_in = s)) as Box<dyn Fn()>)
         })
         .collect();
-    let mut v = v.child(section("Sign in", "How the app proves it is you.")).child(segments(ways));
+    let mut v = v.child(section("Sign in")).child(segments(ways));
     v = v.child(view().test_id("set-signin-note").child(match d.sign_in {
         SignIn::Agent => view().pt(px(sp::SM)).child(text("The private key stays in the agent; the app only asks it to sign.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get()))),
         SignIn::Key => view()
@@ -900,12 +935,12 @@ fn route(v: View, w: Ws, n: &str, d: &Device) -> View {
         }
         row
     });
-    v.child(section("Route", "Go through a Jump Server when this machine is not reachable directly.")).child(view().child(trigger).child(menu)).child(line)
+    v.child(section("Route")).child(view().child(trigger).child(menu)).child(line)
 }
 
 /// Default Logs: paths or globs ticked when the Device is opened without a path.
 fn default_logs(v: View, w: Ws, n: &str) -> View {
-    v.child(section("Default Logs", "Paths or globs of this Device’s logs, ticked when it is opened without a path. A glob that matches nothing still shows."))
+    v.child(section("Default Logs"))
         .child(field(w, n, "Paths or globs, comma-separated", "set-default-logs", true, |d| d.default_logs.clone(), |d, s| d.default_logs = s.to_string()))
 }
 
@@ -929,7 +964,7 @@ fn variables(v: View, w: Ws, n: &str) -> View {
         .bg(rgb(pal::BG.get()))
         .font_family(MONO)
         .text_size(px(font::MD))
-        .placeholder("log_dir = /srv/api/logs")
+        .placeholder("name = value")
         .label("Variables, one name = value a line")
         .value(typed)
         .on_change(move |s: &str| {
@@ -940,17 +975,17 @@ fn variables(v: View, w: Ws, n: &str) -> View {
         .test_id("set-vars");
     let line = dynamic(move || {
         let said = not_kept_text(&parse_vars(&typed.get()).1);
-        let mut v = view().pt(px(sp::SM)).test_id("set-vars-line");
+        let mut v = view().test_id("set-vars-line");
         if said.is_empty() {
-            let hint = format!("A command run on this Device fills {{name}} with its value; a name is letters, digits, - and _, and not {RESERVED_VARS}.");
-            return v.child(text(hint).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())));
+            return v;
         }
+        v = v.pt(px(sp::SM));
         for (i, s) in said.into_iter().enumerate() {
             v = v.child(view().test_id(&format!("set-vars-not-kept-{i}")).child(text(s).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::WARN_TEXT.get()))));
         }
         v
     });
-    v.child(section("Variables", "Values a Terminal Command uses on this Device, so one script serves Devices that differ only in them.")).child(field).child(line)
+    v.child(section_help("Variables", "A Terminal Command run on this Device fills {name} with its value. For example: log_dir = /srv/api/logs")).child(field).child(line)
 }
 
 /// Tags (no Device Group: the dock is flat): chips and a field to add one.
@@ -999,7 +1034,7 @@ fn tags(v: View, w: Ws, n: &str, d: &Device) -> View {
             })
             .test_id("set-tag-new"),
     );
-    v.child(section("Tags", "Devices are shared by every Project. The Devices dock’s filter finds them by tag.")).child(chips)
+    v.child(section("Tags")).child(chips)
 }
 
 /// Agents: the "Agents may use this Device" box (off by default; an agent
@@ -1014,7 +1049,7 @@ fn agents(v: View, w: Ws, n: &str, d: &Device) -> View {
     } else {
         "Agents will see it once Allow devices is on in Settings › Agents."
     };
-    v.child(section("Agents", "An AI agent connected over MCP may connect this Device, run Transfer and Terminal Commands on it. Only you can change this, here."))
+    v.child(section("Agents"))
         .child(
             view()
                 .flex_row()
@@ -1036,7 +1071,7 @@ fn agents(v: View, w: Ws, n: &str, d: &Device) -> View {
 fn remove(v: View, w: Ws, n: &str) -> View {
     let ask = signal(false);
     let n5 = n.to_string();
-    v.child(section("Remove", "Log Spaces that read from this device keep the lines they already have.")).child(dynamic(move || {
+    v.child(section_help("Remove", "Log Spaces that read from this device keep the lines they already have.")).child(dynamic(move || {
         let n = n5.clone();
         if ask.get() {
             view()
@@ -1288,12 +1323,12 @@ fn adb_section(v: View, w: Ws, n: &str) -> View {
         })
     };
     let v = v
-        .child(section("Devices adb sees", "Pick one to fill its serial. The list follows what is plugged in."))
+        .child(section("Devices adb sees"))
         .child(list)
         .child(summary)
         .child(by_hand);
     let v = pair_section(v, w, n, by, open);
-    let v = test_row(v, w, n, Kind::Adb);
+    let v = test_row(v, w, n);
     logcat_defaults(v, w, n)
 }
 
@@ -1392,7 +1427,7 @@ fn pair_section(v: View, w: Ws, n: &str, by: Signal<By>, hand: Signal<bool>) -> 
         }
         p
     });
-    v.child(section("Pair with code", "For Wireless debugging (Android 11 and newer): on the phone, Wireless debugging › Pair device with pairing code. Once paired, its Address and Port are filled in.")).child(body)
+    v.child(section_help("Pair with code", "For Wireless debugging (Android 11 and newer): on the phone, Wireless debugging › Pair device with pairing code. Once paired, its Address and Port are filled in.")).child(body)
 }
 
 /// The Logcat's defaults: the buffers a Logcat reads when none are chosen
@@ -1434,7 +1469,7 @@ fn logcat_defaults(v: View, w: Ws, n: &str) -> View {
         }
         row
     });
-    v.child(section("Logcat", "Logcat shows only these apps' lines when opened. Leave empty for every app.")).child(ticks).child(view().pt(px(sp::MD)).child(default_app(w, n)))
+    v.child(section_help("Logcat", "Logcat shows only these apps' lines when opened. Leave empty for every app.")).child(ticks).child(view().pt(px(sp::MD)).child(default_app(w, n)))
 }
 
 /// How many of the device's apps the Default app field offers at once.

@@ -384,11 +384,6 @@ pub fn vars_text(vars: &[(String, String)]) -> String {
     vars.iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>().join("\n")
 }
 
-/// The names a Device Variable cannot have, as the Settings hint says them:
-/// `args` and names of only digits are what is typed after a command;
-/// `device` and `user` are the Device's own.
-pub const RESERVED_VARS: &str = "args, device, user or only digits";
-
 /// A line of the Variables field that is not kept, and why.
 #[derive(Clone, PartialEq, Debug)]
 pub struct NotKept {
