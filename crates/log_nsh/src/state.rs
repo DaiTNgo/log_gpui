@@ -1976,6 +1976,10 @@ impl Ws {
         }
         let noted = take_noted();
         let had_noted = !noted.is_empty();
+        // The Row Order and the Rotation Chain numbering the Log Space was kept with (a new one: Auto).
+        let (row_order, numbering) = id
+            .and_then(|id| self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.row_order(), e.rotation_numbering))))
+            .unwrap_or((log_core::row_order::RowOrder::Auto, Default::default()));
         root.run(|| spawn(async move {
             let label = space_label.clone();
             let label_for_log = space_label.clone();
@@ -1998,7 +2002,7 @@ impl Ws {
                     }
                 }
                 let idx_progress = shows_progress.then(|| unpacking.begin_indexing(&opened));
-                Space::open_in_with_progress(&crate::formats::library(), label, &opened, &names, format, &file_formats, RULER_BUCKETS, CONTENTS_LABELS, idx_progress).map(|sp| (Opened::Read(sp), reports))
+                Space::open_in_with_progress_ordered(&crate::formats::library(), label, &opened, &names, format, &file_formats, RULER_BUCKETS, CONTENTS_LABELS, idx_progress, row_order, numbering).map(|sp| (Opened::Read(sp), reports))
             };
             // The status line and loading bar follow unpacking & indexing while the read runs off the UI thread.
             match self.unpacking(&progress, shows_progress, &space_label, blocking(open)).await {

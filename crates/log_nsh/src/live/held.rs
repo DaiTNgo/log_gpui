@@ -1045,6 +1045,12 @@ impl LiveSpace {
         true
     }
 
+    /// Builds again from what it holds, whatever the Row Order (the order of the files changed).
+    pub fn force_rebuild(&mut self) {
+        self.version += 1;
+        self.rebuild = true;
+    }
+
     /// Forgets the lines of the file with `uid` in the order they came in.
     fn forget(&mut self, uid: u64) {
         self.arrived.retain(|&(u, _)| u != uid);

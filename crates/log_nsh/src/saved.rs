@@ -633,7 +633,7 @@ impl SpaceEntry {
     /// The files of `names` (their places) as the sidebar drags them: a
     /// Rotation Chain is one block, in the listed order of the files.
     pub fn file_blocks(&self, names: &[&str]) -> Vec<Vec<usize>> {
-        let chains = log_core::space_view::rotation_chains(names, self.rotation_numbering);
+        let chains = log_core::rotation_name::rotation_chains(names, self.rotation_numbering);
         file_blocks(&listed_order(&self.file_order, names.len()), &chains)
     }
 

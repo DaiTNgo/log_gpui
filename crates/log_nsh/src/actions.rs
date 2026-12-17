@@ -415,12 +415,11 @@ impl Ws {
     }
 
     /// The order of the files of the Log Space `id` changed: it is built
-    /// again with it. A Live one goes through its Row Order's setter (it
-    /// builds from what it holds); a Static one is read again, as Locate… does.
+    /// again with it. A Live one builds again from what it holds; a Static one is read again, as Locate… does.
     fn files_reordered(self, id: u64) {
         let Some(e) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else { return };
         if e.kind == crate::saved::SpaceKind::Live {
-            let _ = crate::row_order::set_row_order(self, id, e.row_order());
+            crate::live::rebuild_now(self, id);
             return;
         }
         if self.space_of(id).is_none() {

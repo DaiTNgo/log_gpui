@@ -1541,6 +1541,13 @@ pub(crate) fn switch_row_order(w: Ws, id: u64, order: RowOrder) -> bool {
     true
 }
 
+/// Builds the Live Log Space `id` again now with what it holds (its files were put in another order).
+pub(crate) fn rebuild_now(w: Ws, id: u64) {
+    if with_space(id, |ls| ls.force_rebuild()).is_some() {
+        tick_space(w, id, true);
+    }
+}
+
 /// The Clock Offsets and the switch of the Live Log Space `id` go in its
 /// entry, which is saved (`SpaceEntry::clock_offsets`, `raw_time`).
 fn keep_clock(w: Ws, id: u64, offsets: Option<BTreeMap<String, i64>>, raw: Option<bool>) {

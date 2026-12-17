@@ -776,6 +776,8 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
     // Order ▸ and Sort files by ▸: on the space's row, when it follows several files.
     if matches!(t, Target::Space(_)) {
         out.extend(crate::actions::order_items(w, id, info.files.len()));
+        // Every line the Live Window holds, in the order shown, as one file.
+        out.push(Item { sub: None, label: "Copy as one file", sep: false, run: Box::new(move || crate::copy_one_file::copy_as_one_file(w, id)) });
     }
     let rename_t = match t {
         Target::File(id, i) if info.files.len() > 1 => Target::File(id, i),
