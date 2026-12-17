@@ -15,7 +15,7 @@ use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 /// The card keeps this share of the window's height (a long form scrolls inside it).
-const DIALOG_MAX_H: f32 = 0.85; // token-ok: the dialog's own share of the window's height
+const DIALOG_H: f32 = 0.85; // token-ok: the dialog's own share of the window's height
 /// How long the new Device's row in the dock keeps its accent.
 const FLASH_MS: u64 = 1500; // token-ok: the new row's accent lasts a moment
 
@@ -118,7 +118,9 @@ pub fn overlay(w: Ws) -> impl IntoElement {
 fn card(w: Ws) -> View {
     view()
         .w(px(DIALOG_W))
-        .max_h(percentage(DIALOG_MAX_H))
+        // A height, not a max height: the form scrolls inside a card of known height, and its foot (Add)
+        // stays in view. With only a max, the scroll's basis of 0 collapsed the form to nothing.
+        .h(percentage(DIALOG_H))
         .rounded(px(DIALOG_RADIUS))
         .border_1()
         .border_color(rgb(pal::LINE.get()))
