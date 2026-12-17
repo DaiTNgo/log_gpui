@@ -1,6 +1,6 @@
 # 0035. Telemetry Is Read Through A Declarative Mapping On The Log Format, With No Script And No DuckDB
 
-_Change `otel-viewer-tab`. Supersedes the open change `otel-view`, which had a third view mode next to Parsed and adapters written in code._
+_Change `otel-viewer-tab`. Supersedes the change `otel-view` (dropped), which had a third view mode next to Parsed and adapters written in code._
 
 ## Context
 
@@ -34,4 +34,4 @@ The UX design the viewer started from was a standalone app that loads OTLP JSON 
 - A shape no converter reads needs a new converter in the app. The list is meant to grow slowly.
 - Attributes are read twice (once when counted, once when a span is chosen). That keeps memory low, but a span's details wait on reading one line again; on a remote file that is one more read.
 - Metrics, an overview, and comparing traces are left for later changes; they would read the same model.
-- The open change `otel-view` is replaced by this one and should be dropped.
+- The change `otel-view` is replaced by this one and was dropped (2026-12-17).
