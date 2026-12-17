@@ -1,6 +1,6 @@
 ## 0. Chuẩn bị
 
-- [ ] 0.1 Archive change `bottom-view-columns` (để sau khi người dùng thử tay xong; code không phụ thuộc bước này, chỉ việc archive change này) (spec chính phải có bản theo cột của "Kéo thả một phần" và "Icon và menu chỗ đặt" trước khi change này được archive)
+- [x] 0.1 Archive change `bottom-view-columns` (archived 2026-12-18, ngay trước change này)
 
 ## 1. Tab là nguồn kéo
 
