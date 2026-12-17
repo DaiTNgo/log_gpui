@@ -3,7 +3,9 @@
 //! every keystroke (`log_core::log_format::compile_template`) with each field
 //! in its color, or red with the reason when it cannot be read; the fields
 //! and the column each fills; a preview over the first 20 lines of an open
-//! file that uses it (else sample lines), each field in its color. Save
+//! file that uses it (else sample lines), each field in its color; between
+//! them the Telemetry section (the format's Telemetry Mapping: rules and the
+//! source of each field), and the Preview counts the records it makes. Save
 //! keeps it (`formats`) and opens again the Log Spaces whose files use it,
 //! so they are read with it. Closing the tab with changes not saved asks
 //! Save / Discard / Cancel in a bar over the editor. On the right: templates
@@ -25,6 +27,7 @@ use nsh_core::prelude::*;
 use std::io::BufRead;
 use serde_json::{Value, json};
 use std::path::Path;
+use log_core::telemetry::TelemetrySpec;
 
 /// The editor's top bar: as tall as a text field.
 const TOP_H: f32 = size::FIELD_H;
@@ -70,11 +73,15 @@ pub struct Draft {
     pub good: String,
     /// Name, globs and template as saved.
     pub saved: (String, String, String),
+    /// The Telemetry Mapping being edited (None: the format has none).
+    pub telemetry: Option<TelemetrySpec>,
+    /// The Telemetry Mapping as saved.
+    pub saved_telemetry: Option<TelemetrySpec>,
 }
 
 impl Draft {
     pub fn dirty(&self) -> bool {
-        (self.name.as_str(), self.globs.as_str(), self.template.as_str()) != (self.saved.0.as_str(), self.saved.1.as_str(), self.saved.2.as_str())
+        (self.name.as_str(), self.globs.as_str(), self.template.as_str()) != (self.saved.0.as_str(), self.saved.1.as_str(), self.saved.2.as_str()) || self.telemetry != self.saved_telemetry
     }
 }
 
@@ -97,6 +104,8 @@ pub struct FormatState {
     /// Where each tab (by page) was opened from, when it says so at its top:
     /// a Log Space of several files, or a file row of one.
     pub origin: Signal<Vec<(String, Origin)>>,
+    /// The tabs (by page) whose Telemetry section is open; it starts folded.
+    pub tel_open: Signal<Vec<String>>,
 }
 
 /// Where a Log Format's editor was opened from (ADR-0022).
@@ -111,7 +120,7 @@ pub enum Origin {
 
 impl FormatState {
     pub fn new() -> Self {
-        FormatState { drafts: signal(Vec::new()), ask: signal(None), lib: signal(0), note: signal(String::new()), preview: signal(Vec::new()), tok_q: signal(String::new()), custom: signal(None), origin: signal(Vec::new()) }
+        FormatState { drafts: signal(Vec::new()), ask: signal(None), lib: signal(0), note: signal(String::new()), preview: signal(Vec::new()), tok_q: signal(String::new()), custom: signal(None), origin: signal(Vec::new()), tel_open: signal(Vec::new()) }
     }
 }
 
@@ -145,7 +154,7 @@ fn edit(w: Ws, page: &str, f: impl FnOnce(&mut Draft)) {
 
 fn draft_of(f: &LogFormat) -> Draft {
     let globs = f.globs.join(", ");
-    Draft { page: f.name.clone(), id: f.id.clone(), name: f.name.clone(), globs: globs.clone(), template: f.template.clone(), good: f.template.clone(), saved: (f.name.clone(), globs, f.template.clone()) }
+    Draft { page: f.name.clone(), id: f.id.clone(), name: f.name.clone(), globs: globs.clone(), template: f.template.clone(), good: f.template.clone(), saved: (f.name.clone(), globs, f.template.clone()), telemetry: f.telemetry.clone(), saved_telemetry: f.telemetry.clone() }
 }
 
 /// Opens the editor of the format named `name` (its tab, if it is open).
@@ -165,7 +174,7 @@ pub fn new_format(w: Ws) {
     let name = if !taken(base) { base.to_string() } else { (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap() };
     let template = "%{TIMESTAMP:timestamp} %{LEVEL:level} %{GREEDY:message}".to_string();
     w.fmt.drafts.update(|v| {
-        v.push(Draft { page: name.clone(), id: String::new(), name: name.clone(), globs: String::new(), template: template.clone(), good: template, saved: Default::default() })
+        v.push(Draft { page: name.clone(), id: String::new(), name: name.clone(), globs: String::new(), template: template.clone(), good: template, saved: Default::default(), telemetry: None, saved_telemetry: None })
     });
     w.show_page(Page::LogFormat(name));
 }
@@ -729,14 +738,14 @@ pub fn save(w: Ws, page: &str) -> bool {
     w.fmt.note.set(String::new());
     let before = files_to_read(w, &d);
     let files = count_files(w, &d);
-    let id = match formats::save(LogFormat { id: d.id.clone(), name: name.clone(), template: d.template.clone(), globs: formats::globs_of(&d.globs), telemetry: formats::library().into_iter().find(|f| f.id == d.id).and_then(|f| f.telemetry) }) {
+    let id = match formats::save(LogFormat { id: d.id.clone(), name: name.clone(), template: d.template.clone(), globs: formats::globs_of(&d.globs), telemetry: saved_telemetry(&d) }) {
         Ok(id) => id,
         Err(e) => {
             w.say(format!("Could not save {name}: {e}"));
             return false;
         }
     };
-    let saved = Draft { id, name: name.clone(), saved: (name.clone(), d.globs.clone(), d.template.clone()), ..d.clone() };
+    let saved = Draft { id, name: name.clone(), saved: (name.clone(), d.globs.clone(), d.template.clone()), saved_telemetry: d.telemetry.clone(), ..d.clone() };
     let mut again = before;
     for s in files_to_read(w, &saved) {
         if !again.contains(&s) {
@@ -821,7 +830,16 @@ fn revert(w: Ws, page: &str) {
         d.name = d.saved.0.clone();
         d.globs = d.saved.1.clone();
         d.template = if d.saved.2.is_empty() { d.template.clone() } else { d.saved.2.clone() };
+        d.telemetry = d.saved_telemetry.clone();
     });
+}
+
+/// The Telemetry Mapping Save writes: the draft's; OTLP JSON Lines keeps its built-in reader.
+fn saved_telemetry(d: &Draft) -> Option<TelemetrySpec> {
+    if d.id == formats::OTLP_FORMAT_ID {
+        return Some(TelemetrySpec::Otlp);
+    }
+    d.telemetry.clone()
 }
 
 fn close_now(w: Ws, page: &str) {
@@ -1226,7 +1244,20 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                 .text_size(px(font::SM))
                 .text_color(rgb(pal::FAINT.get())),
         )
-        .child(dynamic(move || fields_and_preview(w, &get(), files_now.get())))
+        .child(dynamic({
+            let g = get.clone();
+            move || fields_and_preview(w, &g(), files_now.get(), Part::Fields)
+        }))
+        // Between Fields and Preview (spec log-format-editor, "Bố cục trình soạn").
+        .child(telemetry_section(w, page.clone(), get.clone()))
+        .child(dynamic(move || fields_and_preview(w, &get(), files_now.get(), Part::Preview)))
+}
+
+/// Which half of [`fields_and_preview`] to draw: the Telemetry section lies between them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Fields,
+    Preview,
 }
 
 /// The template again under its field, each field in its color, the wrong
@@ -1265,7 +1296,7 @@ fn template_line(t: &str) -> View {
     view().mt(px(sp::SM)).test_id("format-echo").child(line).child(view().mt(px(sp::SM)).child(reason.truncate().text_size(px(font::MONO))))
 }
 
-fn fields_and_preview(w: Ws, d: &Draft, files: Vec<(String, std::path::PathBuf)>) -> View {
+fn fields_and_preview(w: Ws, d: &Draft, files: Vec<(String, std::path::PathBuf)>, part: Part) -> View {
     let cur = compile_template(&d.template);
     let stale = cur.is_err();
     let used: Option<CompiledFormat> = cur.ok().or_else(|| compile_template(&d.good).ok());
@@ -1275,44 +1306,52 @@ fn fields_and_preview(w: Ws, d: &Draft, files: Vec<(String, std::path::PathBuf)>
     let parents: Vec<(usize, &str)> = lines.iter().enumerate().filter(|(i, l)| !cont(*i, l)).map(|(i, l)| (i, l.as_str())).collect();
     let mut out = view();
     let Some(c) = used else {
+        if part == Part::Preview {
+            return out;
+        }
         return out.child(ui("The preview starts once the template can be read.").mt(px(BLOCK_GAP)).text_color(rgb(pal::FAINT.get())));
     };
     let preview = preview_format(&c, &parents, parents.iter().map(|(i, l)| (*i, *l)));
     // Fields: name, token, the column it fills, and how many lines it was read on.
-    let toks = field_tokens(if stale { &d.good } else { &d.template }, &c.fields);
     let total = parents.len();
-    out = out.child(cap("Fields").mt(px(BLOCK_GAP)).mb(px(sp::SM)).test_id("format-fields-cap"));
-    let head = |t: &'static str| ui(t).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()));
-    out = out.child(
-        view()
-            .flex_row()
-            .py(px(sp::XS))
-            .border_b(px(1.0))
-            .border_color(rgb(pal::LINE_SOFT.get()))
-            .child(head("Field").w(px(FIELD_COL_W)))
-            .child(head("Token").w(px(FIELD_COL_W)))
-            .child(head("Column").flex_1())
-            .child(head("Read on").w(px(READ_ON_W))),
-    );
-    for (fi, f) in c.fields.iter().enumerate() {
-        let hits = preview.lines.iter().filter(|l| l.fields.iter().any(|(r, k)| *k == fi && r.start < r.end)).count();
-        let fixed = FIXED_FIELDS.contains(&f.as_str());
-        let col = if fixed { format!("{} (fixed column)", f.to_uppercase()) } else { format!("New column “{f}”") };
-        let cov_c = if hits == total { pal::OK_TEXT.get() } else if hits > 0 { pal::WARN_TEXT.get() } else { pal::ERROR.get() };
+    if part == Part::Fields {
+        let toks = field_tokens(if stale { &d.good } else { &d.template }, &c.fields);
+        out = out.child(cap("Fields").mt(px(BLOCK_GAP)).mb(px(sp::SM)).test_id("format-fields-cap"));
+        let head = |t: &'static str| ui(t).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()));
         out = out.child(
             view()
                 .flex_row()
-                .items_center()
-                .py(px(sp::SM))
+                .py(px(sp::XS))
                 .border_b(px(1.0))
-                .border_color(rgb(pal::LINE_FAINT.get()))
-                .test_id(&format!("format-field-{f}"))
-                .child(view().w(px(FIELD_COL_W)).flex_row().items_center().gap(px(sp::SM)).child(view().w(px(SWATCH)).h(px(SWATCH)).rounded(px(radius::SM)).bg(rgb(pal::FIELD_BG[fi % pal::FIELD_BG.len()].get()))).child(mono(f.clone())))
-                .child(mono(toks[fi].clone()).w(px(FIELD_COL_W)).text_color(rgb(pal::MUTED.get())))
-                .child(ui(col).flex_1().text_color(rgb(if fixed { pal::FG2.get() } else { pal::ACCENT_TEXT.get() })))
-                .child(mono(format!("{hits} of {total} lines")).w(px(READ_ON_W)).text_right().text_color(rgb(cov_c))),
+                .border_color(rgb(pal::LINE_SOFT.get()))
+                .child(head("Field").w(px(FIELD_COL_W)))
+                .child(head("Token").w(px(FIELD_COL_W)))
+                .child(head("Column").flex_1())
+                .child(head("Read on").w(px(READ_ON_W))),
         );
+        for (fi, f) in c.fields.iter().enumerate() {
+            let hits = preview.lines.iter().filter(|l| l.fields.iter().any(|(r, k)| *k == fi && r.start < r.end)).count();
+            let fixed = FIXED_FIELDS.contains(&f.as_str());
+            let col = if fixed { format!("{} (fixed column)", f.to_uppercase()) } else { format!("New column “{f}”") };
+            let cov_c = if hits == total { pal::OK_TEXT.get() } else if hits > 0 { pal::WARN_TEXT.get() } else { pal::ERROR.get() };
+            out = out.child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .py(px(sp::SM))
+                    .border_b(px(1.0))
+                    .border_color(rgb(pal::LINE_FAINT.get()))
+                    .test_id(&format!("format-field-{f}"))
+                    .child(view().w(px(FIELD_COL_W)).flex_row().items_center().gap(px(sp::SM)).child(view().w(px(SWATCH)).h(px(SWATCH)).rounded(px(radius::SM)).bg(rgb(pal::FIELD_BG[fi % pal::FIELD_BG.len()].get()))).child(mono(f.clone())))
+                    .child(mono(toks[fi].clone()).w(px(FIELD_COL_W)).text_color(rgb(pal::MUTED.get())))
+                    .child(ui(col).flex_1().text_color(rgb(if fixed { pal::FG2.get() } else { pal::ACCENT_TEXT.get() })))
+                    .child(mono(format!("{hits} of {total} lines")).w(px(READ_ON_W)).text_right().text_color(rgb(cov_c))),
+            );
+        }
+        return out;
     }
+    // What the Telemetry Mapping makes of each line, when the format has one.
+    let tel = preview_telemetry(&c, d.telemetry.as_ref(), &lines, source.rsplit(" › ").next().unwrap_or(&source));
     // Preview: each line with its fields in their colors; a line not matched says so.
     let summary = preview.summary();
     let all = preview.matched() == total;
@@ -1335,6 +1374,16 @@ fn fields_and_preview(w: Ws, d: &Draft, files: Vec<(String, std::path::PathBuf)>
             .child(said)
             .child(ui(summary).text_size(px(font::MONO)).text_color(rgb(if all { pal::OK_TEXT.get() } else { pal::WARN_TEXT.get() })).test_id("format-count")),
     );
+    if let Some(t) = &tel {
+        let n = t.counts();
+        out = out.child(
+            view()
+                .flex_row()
+                .justify_end()
+                .mb(px(sp::SM))
+                .child(ui(n.summary()).text_size(px(font::MONO)).text_color(rgb(if n.errors == 0 { pal::OK_TEXT.get() } else { pal::ERROR.get() })).test_id("format-tel-count")),
+        );
+    }
     let mut box_ = view().rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE_SOFT.get())).overflow_hidden().opacity(if stale { alpha::DISABLED } else { 1.0 }).test_id("format-preview");
     let mut pi = 0usize;
     for (i, l) in lines.iter().enumerate() {
@@ -1364,20 +1413,22 @@ fn fields_and_preview(w: Ws, d: &Draft, files: Vec<(String, std::path::PathBuf)>
                 (mono(l.clone()).text_color(rgb(pal::FG.get())), "not matched — stays in MESSAGE", pal::WARN_TEXT.get(), pal::WARN_SOFT.get())
             }
         };
-        box_ = box_.child(
-            view()
-                .flex_row()
-                .items_start()
-                .gap(px(sp::LG))
-                .px(px(sp::LG))
-                .py(px(sp::XS))
-                .border_t(px(1.0))
-                .border_color(rgb(pal::LINE_FAINT.get()))
-                .bg(rgb(bg))
-                .child(mono(format!("{}", i + 1)).w(px(LINE_NO_W)).text_right().text_size(px(font::CAP)).text_color(rgb(pal::GHOST.get())))
-                .child(view().flex_1().min_w(px(0.0)).child(body.text_size(px(font::MONO)).whitespace_normal()))
-                .child(ui(note).text_size(px(font::CAP)).text_color(rgb(note_c))),
-        );
+        let mut row = view()
+            .flex_row()
+            .items_start()
+            .gap(px(sp::LG))
+            .px(px(sp::LG))
+            .py(px(sp::XS))
+            .border_t(px(1.0))
+            .border_color(rgb(pal::LINE_FAINT.get()))
+            .bg(rgb(bg))
+            .child(mono(format!("{}", i + 1)).w(px(LINE_NO_W)).text_right().text_size(px(font::CAP)).text_color(rgb(pal::GHOST.get())))
+            .child(view().flex_1().min_w(px(0.0)).child(body.text_size(px(font::MONO)).whitespace_normal()))
+            .child(ui(note).text_size(px(font::CAP)).text_color(rgb(note_c)));
+        if let Some(t) = &tel {
+            row = row.child(tel_label(i, t.lines.get(i).and_then(|x| x.as_ref())));
+        }
+        box_ = box_.child(row);
     }
     out.child(box_).child(
         ui("A line the template does not match is read by Auto-detect; continuation lines go with the line above. Saving re-reads the open files that use the format.")
@@ -1554,4 +1605,889 @@ fn aside(w: Ws, page: String) -> View {
         .child(view().px(px(sp::XL)).pt(px(sp::XL)).pb(px(sp::MD)).child(cap("Format Tokens")).child(find))
         .child(scroll().flex_1().min_h(px(0.0)).child(toks))
         .child(custom_token(w, page))
+}
+
+// ----- Telemetry --------------------------------------------------------------
+
+use log_core::telemetry::Record;
+use log_core::telemetry::diag::Level;
+use log_core::telemetry::mapping::{Binding, Cond, CondOp, Convert, RecordKind, Rule, Source, Target, classify};
+use log_core::telemetry::convert::TimeUnit;
+use log_core::telemetry::{ColumnsSpec, LineInput, Src, map_line, otlp};
+use nsh_core::element::desktop::{MenuItem, popup_menu};
+
+/// The Preview's record-kind label slot: "span start · error" fits, and a
+/// line with no label keeps the slot so the lines' text lines up.
+const TEL_W: f32 = 120.0;
+/// A field's label in a Telemetry table, and the inputs of a rule's value,
+/// a JSON path and a constant.
+const TEL_FIELD_W: f32 = 170.0;
+const TEL_INPUT_W: f32 = 160.0;
+
+/// The fields of a span the editor offers, in this order.
+const SPAN_TARGETS: [Target; 12] = [
+    Target::TraceId,
+    Target::SpanId,
+    Target::ParentSpanId,
+    Target::Name,
+    Target::Kind,
+    Target::Start,
+    Target::End,
+    Target::Duration,
+    Target::StatusCode,
+    Target::StatusMessage,
+    Target::Service,
+    Target::Attributes,
+];
+/// The fields of a log record the editor offers, in this order.
+const LOG_TARGETS: [Target; 7] = [Target::Time, Target::Body, Target::Severity, Target::TraceId, Target::SpanId, Target::Service, Target::Attributes];
+
+/// The converters a binding can pick, with the word the editor shows.
+const CONVERTERS: [(&str, Convert); 15] = [
+    ("id", Convert::Id),
+    ("time", Convert::Time { unit: None }),
+    ("time (ns)", Convert::Time { unit: Some(TimeUnit::Ns) }),
+    ("time (µs)", Convert::Time { unit: Some(TimeUnit::Us) }),
+    ("time (ms)", Convert::Time { unit: Some(TimeUnit::Ms) }),
+    ("time (s)", Convert::Time { unit: Some(TimeUnit::S) }),
+    ("duration", Convert::Duration { unit: None }),
+    ("duration (ns)", Convert::Duration { unit: Some(TimeUnit::Ns) }),
+    ("duration (ms)", Convert::Duration { unit: Some(TimeUnit::Ms) }),
+    ("duration (s)", Convert::Duration { unit: Some(TimeUnit::S) }),
+    ("enum", Convert::Enum),
+    ("key=value", Convert::Kv),
+    ("JSON", Convert::Json),
+    ("text", Convert::Text),
+    ("number", Convert::Number),
+];
+
+const KINDS: [RecordKind; 5] = [RecordKind::Span, RecordKind::SpanStart, RecordKind::SpanEnd, RecordKind::Log, RecordKind::Skip];
+const OPS: [CondOp; 3] = [CondOp::Eq, CondOp::Contains, CondOp::Glob];
+
+/// Which list of bindings: a span's (whole, start or end part) or a log record's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BindSet {
+    Span,
+    Log,
+}
+
+impl BindSet {
+    fn key(self) -> &'static str {
+        match self {
+            BindSet::Span => "span",
+            BindSet::Log => "log",
+        }
+    }
+
+    fn targets(self) -> &'static [Target] {
+        match self {
+            BindSet::Span => &SPAN_TARGETS,
+            BindSet::Log => &LOG_TARGETS,
+        }
+    }
+
+    fn list(self, c: &ColumnsSpec) -> &Vec<Binding> {
+        match self {
+            BindSet::Span => &c.span,
+            BindSet::Log => &c.log,
+        }
+    }
+
+    fn list_mut(self, c: &mut ColumnsSpec) -> &mut Vec<Binding> {
+        match self {
+            BindSet::Span => &mut c.span,
+            BindSet::Log => &mut c.log,
+        }
+    }
+
+    /// Whether a rule of the mapping makes records that read this list.
+    fn in_use(self, c: &ColumnsSpec) -> bool {
+        c.rules.iter().any(|r| match self {
+            BindSet::Span => matches!(r.record, RecordKind::Span | RecordKind::SpanStart | RecordKind::SpanEnd),
+            BindSet::Log => r.record == RecordKind::Log,
+        })
+    }
+}
+
+fn kind_label(k: RecordKind) -> &'static str {
+    match k {
+        RecordKind::Span => "Span",
+        RecordKind::SpanStart => "Span start",
+        RecordKind::SpanEnd => "Span end",
+        RecordKind::Log => "Log",
+        RecordKind::Skip => "Skip",
+    }
+}
+
+fn op_label(o: CondOp) -> &'static str {
+    match o {
+        CondOp::Eq => "equals",
+        CondOp::Contains => "contains",
+        CondOp::Glob => "matches",
+    }
+}
+
+fn convert_label(c: Convert) -> &'static str {
+    CONVERTERS.iter().find(|(_, x)| *x == c).map_or("text", |(l, _)| l)
+}
+
+/// The converter a field gets when a source is first picked for it.
+fn default_convert(t: Target) -> Convert {
+    match t {
+        Target::TraceId | Target::SpanId | Target::ParentSpanId => Convert::Id,
+        Target::Start | Target::End | Target::Time => Convert::Time { unit: None },
+        Target::Duration => Convert::Duration { unit: None },
+        Target::Kind | Target::StatusCode | Target::Severity => Convert::Enum,
+        Target::Attributes => Convert::Kv,
+        _ => Convert::Text,
+    }
+}
+
+/// The column a log record's field reads when it has no source (`mapping::map_log`).
+fn default_column(set: BindSet, t: Target) -> Option<&'static str> {
+    match (set, t) {
+        (BindSet::Log, Target::Time) => Some("timestamp"),
+        (BindSet::Log, Target::Body) => Some("message"),
+        (BindSet::Log, Target::Severity) => Some("level"),
+        _ => None,
+    }
+}
+
+/// A field's name in test ids: "span id" -> "span-id".
+fn target_key(t: Target) -> String {
+    t.label().replace(' ', "-")
+}
+
+/// The heading of the Telemetry section.
+pub(crate) fn telemetry_title(t: Option<&TelemetrySpec>) -> String {
+    match t {
+        None => "Telemetry: none".to_string(),
+        Some(TelemetrySpec::Otlp) => "Telemetry: OTLP (built-in)".to_string(),
+        Some(TelemetrySpec::Columns(c)) => {
+            let kinds: Vec<&str> = [BindSet::Span, BindSet::Log].into_iter().filter(|s| s.in_use(c)).map(BindSet::key).collect();
+            if kinds.is_empty() { format!("Telemetry: {}", plural(c.rules.len(), "rule")) } else { format!("Telemetry: {} · {}", plural(c.rules.len(), "rule"), kinds.join(", ")) }
+        }
+    }
+}
+
+/// The fields of `set` a record cannot do without, given the rules in use.
+pub(crate) fn required_targets(c: &ColumnsSpec, set: BindSet) -> Vec<Target> {
+    match set {
+        BindSet::Span => {
+            let has = |k: RecordKind| c.rules.iter().any(|r| r.record == k);
+            let (whole, start, end) = (has(RecordKind::Span), has(RecordKind::SpanStart), has(RecordKind::SpanEnd));
+            let mut v = vec![Target::TraceId, Target::SpanId];
+            if whole {
+                v.push(Target::Name);
+            }
+            if whole || start {
+                v.push(Target::Start);
+            }
+            if whole || end {
+                v.push(Target::End);
+            }
+            v
+        }
+        BindSet::Log => vec![Target::Time, Target::Body],
+    }
+}
+
+/// The required fields of `set` with nothing to read them from: no source,
+/// and (a log record's time and body) no column of the template the reader
+/// takes on its own; a span's start or end is there when the other one and
+/// the duration are.
+pub(crate) fn unbound_required(c: &ColumnsSpec, fields: &[String], set: BindSet) -> Vec<Target> {
+    let list = set.list(c);
+    let bound = |t: Target| list.iter().any(|b| b.target == t) || default_column(set, t).is_some_and(|col| fields.iter().any(|f| f == col));
+    required_targets(c, set)
+        .into_iter()
+        .filter(|t| match t {
+            Target::Start => !(bound(Target::Start) || (bound(Target::End) && bound(Target::Duration))),
+            Target::End => !(bound(Target::End) || (bound(Target::Start) && bound(Target::Duration))),
+            t => !bound(*t),
+        })
+        .collect()
+}
+
+/// What the Telemetry Mapping made of one line of the Preview.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LineTel {
+    pub kind: RecordKind,
+    pub spans: usize,
+    pub logs: usize,
+    /// "field: reason" of each error on the line.
+    pub errors: Vec<String>,
+}
+
+/// What the Telemetry Mapping made of the Preview's lines, by line (None: a
+/// continuation line, part of the record above).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TelPreview {
+    pub lines: Vec<Option<LineTel>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) struct TelCounts {
+    pub spans: usize,
+    pub logs: usize,
+    pub skipped: usize,
+    pub errors: usize,
+}
+
+impl TelCounts {
+    /// "8 spans · 11 logs · 0 skipped · 1 error".
+    pub fn summary(&self) -> String {
+        format!("{} · {} · {} skipped · {}", plural(self.spans, "span"), plural(self.logs, "log"), self.skipped, plural(self.errors, "error"))
+    }
+}
+
+impl TelPreview {
+    pub fn counts(&self) -> TelCounts {
+        let mut n = TelCounts::default();
+        for l in self.lines.iter().flatten() {
+            n.spans += l.spans;
+            n.logs += l.logs;
+            if l.kind == RecordKind::Skip && l.errors.is_empty() {
+                n.skipped += 1;
+            }
+            if !l.errors.is_empty() {
+                n.errors += 1;
+            }
+        }
+        n
+    }
+}
+
+/// The Telemetry Mapping (or the OTLP reader) over the Preview's lines: each
+/// line not a continuation is split by the template (`c`; a line it does
+/// not match is all MESSAGE, as Auto-detect reads it) and mapped with
+/// [`map_line`]; its continuation lines go with it. None: the format has no
+/// Telemetry Mapping.
+pub(crate) fn preview_telemetry(c: &CompiledFormat, spec: Option<&TelemetrySpec>, lines: &[String], source_file: &str) -> Option<TelPreview> {
+    let spec = spec?;
+    let cont = |i: usize, l: &str| i > 0 && l.starts_with(|c: char| c.is_whitespace());
+    let parents: Vec<(usize, &str)> = lines.iter().enumerate().filter(|(i, l)| !cont(*i, l)).map(|(i, l)| (i, l.as_str())).collect();
+    let preview = preview_format(c, &parents, parents.iter().map(|(i, l)| (*i, *l)));
+    let mut out = vec![None; lines.len()];
+    for (k, (i, l)) in parents.iter().enumerate() {
+        let src = Src { file: 0, line: *i as u64 };
+        let (kind, mapped) = match spec {
+            TelemetrySpec::Otlp => {
+                let m = otlp::read(l, src);
+                let kind = match m.records.first() {
+                    Some(Record::Log(_)) => RecordKind::Log,
+                    Some(_) => RecordKind::Span,
+                    None => RecordKind::Skip,
+                };
+                (kind, m)
+            }
+            TelemetrySpec::Columns(spec) => {
+                let pl = &preview.lines[k];
+                let columns: Vec<(&str, &str)> = if pl.matched {
+                    pl.fields.iter().filter(|(r, _)| r.start <= r.end && r.end <= l.len()).map(|(r, fi)| (c.fields[*fi].as_str(), &l[r.clone()])).collect()
+                } else {
+                    vec![("message", *l)]
+                };
+                let continuation: Vec<&str> = lines[i + 1..].iter().take_while(|x| x.starts_with(|c: char| c.is_whitespace())).map(String::as_str).collect();
+                let input = LineInput { columns: &columns, continuation: &continuation, source_file, src };
+                (classify(spec, &input), map_line(spec, &input))
+            }
+        };
+        let spans = mapped.records.iter().filter(|r| !matches!(r, Record::Log(_))).count();
+        let logs = mapped.records.len() - spans;
+        let errors = mapped.hits.iter().filter(|h| h.level == Level::Error).map(|h| format!("{}: {}", h.field, h.reason)).collect();
+        out[*i] = Some(LineTel { kind, spans, logs, errors });
+    }
+    Some(TelPreview { lines: out })
+}
+
+/// The record-kind label at the end of a Preview line; on a line with an
+/// error, red, and its field and reason on hover.
+fn tel_label(i: usize, t: Option<&LineTel>) -> View {
+    let slot = view().w(px(TEL_W)).flex_none().flex_row().justify_end().test_id(&format!("format-tel-line-{}", i + 1));
+    let Some(t) = t else { return slot };
+    let word = kind_label(t.kind).to_lowercase();
+    if t.errors.is_empty() {
+        let fg = if t.kind == RecordKind::Skip { pal::FAINT.get() } else { pal::FG2.get() };
+        return slot.child(chip(word, fg, pal::CHROME.get()));
+    }
+    let why = t.errors.join("; ");
+    slot.child(view().label(why.clone()).tooltip(tip(why)).test_id(&format!("format-tel-error-{}", i + 1)).child(chip(format!("{word} · error"), pal::ERROR.get(), pal::ERROR_SOFT.get())))
+}
+
+fn tip(t: String) -> View {
+    crate::start::tip(t)
+}
+
+/// The draft's Telemetry Mapping of columns, if it has one.
+fn tel_spec(w: Ws, page: &str) -> Option<ColumnsSpec> {
+    draft(w, page).and_then(|d| match d.telemetry {
+        Some(TelemetrySpec::Columns(c)) => Some(c),
+        _ => None,
+    })
+}
+
+/// Changes the draft's Telemetry Mapping of columns (made if it has none);
+/// one left with no rule and no source is none again. OTLP JSON Lines' stays.
+fn edit_tel(w: Ws, page: &str, f: impl FnOnce(&mut ColumnsSpec)) {
+    edit(w, page, |d| {
+        if d.id == formats::OTLP_FORMAT_ID || d.telemetry == Some(TelemetrySpec::Otlp) {
+            return;
+        }
+        let mut c = match d.telemetry.take() {
+            Some(TelemetrySpec::Columns(c)) => c,
+            _ => ColumnsSpec::default(),
+        };
+        f(&mut c);
+        d.telemetry = (c != ColumnsSpec::default()).then_some(TelemetrySpec::Columns(c));
+    });
+}
+
+/// A new rule: on a mapping with none, every line is a log record (time and
+/// body read TIMESTAMP and MESSAGE on their own); else a Span when a column
+/// has some text, put before the first rule that holds for every line so
+/// that it can hold at all.
+fn add_rule(c: &mut ColumnsSpec, fields: &[String]) {
+    if c.rules.is_empty() {
+        c.rules.push(Rule { when: None, record: RecordKind::Log });
+        return;
+    }
+    let column = if fields.iter().any(|f| f == "message") { "message".to_string() } else { fields.first().cloned().unwrap_or_else(|| "message".into()) };
+    let rule = Rule { when: Some(Cond { column, op: CondOp::Contains, value: String::new() }), record: RecordKind::Span };
+    let at = c.rules.iter().position(|r| r.when.is_none()).unwrap_or(c.rules.len());
+    c.rules.insert(at, rule);
+}
+
+/// What the Telemetry section draws from: it is built again only when this
+/// changes, not at each key typed in one of its fields (which would lose the focus).
+#[derive(Clone, PartialEq)]
+struct TelShape {
+    open: bool,
+    built_in: bool,
+    title: String,
+    /// The mapping with the text typed in its fields left out.
+    spec: Option<ColumnsSpec>,
+    fields: Vec<String>,
+}
+
+fn blank(c: &ColumnsSpec) -> ColumnsSpec {
+    let mut c = c.clone();
+    for r in &mut c.rules {
+        if let Some(w) = &mut r.when {
+            w.value.clear();
+        }
+    }
+    for b in c.span.iter_mut().chain(c.log.iter_mut()) {
+        match &mut b.source {
+            Source::Json { path, .. } => path.clear(),
+            Source::Const { value } => value.clear(),
+            _ => {}
+        }
+    }
+    c
+}
+
+/// The Telemetry section of the editor, between Fields and Preview: folded at
+/// first, its heading says what the format has ("Telemetry: none"). Open: the
+/// rules that say what kind of record a line is, and for each kind in use the
+/// fields of that record with their source and converter. OTLP JSON Lines'
+/// is the built-in reader and cannot be changed here.
+fn telemetry_section(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View {
+    let p = page.clone();
+    let shape = computed(move || {
+        let d = get();
+        TelShape {
+            open: w.fmt.tel_open.with(|v| v.contains(&p)),
+            built_in: d.id == formats::OTLP_FORMAT_ID || d.telemetry == Some(TelemetrySpec::Otlp),
+            title: telemetry_title(d.telemetry.as_ref()),
+            spec: match &d.telemetry {
+                Some(TelemetrySpec::Columns(c)) => Some(blank(c)),
+                _ => None,
+            },
+            fields: compile_template(&d.good).map(|c| c.fields).unwrap_or_default(),
+        }
+    });
+    view().mt(px(BLOCK_GAP)).test_id("format-telemetry").child(dynamic(move || tel_body(w, &page, shape.get())))
+}
+
+fn tel_body(w: Ws, page: &str, s: TelShape) -> View {
+    let title = ui(s.title.clone()).font_weight(weight::medium()).text_color(rgb(pal::FG2.get())).test_id("format-telemetry-title");
+    if s.built_in {
+        return view().child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(sp::LG))
+                .test_id("format-telemetry-head")
+                .child(title)
+                .child(ui("Read by the built-in OTLP reader; it cannot be changed here.").text_size(px(font::SM)).text_color(rgb(pal::FAINT.get()))),
+        );
+    }
+    let p = page.to_string();
+    let head = row_btn()
+        .gap(px(sp::SM))
+        .py(px(sp::XS))
+        .rounded(px(radius::MD))
+        .label(if s.open { "Fold Telemetry" } else { "Open Telemetry" })
+        .test_id("format-telemetry-head")
+        .on_press(move || {
+            w.fmt.tel_open.update(|v| {
+                if let Some(i) = v.iter().position(|x| *x == p) {
+                    v.remove(i);
+                } else {
+                    v.push(p.clone());
+                }
+            })
+        })
+        .child(icon(if s.open { ic::CHEV_DOWN } else { ic::CHEV_RIGHT }, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
+        .child(title);
+    let mut out = view().child(view().flex_row().child(head));
+    if !s.open {
+        return out;
+    }
+    let fields = s.fields.clone();
+    let pa = page.to_string();
+    let add = {
+        let fields = fields.clone();
+        text_btn("+ Add rule", "format-tel-add-rule", move || edit_tel(w, &pa, |c| add_rule(c, &fields)))
+    };
+    let Some(spec) = s.spec else {
+        return out.child(
+            view()
+                .mt(px(sp::SM))
+                .gap(px(sp::SM))
+                .child(ui("No Telemetry Mapping: the lines are not read as spans or log records. Add a rule to say what kind of record a line is.").whitespace_normal().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())))
+                .child(view().flex_row().child(add)),
+        );
+    };
+    out = out.child(cap("Rules").mt(px(sp::MD)).mb(px(sp::XS)));
+    let n = spec.rules.len();
+    for (i, r) in spec.rules.iter().enumerate() {
+        out = out.child(rule_row(w, page, i, r, n, &fields));
+    }
+    out = out
+        .child(view().flex_row().mt(px(sp::XS)).child(add))
+        .child(ui("The first rule that holds says what a line is; a line no rule holds is skipped.").whitespace_normal().mt(px(sp::XS)).text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())));
+    for set in [BindSet::Span, BindSet::Log] {
+        if set.in_use(&spec) {
+            out = out.child(bind_table(w, page, set, &spec, &fields));
+        }
+    }
+    out
+}
+
+/// A small button that opens a menu, saying what is picked.
+fn pick_btn(label: String, id: String, items: impl Fn() -> Vec<MenuItem> + 'static) -> View {
+    pressable()
+        .h(px(size::BTN))
+        .px(px(sp::MD))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(sp::XS))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(rgb(pal::LINE.get()))
+        .test_id(&id)
+        .on_press(move || {
+            let _ = popup_menu(items());
+        })
+        .child(mono(label).text_color(rgb(pal::FG2.get())))
+        .child(ui("▾").text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())))
+}
+
+/// A text field of the Telemetry section; it writes the draft at each key.
+fn tel_input(label: &'static str, placeholder: &'static str, id: String, value: impl Fn() -> String + 'static, change: impl Fn(&str) + 'static) -> nsh_core::element::Input {
+    input()
+        .w(px(TEL_INPUT_W))
+        .h(px(size::BTN))
+        .px(px(sp::SM))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(rgb(pal::LINE.get()))
+        .font_family(MONO)
+        .text_size(px(font::MONO))
+        .label(label)
+        .placeholder(placeholder)
+        .value(value)
+        .on_change(move |t: &str| change(t))
+        .test_id(&id)
+}
+
+/// One rule: "When ‹column› ‹equals› ‹value› → ‹Span›", moved up or down, removed.
+fn rule_row(w: Ws, page: &str, i: usize, r: &Rule, n: usize, fields: &[String]) -> View {
+    let id = |x: &str| format!("format-tel-rule-{i}-{x}");
+    let set_rule = {
+        let p = page.to_string();
+        move |f: Box<dyn FnOnce(&mut Rule)>| {
+            edit_tel(w, &p, |c| {
+                if let Some(r) = c.rules.get_mut(i) {
+                    f(r);
+                }
+            })
+        }
+    };
+    let column = {
+        let (fields, when, set_rule) = (fields.to_vec(), r.when.clone(), set_rule.clone());
+        pick_btn(when.as_ref().map_or("any line".to_string(), |c| c.column.clone()), id("column"), move || {
+            let s = set_rule.clone();
+            let mut items = vec![MenuItem::new("any line").checked(when.is_none()).on_select(move || s(Box::new(|r: &mut Rule| r.when = None)))];
+            for f in &fields {
+                let (s, f2) = (set_rule.clone(), f.clone());
+                items.push(MenuItem::new(f.clone()).checked(when.as_ref().is_some_and(|c| c.column == *f)).on_select(move || {
+                    let f2 = f2.clone();
+                    s(Box::new(move |r: &mut Rule| {
+                        // Another column keeps the condition's test and value.
+                        let (op, value) = r.when.take().map_or((CondOp::Eq, String::new()), |c| (c.op, c.value));
+                        r.when = Some(Cond { column: f2, op, value });
+                    }))
+                }));
+            }
+            items
+        })
+    };
+    let mut row = view()
+        .flex_row()
+        .items_center()
+        .gap(px(sp::SM))
+        .py(px(sp::XS))
+        .border_b(px(1.0))
+        .border_color(rgb(pal::LINE_FAINT.get()))
+        .test_id(&format!("format-tel-rule-{i}"))
+        .child(ui("When").text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())))
+        .child(column);
+    if let Some(c) = &r.when {
+        let op = c.op;
+        let s = set_rule.clone();
+        row = row.child(pick_btn(op_label(op).to_string(), id("op"), move || {
+            OPS.iter()
+                .map(|o| {
+                    let (s, o) = (s.clone(), *o);
+                    MenuItem::new(op_label(o)).checked(o == op).on_select(move || {
+                        s(Box::new(move |r: &mut Rule| {
+                            if let Some(c) = &mut r.when {
+                                c.op = o;
+                            }
+                        }))
+                    })
+                })
+                .collect()
+        }));
+        let (pv, pc) = (page.to_string(), page.to_string());
+        row = row.child(tel_input(
+            "Rule value",
+            "value",
+            id("value"),
+            move || tel_spec(w, &pv).and_then(|c| c.rules.get(i).and_then(|r| r.when.as_ref().map(|c| c.value.clone()))).unwrap_or_default(),
+            move |t: &str| {
+                let t = t.to_string();
+                edit_tel(w, &pc, |c| {
+                    if let Some(Rule { when: Some(c), .. }) = c.rules.get_mut(i) {
+                        c.value = t;
+                    }
+                })
+            },
+        ));
+    }
+    let record = r.record;
+    let s = set_rule.clone();
+    row = row.child(ui("→").text_color(rgb(pal::MUTED.get()))).child(pick_btn(kind_label(record).to_string(), id("record"), move || {
+        KINDS
+            .iter()
+            .map(|k| {
+                let (s, k) = (s.clone(), *k);
+                MenuItem::new(kind_label(k)).checked(k == record).on_select(move || s(Box::new(move |r: &mut Rule| r.record = k)))
+            })
+            .collect()
+    }));
+    row = row.child(spacer());
+    let mv = |to: usize| {
+        let p = page.to_string();
+        move || {
+            edit_tel(w, &p, |c| {
+                if i < c.rules.len() && to < c.rules.len() {
+                    c.rules.swap(i, to);
+                }
+            })
+        }
+    };
+    if i > 0 {
+        row = row.child(text_btn("↑", id("up"), mv(i - 1)));
+    }
+    if i + 1 < n {
+        row = row.child(text_btn("↓", id("down"), mv(i + 1)));
+    }
+    let p = page.to_string();
+    row.child(text_btn("Remove", id("remove"), move || {
+        edit_tel(w, &p, |c| {
+            if i < c.rules.len() {
+                c.rules.remove(i);
+            }
+        })
+    }))
+}
+
+/// The fields of a span or of a log record: each with its source and its
+/// converter; a required one with nothing to read it from is marked.
+fn bind_table(w: Ws, page: &str, set: BindSet, spec: &ColumnsSpec, fields: &[String]) -> View {
+    let missing = unbound_required(spec, fields, set);
+    let required = required_targets(spec, set);
+    let list = set.list(spec);
+    let head = |t: &'static str| ui(t).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()));
+    let mut out = view()
+        .mt(px(sp::LG))
+        .test_id(&format!("format-tel-{}-fields", set.key()))
+        .child(cap(match set {
+            BindSet::Span => "Span fields",
+            BindSet::Log => "Log record fields",
+        }).mb(px(sp::XS)))
+        .child(view().flex_row().py(px(sp::XS)).border_b(px(1.0)).border_color(rgb(pal::LINE_SOFT.get())).child(head("Field").w(px(TEL_FIELD_W))).child(head("Source").flex_1()).child(head("Converter").w(px(FIELD_COL_W))));
+    for &t in set.targets() {
+        let at: Vec<usize> = list.iter().enumerate().filter(|(_, b)| b.target == t).map(|(i, _)| i).collect();
+        if t != Target::Attributes {
+            out = out.child(bind_row(w, page, set, t, at.first().copied(), list, fields, required.contains(&t), missing.contains(&t), target_key(t)));
+            continue;
+        }
+        // Attributes: one row per source (they add up), an empty one when there is none.
+        if at.is_empty() {
+            out = out.child(bind_row(w, page, set, t, None, list, fields, false, false, target_key(t)));
+        }
+        for (n, i) in at.iter().enumerate() {
+            out = out.child(bind_row(w, page, set, t, Some(*i), list, fields, false, false, format!("{}-{n}", target_key(t))));
+        }
+        if !at.is_empty() {
+            let (p, f) = (page.to_string(), fields.first().cloned().unwrap_or_else(|| "message".into()));
+            out = out.child(view().flex_row().mt(px(sp::XS)).child(text_btn("+ Add attributes source", format!("format-tel-{}-attributes-add", set.key()), move || {
+                let f = f.clone();
+                edit_tel(w, &p, |c| set.list_mut(c).push(Binding { target: Target::Attributes, source: Source::Column { name: f }, convert: Convert::Kv }))
+            })));
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bind_row(w: Ws, page: &str, set: BindSet, t: Target, at: Option<usize>, list: &[Binding], fields: &[String], required: bool, missing: bool, key: String) -> View {
+    let id = |x: &str| format!("format-tel-{}-{key}{x}", set.key());
+    let b = at.and_then(|i| list.get(i)).cloned();
+    // Sets the source of this row: a new binding when it has none.
+    let set_source = {
+        let p = page.to_string();
+        move |src: Source| {
+            edit_tel(w, &p, |c| {
+                let l = set.list_mut(c);
+                match at {
+                    Some(i) if i < l.len() => l[i].source = src,
+                    _ => l.push(Binding { target: t, source: src, convert: default_convert(t) }),
+                }
+            })
+        }
+    };
+    let src_label = match b.as_ref().map(|b| &b.source) {
+        None => match default_column(set, t).filter(|c| fields.iter().any(|f| f == c)) {
+            Some(c) => format!("{c} (default)"),
+            None => "—".to_string(),
+        },
+        Some(Source::Column { name }) => name.clone(),
+        Some(Source::Json { column, .. }) => format!("JSON in {column}"),
+        Some(Source::Const { .. }) => "constant".to_string(),
+        Some(Source::SourceFile) => "Source File name".to_string(),
+    };
+    let source = {
+        let (fields, now, p) = (fields.to_vec(), b.as_ref().map(|b| b.source.clone()), page.to_string());
+        pick_btn(src_label, id("-source"), move || {
+            let p = p.clone();
+            let mut items = vec![MenuItem::new("None").checked(now.is_none()).disabled(now.is_none()).on_select(move || {
+                edit_tel(w, &p, |c| {
+                    let l = set.list_mut(c);
+                    if let Some(i) = at.filter(|i| *i < l.len()) {
+                        l.remove(i);
+                    }
+                })
+            })];
+            items.push(MenuItem::separator());
+            for f in &fields {
+                let (s, f2) = (set_source.clone(), f.clone());
+                items.push(MenuItem::new(f.clone()).checked(now == Some(Source::Column { name: f.clone() })).on_select(move || s(Source::Column { name: f2.clone() })));
+            }
+            let path = match &now {
+                Some(Source::Json { path, .. }) => path.clone(),
+                _ => String::new(),
+            };
+            let json: Vec<MenuItem> = fields
+                .iter()
+                .map(|f| {
+                    let (s, f2, path) = (set_source.clone(), f.clone(), path.clone());
+                    MenuItem::new(f.clone()).checked(matches!(&now, Some(Source::Json { column, .. }) if column == f)).on_select(move || s(Source::Json { column: f2.clone(), path: path.clone() }))
+                })
+                .collect();
+            items.push(MenuItem::submenu("JSON in column", json));
+            let (s, kept) = (set_source.clone(), match &now {
+                Some(Source::Const { value }) => value.clone(),
+                _ => String::new(),
+            });
+            items.push(MenuItem::new("Constant").checked(matches!(now, Some(Source::Const { .. }))).on_select(move || s(Source::Const { value: kept.clone() })));
+            let s = set_source.clone();
+            items.push(MenuItem::new("Source File name").checked(now == Some(Source::SourceFile)).on_select(move || s(Source::SourceFile)));
+            items
+        })
+    };
+    let mut label = view().w(px(TEL_FIELD_W)).flex_none().flex_row().items_center().gap(px(sp::SM)).child(mono(t.label()));
+    if missing {
+        label = label.child(ui("required · not set").text_size(px(font::CAP)).text_color(rgb(pal::ERROR.get())).test_id(&id("-missing")));
+    } else if required {
+        label = label.child(ui("required").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())));
+    }
+    let mut src = view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(sp::SM)).child(source);
+    let text_of = move |p: &str| -> Option<String> {
+        tel_spec(w, p).and_then(|c| at.and_then(|i| set.list(&c).get(i).cloned())).map(|b| match b.source {
+            Source::Json { path, .. } => path,
+            Source::Const { value } => value,
+            _ => String::new(),
+        })
+    };
+    let write = {
+        let p = page.to_string();
+        move |t: &str| {
+            let t = t.to_string();
+            edit_tel(w, &p, |c| {
+                if let Some(b) = match at { Some(i) => set.list_mut(c).get_mut(i), None => None } {
+                    match &mut b.source {
+                        Source::Json { path, .. } => *path = t,
+                        Source::Const { value } => *value = t,
+                        _ => {}
+                    }
+                }
+            })
+        }
+    };
+    match b.as_ref().map(|b| &b.source) {
+        Some(Source::Json { .. }) => {
+            let p = page.to_string();
+            src = src.child(tel_input("JSON path", "a.b.c", id("-path"), move || text_of(&p).unwrap_or_default(), write));
+        }
+        Some(Source::Const { .. }) => {
+            let p = page.to_string();
+            src = src.child(tel_input("Constant", "value", id("-const"), move || text_of(&p).unwrap_or_default(), write));
+        }
+        _ => {}
+    }
+    let conv = match b.as_ref().map(|b| b.convert) {
+        None => view().w(px(FIELD_COL_W)),
+        Some(now) => {
+            let p = page.to_string();
+            view().w(px(FIELD_COL_W)).flex_row().child(pick_btn(convert_label(now).to_string(), id("-convert"), move || {
+                CONVERTERS
+                    .iter()
+                    .map(|(l, c)| {
+                        let (p, c) = (p.clone(), *c);
+                        MenuItem::new(*l).checked(c == now).on_select(move || {
+                            edit_tel(w, &p, |x| {
+                                if let Some(b) = match at { Some(i) => set.list_mut(x).get_mut(i), None => None } {
+                                    b.convert = c;
+                                }
+                            })
+                        })
+                    })
+                    .collect()
+            }))
+        }
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .py(px(sp::XS))
+        .border_b(px(1.0))
+        .border_color(rgb(pal::LINE_FAINT.get()))
+        .bg(rgb(if missing { pal::ERROR_SOFT.get() } else { pal::BG.get() }))
+        .test_id(&id(""))
+        .child(label)
+        .child(src)
+        .child(conv)
+}
+
+#[cfg(test)]
+mod telemetry_tests {
+    use super::*;
+
+    const TEMPLATE: &str = "%{TIMESTAMP:timestamp} %{WORD:what} %{NOTSPACE:trace} %{NOTSPACE:span} %{GREEDY:message}";
+
+    fn spec() -> ColumnsSpec {
+        let col = |n: &str| Source::Column { name: n.into() };
+        ColumnsSpec {
+            rules: vec![
+                Rule { when: Some(Cond { column: "what".into(), op: CondOp::Eq, value: "span".into() }), record: RecordKind::Span },
+                Rule { when: Some(Cond { column: "what".into(), op: CondOp::Eq, value: "log".into() }), record: RecordKind::Log },
+            ],
+            span: vec![
+                Binding { target: Target::TraceId, source: col("trace"), convert: Convert::Id },
+                Binding { target: Target::SpanId, source: col("span"), convert: Convert::Id },
+                Binding { target: Target::Name, source: col("message"), convert: Convert::Text },
+                Binding { target: Target::Start, source: col("timestamp"), convert: Convert::Time { unit: None } },
+                Binding { target: Target::Duration, source: Source::Const { value: "5ms".into() }, convert: Convert::Duration { unit: None } },
+            ],
+            log: vec![],
+            enums: vec![],
+        }
+    }
+
+    fn fields() -> Vec<String> {
+        compile_template(TEMPLATE).unwrap().fields
+    }
+
+    // Spec log-format-editor, "Field bắt buộc chưa gán": a rule → Span with no source for span id.
+    #[test]
+    fn a_required_field_with_no_source_is_marked() {
+        let mut c = spec();
+        assert!(unbound_required(&c, &fields(), BindSet::Span).is_empty());
+        c.span.retain(|b| b.target != Target::SpanId);
+        assert_eq!(unbound_required(&c, &fields(), BindSet::Span), vec![Target::SpanId]);
+        // Start comes from end and duration when it has no source of its own.
+        c.span.retain(|b| b.target != Target::Start);
+        c.span.push(Binding { target: Target::End, source: Source::Column { name: "timestamp".into() }, convert: Convert::Time { unit: None } });
+        assert_eq!(unbound_required(&c, &fields(), BindSet::Span), vec![Target::SpanId]);
+        // A log record reads TIMESTAMP and MESSAGE on its own.
+        assert!(unbound_required(&c, &fields(), BindSet::Log).is_empty());
+        assert_eq!(unbound_required(&c, &["level".to_string()], BindSet::Log), vec![Target::Time, Target::Body]);
+    }
+
+    #[test]
+    fn the_heading_says_what_the_format_has() {
+        assert_eq!(telemetry_title(None), "Telemetry: none");
+        assert_eq!(telemetry_title(Some(&TelemetrySpec::Otlp)), "Telemetry: OTLP (built-in)");
+        assert_eq!(telemetry_title(Some(&TelemetrySpec::Columns(spec()))), "Telemetry: 2 rules · span, log");
+    }
+
+    // Spec log-format-editor, "Đếm trên Preview": 20 lines, 8 spans, 11 logs, 1 span without a span id.
+    #[test]
+    fn the_preview_counts_spans_logs_skipped_and_errors() {
+        let mut lines = Vec::new();
+        for i in 0..8 {
+            lines.push(format!("2026-12-07 10:00:0{i}.000 span 0af7651916cd43dd8448eb211c80319c b7ad6b716920333{i} checkout"));
+        }
+        for i in 0..11 {
+            lines.push(format!("2026-12-07 10:00:1{}.000 log - - order {i} placed", i % 10));
+        }
+        lines.push("2026-12-07 10:00:30.000 span 0af7651916cd43dd8448eb211c80319c 0000000000000000 pay".to_string());
+        let c = compile_template(TEMPLATE).unwrap();
+        let t = preview_telemetry(&c, Some(&TelemetrySpec::Columns(spec())), &lines, "app.log").unwrap();
+        assert_eq!(t.counts().summary(), "8 spans · 11 logs · 0 skipped · 1 error");
+        let bad = t.lines[19].as_ref().unwrap();
+        assert_eq!((bad.kind, bad.errors.clone()), (RecordKind::Span, vec!["span id: missing".to_string()]));
+        assert_eq!(t.lines[0].as_ref().unwrap().kind, RecordKind::Span);
+        assert_eq!(t.lines[8].as_ref().unwrap().kind, RecordKind::Log);
+        // No mapping: nothing to count.
+        assert!(preview_telemetry(&c, None, &lines, "app.log").is_none());
+    }
+
+    #[test]
+    fn a_new_rule_goes_before_the_one_that_holds_for_every_line() {
+        let mut c = ColumnsSpec::default();
+        add_rule(&mut c, &fields());
+        assert_eq!(c.rules, vec![Rule { when: None, record: RecordKind::Log }]);
+        add_rule(&mut c, &fields());
+        assert_eq!(c.rules.len(), 2);
+        assert_eq!(c.rules[0].record, RecordKind::Span);
+        assert_eq!(c.rules[1].when, None);
+    }
 }

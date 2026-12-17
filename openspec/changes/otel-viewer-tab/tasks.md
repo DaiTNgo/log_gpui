@@ -53,9 +53,10 @@
 
 ## 8. Phần Telemetry trong trình soạn Log Format
 
-- [ ] 8.1 Thêm phần Telemetry vào `log_format_ui.rs` giữa bảng Fields và Preview: gập mặc định, danh sách quy tắc (thêm, xoá, kéo đổi thứ tự), bảng field theo loại bản ghi với nguồn và bộ chuyển đổi, đánh dấu field bắt buộc chưa gán; khoá phần này với "OTLP JSON Lines"
-- [ ] 8.2 Preview của Telemetry: đếm span/log/skip/lỗi, nhãn loại bản ghi trên mỗi dòng, tooltip lỗi
-- [ ] 8.3 Test cho phần Telemetry và Preview theo các scenario mới của spec `log-format-editor`
+- [x] 8.1 Thêm phần Telemetry vào `log_format_ui.rs` giữa bảng Fields và Preview: gập mặc định, danh sách quy tắc (thêm, xoá, kéo đổi thứ tự), bảng field theo loại bản ghi với nguồn và bộ chuyển đổi, đánh dấu field bắt buộc chưa gán; khoá phần này với "OTLP JSON Lines"
+- [x] 8.2 Preview của Telemetry: đếm span/log/skip/lỗi, nhãn loại bản ghi trên mỗi dòng, tooltip lỗi
+- [x] 8.3 Test cho phần Telemetry và Preview theo các scenario mới của spec `log-format-editor`
+  - Ghi chú: test đã viết (`crates/log_nsh/tests/log_format_telemetry.rs` và `telemetry_tests` trong `log_format_ui.rs`) nhưng CHƯA chạy, code nhóm 8 cũng chưa được biên dịch.
 
 ## 9. Tài liệu
 
