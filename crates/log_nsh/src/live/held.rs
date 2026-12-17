@@ -254,6 +254,32 @@ impl Text {
         }
     }
 
+    /// Drops the newest `k` lines (those after the last Checkpoint), and
+    /// reads the rest through a new source; the old one is let go.
+    fn drop_bottom(&mut self, k: usize) -> std::io::Result<()> {
+        let Text::Cache { cache, chain, segs } = self else { return Ok(()) };
+        cache.drop_bottom(k)?;
+        let (new, n) = Self::chain_of(cache)?;
+        *segs = n;
+        std::mem::replace(chain, new).release();
+        cache.retry_removals();
+        Ok(())
+    }
+
+    /// Where a new source reads on from the lines kept (decision 6): the
+    /// last Checkpoint, and where the oldest line kept starts on the Device
+    /// when it is of the newest Generation. None: no Checkpoint to tell the
+    /// file is the same.
+    fn resume_point(&self) -> Option<crate::device::ResumeFrom> {
+        let Text::Cache { cache, .. } = self else { return None };
+        let checkpoint = cache.checkpoint()?;
+        let generations = &cache.meta().generations;
+        let lens = cache.lens_of(generations.len().checked_sub(1)?);
+        let held: u64 = lens.iter().map(|&l| u64::from(l)).sum();
+        let held_start = (generations.len() == 1).then(|| checkpoint.server_end.saturating_sub(held));
+        crate::device::ResumeFrom::from_checkpoint(checkpoint, held_start).map(|r| r.with_held_lines(lens.len()))
+    }
+
     /// Files a reader held open when they were dropped go now.
     fn retry_removals(&mut self) {
         if let Text::Cache { cache, .. } = self {
@@ -276,6 +302,12 @@ pub struct LiveFile {
     /// lines it has stay shown (decision 8). The notice said once.
     cache_error: Option<String>,
     notice: Option<String>,
+    /// Lines taken in after the last Checkpoint: a source that reads on
+    /// from it sends them again, so they go when the file sleeps.
+    since_checkpoint: usize,
+    /// Its Log Space is Dormant (decision 4): no source, no Line Index; the
+    /// lines stay in its Remote Cache.
+    asleep: bool,
     options: IndexOptions,
     /// The Arrival Times of its lines, when it is a Local Live File whose
     /// lines have no time of their own (read by `options`, so a Line Index
@@ -376,6 +408,8 @@ impl LiveFile {
             text,
             cache_error: None,
             notice: None,
+            since_checkpoint: 0,
+            asleep: false,
             options,
             arrival,
             own: None,
@@ -434,6 +468,17 @@ impl LiveFile {
         match &self.text {
             Text::Cache { cache, .. } => Some(cache.dir().to_path_buf()),
             Text::Memory(_) => None,
+        }
+    }
+
+    /// It leaves its Log Space (removed, or Edit… made it another file): its
+    /// Remote Cache is closed and its folder removed (decision 3).
+    pub fn forget_cache(self) {
+        let Some(dir) = self.cache_dir() else { return };
+        // Closed first: its lock goes with it.
+        drop(self);
+        if let Err(e) = log_core::remote::cache::remove(&dir) {
+            log::warn!("Remote Cache not removed: {} ({e})", dir.display());
         }
     }
 
@@ -562,7 +607,8 @@ impl LiveFile {
     }
 
     pub fn held(&self) -> usize {
-        self.parsed.len()
+        // Asleep, its Line Index is let go: its Remote Cache counts them.
+        if self.asleep { self.text.line_count() } else { self.parsed.len() }
     }
 
     /// Its lines have no time of their own, so each shows the time the app
@@ -589,6 +635,7 @@ impl LiveFile {
     }
 
     /// The lines held, as they were written.
+    #[cfg(test)]
     pub fn bytes(&self) -> Vec<u8> {
         let source = self.text.source();
         let n = source.len().unwrap_or(0) as usize;
@@ -601,6 +648,40 @@ impl LiveFile {
         let source = self.text.source();
         let n = source.len().unwrap_or(0) as usize;
         move || source.read_range(0, n).unwrap_or_default()
+    }
+
+    /// Writes the lines held now to a file, later on another thread (Save
+    /// output, decision 9): a Remote Cache's segments are copied from disk
+    /// as they stand now, a segment from after the lines that left the Live
+    /// Window; text in memory is written as it is.
+    pub fn write_later(&self) -> impl FnOnce(&std::path::Path) -> std::io::Result<()> + Send + use<> {
+        let segments: Option<Vec<(PathBuf, u64, u64)>> = match &self.text {
+            Text::Cache { cache, .. } => Some(
+                cache
+                    .meta()
+                    .generations
+                    .iter()
+                    .flat_map(|g| g.segments.iter().map(|s| (s.skip_bytes, s.bytes)))
+                    .zip(cache.segment_paths())
+                    .map(|((skip, bytes), (_, path))| (path, skip, bytes))
+                    .collect(),
+            ),
+            Text::Memory(_) => None,
+        };
+        let read = self.bytes_later();
+        move |to| match segments {
+            Some(segments) => {
+                use std::io::{Read as _, Seek as _};
+                let mut out = std::io::BufWriter::new(std::fs::File::create(to)?);
+                for (path, skip, bytes) in segments {
+                    let mut seg = std::fs::File::open(&path)?;
+                    seg.seek(std::io::SeekFrom::Start(skip))?;
+                    std::io::copy(&mut seg.take(bytes.saturating_sub(skip)), &mut out)?;
+                }
+                std::io::Write::flush(&mut out)
+            }
+            None => std::fs::write(to, read()),
+        }
     }
 
     pub fn send(&self, c: SourceCommand) {
@@ -754,11 +835,15 @@ impl LiveFile {
             }
         }
         match ev {
-            SourceEvent::Tail { lines, bytes, .. } => self.push(&lines, &bytes),
+            SourceEvent::Tail { lines, bytes, .. } => {
+                self.since_checkpoint += lines.len();
+                self.push(&lines, &bytes)
+            }
             SourceEvent::Append { lines, bytes, arrival_ms, .. } => {
                 let from = self.held();
                 // Before the lines are indexed, which read their times from it.
                 self.arrival.batch(from, &lines, arrival_ms, self.options.format.as_deref());
+                self.since_checkpoint += lines.len();
                 let structural = self.push(&lines, &bytes);
                 self.errors += self.errors_from(from);
                 structural
@@ -876,8 +961,9 @@ impl LiveFile {
             // a Dormant Tab reads on from there (decision 5).
             SourceEvent::Checkpoint { generation, inode, server_end, head_hash, tail_hash } => {
                 let checkpoint = Checkpoint { generation, inode, server_end, head_hash: Some(head_hash), tail_hash: Some(tail_hash) };
-                if let Err(e) = self.text.set_checkpoint(checkpoint) {
-                    self.cache_failed(&e);
+                match self.text.set_checkpoint(checkpoint) {
+                    Ok(()) => self.since_checkpoint = 0,
+                    Err(e) => self.cache_failed(&e),
                 }
                 false
             }
@@ -905,6 +991,69 @@ impl LiveFile {
                 t.push_str(&p);
             })
             .or_insert(text);
+    }
+
+    /// Its Log Space goes Dormant (decision 4): its source closes and what
+    /// it sent is dropped, the lines after the last Checkpoint go from the
+    /// bottom of its Remote Cache (the next source sends them again), and
+    /// its Line Index is let go. Its Remote Cache, Breaks and places stay.
+    fn sleep(&mut self) {
+        self.send(SourceCommand::Close);
+        while self.handle.events.try_recv().is_ok() {}
+        self.pending.clear();
+        self.waiting = 0;
+        self.loading = None;
+        self.lost = None;
+        self.asked = false;
+        let held = self.held();
+        let k = self.since_checkpoint.min(held);
+        if k > 0 {
+            match self.text.drop_bottom(k) {
+                Ok(()) => {
+                    // A Break below the lines dropped stays at the end.
+                    let end = held - k;
+                    self.breaks = std::mem::take(&mut self.breaks).into_iter().fold(BTreeMap::new(), |mut m, (pos, t)| {
+                        m.entry(pos.min(end)).and_modify(|x: &mut String| {
+                            x.push_str(" · ");
+                            x.push_str(&t);
+                        }).or_insert(t);
+                        m
+                    });
+                    self.arrival.reframe(0, end);
+                }
+                Err(e) => self.cache_failed(&e),
+            }
+        }
+        self.since_checkpoint = 0;
+        self.asleep = true;
+        self.parsed = ParsedFile::empty();
+    }
+
+    /// Where its new source reads on from, when its Log Space wakes: None
+    /// when the file must be read again from scratch ([`Self::restart`]).
+    pub fn resume_point(&self) -> Option<crate::device::ResumeFrom> {
+        self.text.resume_point()
+    }
+
+    /// Its Log Space is chosen again: its lines are indexed again from its
+    /// Remote Cache, and `handle` reads on (from the resume point given to
+    /// it, or from scratch when `fresh`, what is kept going). `Err`: no
+    /// source could be made; the lines kept still show.
+    fn wake(&mut self, handle: Result<SourceHandle, String>, fresh: bool, window: usize) {
+        match handle {
+            Ok(h) if fresh => {
+                // Asleep still: `restart` places the next line after every one held.
+                self.restart(h, window);
+                self.status = SourceStatus::Connecting;
+            }
+            Ok(h) => {
+                self.handle = h;
+                self.status = SourceStatus::Connecting;
+            }
+            Err(e) => self.status = SourceStatus::Error(e),
+        }
+        self.asleep = false;
+        self.parsed = Self::index(self.text.source(), &self.options);
     }
 
     /// The Live Window holds: the oldest lines past it go (not after Load more).
@@ -969,6 +1118,9 @@ pub struct LiveSpace {
     /// "Giờ như trong file": the rows show and are ordered by the time in the
     /// file, whatever `clock_offsets` holds (which is kept, not cleared).
     pub raw_time: bool,
+    /// A Dormant Tab's (decision 4): its files read nothing and hold no Line
+    /// Index, their lines in their Remote Caches; chosen again, it wakes.
+    pub dormant: bool,
 }
 
 /// The largest Clock Offset of a place, in milliseconds (±1 hour).
@@ -1019,7 +1171,7 @@ pub const LINES_PER_PUMP: usize = 20_000;
 
 impl LiveSpace {
     pub fn new(name: String, limits: Limits) -> Self {
-        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, source_formats: BTreeMap::new(), reading: Default::default(), version: 0, hidden: false, clock_offsets: BTreeMap::new(), raw_time: false }
+        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, source_formats: BTreeMap::new(), reading: Default::default(), version: 0, hidden: false, clock_offsets: BTreeMap::new(), raw_time: false, dormant: false }
     }
 
     /// Works out the Log Format its files are read with, from how many it
@@ -1198,6 +1350,52 @@ impl LiveSpace {
         self.files.iter().all(|f| f.handle.events.is_empty() && (self.paused.is_some() || f.pending.is_empty()))
     }
 
+    /// Whether it can go Dormant keeping its lines (decision 4): every file
+    /// keeps them in a Remote Cache. A Local Live File, a Browser Console or
+    /// a Logcat keeps its text in memory: such a Log Space goes Dormant as
+    /// before, its lines let go.
+    pub fn can_sleep(&self) -> bool {
+        !self.files.is_empty() && self.files.iter().all(LiveFile::cached)
+    }
+
+    /// Goes Dormant ([`LiveFile::sleep`]): nothing is read and no Line Index
+    /// or build is held; the lines stay in the Remote Caches.
+    pub fn sleep(&mut self) {
+        for f in &mut self.files {
+            f.sleep();
+        }
+        self.dormant = true;
+        self.hidden = false;
+        self.built = None;
+        self.had.clear();
+        self.built_first.clear();
+        self.removed.clear();
+        self.rebuild = true;
+        self.version += 1;
+    }
+
+    /// Chosen again after [`Self::sleep`]: each file is indexed again from
+    /// its Remote Cache and reads on with the source `open` makes for it,
+    /// given where it stopped (None: read it again from its Starting Time,
+    /// what it kept going). A file whose Remote Cache failed reads nothing.
+    pub fn wake(&mut self, mut open: impl FnMut(&LiveFile, Option<crate::device::ResumeFrom>) -> Result<SourceHandle, String>) {
+        let window = self.limits.window;
+        for f in &mut self.files {
+            if f.cache_error.is_some() {
+                f.asleep = false;
+                f.parsed = LiveFile::index(f.text.source(), &f.options);
+                continue;
+            }
+            let resume = f.resume_point();
+            let fresh = resume.is_none();
+            let handle = open(f, resume);
+            f.wake(handle, fresh, window);
+        }
+        self.dormant = false;
+        self.rebuild = true;
+        self.version += 1;
+    }
+
     /// What its files could not keep in their Remote Cache, each said once
     /// (decision 8).
     pub fn take_notices(&mut self) -> Vec<String> {
@@ -1234,6 +1432,9 @@ impl LiveSpace {
 
     /// Takes what the sources sent. Returns whether anything shown changed.
     pub fn pump(&mut self) -> bool {
+        if self.dormant {
+            return false;
+        }
         let mut changed = false;
         let limits = self.limits;
         for f in &mut self.files {
@@ -1424,7 +1625,10 @@ impl LiveSpace {
         self.removed.push(i);
         self.rebuild = true;
         self.apply_format();
-        Some(f.name)
+        let name = f.name.clone();
+        // Out of the Log Space: its Remote Cache goes.
+        f.forget_cache();
+        Some(name)
     }
 
     /// Edit… changed only the Starting Time of file `i`: it is the same
@@ -1452,9 +1656,12 @@ impl LiveSpace {
         f.first = old.next_seq();
         f.swapped = true;
         let old = std::mem::replace(old, f);
+        let name = old.name.clone();
+        // Another file now: the old one's Remote Cache goes.
+        old.forget_cache();
         self.rebuild = true;
         self.apply_format();
-        Some(old.name)
+        Some(name)
     }
 
     /// Edit… of a Live Glob, in one change: `files` join, and those at the
@@ -1496,6 +1703,9 @@ impl LiveSpace {
     /// added, a Log Format) builds it again: new lines a pump took in before
     /// Pause wait for Resume like those that came after.
     pub fn plan(&self) -> Option<Plan> {
+        if self.dormant {
+            return None;
+        }
         let now: Vec<usize> = self.files.iter().map(|f| f.held()).collect();
         if !self.rebuild && self.built.is_some() && (now == self.had || self.paused.is_some()) {
             return None;
@@ -2457,5 +2667,86 @@ mod tests {
         assert!(f.notice.take().is_some_and(|n| n.contains("could not write its Remote Cache")));
         assert!(matches!(f.status, SourceStatus::Error(_)));
         assert_eq!(rx.try_recv().ok(), Some(SourceCommand::Close));
+    }
+
+    /// `fake(100)` for `path`, keeping its lines in a Remote Cache under `root`.
+    fn cached_at(root: &std::path::Path, path: &str, dir: &str) -> (LiveFile, async_channel::Sender<SourceEvent>, async_channel::Receiver<SourceCommand>) {
+        let (mut f, tx, rx) = fake(100);
+        f.what = Follow::File(path.into());
+        f.name = key_of_path(path);
+        let target = log_core::remote::cache::CacheTarget::File { path: format!("prod-2\0{path}") };
+        let f = f.with_cache(&root.join("1").join(dir), target, "1", 10);
+        (f, tx, rx)
+    }
+
+    #[test]
+    fn a_file_leaving_its_log_space_takes_its_remote_cache_with_it() {
+        let root = TempDir::new("leave");
+        let (a, tx_a, _ra) = cached_at(&root.0, "/var/log/a.log", "a");
+        let (b, tx_b, _rb) = cached_at(&root.0, "/var/log/b.log", "b");
+        let (c, tx_c, _rc) = cached_at(&root.0, "/var/log/c.log", "c");
+        let (dir_a, dir_b, dir_c) = (a.cache_dir().unwrap(), b.cache_dir().unwrap(), c.cache_dir().unwrap());
+        let mut s = LiveSpace::new("x".into(), Limits::default());
+        s.add(a);
+        s.add(b);
+        s.add(c);
+        for tx in [&tx_a, &tx_b, &tx_c] {
+            tail(tx, lines(0, 5));
+        }
+        s.pump();
+        // Remove from Log Space: its folder goes.
+        assert_eq!(s.remove(1), Some("b.log".to_string()));
+        assert!(!dir_b.exists() && dir_a.is_dir() && dir_c.is_dir());
+        // Edit… to another path: the old file's folder goes, the new one has its own.
+        let (d, _td, _rd) = cached_at(&root.0, "/var/log/d.log", "d");
+        let dir_d = d.cache_dir().unwrap();
+        assert_eq!(s.swap(1, d), Some("c.log".to_string()));
+        assert!(!dir_c.exists() && dir_d.is_dir());
+        // Edit… of the Starting Time only: the same folder, emptied, read again.
+        let (events, _tx2) = {
+            let (tx, events) = async_channel::unbounded();
+            (events, tx)
+        };
+        let (commands, _rx2) = async_channel::unbounded();
+        assert!(s.reread(0, SourceHandle { events, commands }));
+        assert!(dir_a.is_dir());
+        assert_eq!(s.files[0].held(), 0);
+        assert_eq!(log_core::remote::cache::read_meta(&dir_a).map(|m| m.generations.iter().map(|g| g.lines()).sum::<usize>()).unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn a_sleeping_space_keeps_its_lines_on_disk_and_reads_on_from_its_checkpoint() {
+        let root = TempDir::new("sleep");
+        let (f, tx, _rx) = cached_fake(20, &root.0);
+        let mut s = LiveSpace::new("a".into(), Limits { window: 20, step: 10, full: 1_000 });
+        s.add(f);
+        let l = lines(0, 5);
+        let lens: Vec<u32> = l.iter().map(|x| x.len() as u32 + 1).collect();
+        let end: u64 = lens.iter().map(|&n| u64::from(n)).sum();
+        tx.try_send(SourceEvent::Tail { lines: l, generation: 0, bytes: lens, end_offset: end }).unwrap();
+        tx.try_send(SourceEvent::Checkpoint { generation: 0, inode: Some(3), server_end: end, head_hash: 1, tail_hash: 2 }).unwrap();
+        // Two lines after the Checkpoint: the next source sends them again.
+        tail(&tx, lines(5, 7));
+        s.pump();
+        let before = shown(&mut s).0;
+        assert_eq!(before.len(), 7);
+        assert!(s.can_sleep());
+        s.sleep();
+        assert!(s.dormant && s.plan().is_none() && !s.pump());
+        assert_eq!(s.files[0].held(), 5, "the lines after the Checkpoint went");
+        assert_eq!(s.files[0].parsed.len(), 0, "no Line Index while Dormant");
+        // Woken: indexed again from disk; the new source reads on from the Checkpoint.
+        let mut asked = None;
+        s.wake(|_, resume| {
+            asked = resume;
+            let (_tx, events) = async_channel::unbounded();
+            let (commands, _rx) = async_channel::unbounded();
+            Ok(SourceHandle { events, commands })
+        });
+        let resume = asked.expect("a resume point");
+        assert_eq!(resume.server_end(), end);
+        assert_eq!(resume.held_start(), Some(0), "held from the file's first byte");
+        assert_eq!(shown(&mut s).0, before[..5].to_vec());
+        assert_eq!(s.files[0].first, 0, "places kept");
     }
 }

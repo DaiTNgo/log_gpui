@@ -259,10 +259,10 @@ impl Remote for AdbRemote {
     }
 
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
-        self.follow_from(d, what, window, None)
+        self.follow_from(d, what, window, None, None)
     }
 
-    fn follow_from(&self, d: &Device, what: &Follow, window: usize, _start: Option<&str>) -> Result<SourceHandle, String> {
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, _start: Option<&str>, _resume: Option<ResumeFrom>) -> Result<SourceHandle, String> {
         let base = adb::AdbCommandSource {
             rt: self.rt.handle().clone(),
             server: self.server.clone(),

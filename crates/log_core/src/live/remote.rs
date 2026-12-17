@@ -101,6 +101,25 @@ impl ResumeFrom {
         })
     }
 
+    /// Offset in the Server's file after the last line kept.
+    pub fn server_end(&self) -> u64 {
+        self.server_end
+    }
+
+    pub fn inode(&self) -> Option<u64> {
+        self.inode
+    }
+
+    /// FNV-1a of the file's first 4 KiB and of the 4 KiB before `server_end`.
+    pub fn hashes(&self) -> (u64, u64) {
+        (self.head_hash, self.tail_hash)
+    }
+
+    /// Where the oldest line kept of the current Generation starts.
+    pub fn held_start(&self) -> Option<u64> {
+        self.held.map(|(at, _)| at)
+    }
+
     /// The app keeps `lines` lines of the current Generation, from
     /// `held_start` on.
     pub fn with_held_lines(mut self, lines: usize) -> Self {

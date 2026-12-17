@@ -2,7 +2,8 @@
 //! `FakeRemote` that prints what the test says): the menu of its Live Log
 //! Space's row writes what the command printed, held now, to
 //! `<name>.log` in the downloads folder; saved again later, the file holds
-//! what came since too. Its own test binary: the config folder and the fake
+//! what came since too, and past the Live Window only the lines held, copied
+//! from its Remote Cache on disk. Its own test binary: the config folder and the fake
 //! are per process. Needs the `[patch]` of `.cargo/config.toml`: run
 //! `bench/make-qjs-patch.sh` first.
 
@@ -80,6 +81,8 @@ fn save_output_writes_what_the_command_printed() {
     let mut p2 = store.devices().into_iter().find(|d| d.name == "prod-2").unwrap();
     p2.default_logs = "/var/log/api/".into();
     store.put("prod-2", &p2).unwrap();
+    // A Live Window of 20 lines, so the oldest leave with few.
+    std::fs::write(root.join("cfg/settings.tsv"), "liveWindow\t20\n").unwrap();
 
     let fake = FakeRemote::new();
     device::set_remote(fake.clone() as Arc<dyn device::Remote>);
@@ -124,6 +127,16 @@ fn save_output_writes_what_the_command_printed() {
     app.choose_menu_item("Save output as .log…").unwrap();
     let all = format!("{printed}{}", line(3));
     until(&mut app, "saved again", |_| std::fs::read_to_string(&saved).is_ok_and(|s| s == all));
+
+    // ---- Past the Live Window: the lines held now, copied from the Remote Cache on disk.
+    fake.grow(COMMAND, &(4..40).map(line).collect::<String>());
+    until(&mut app, "the window cut", |a| has(a, "20 lines") && has(a, "worker line 39"));
+    let row = newest_row(&app);
+    app.right_click(&row).unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Save output as .log…").unwrap();
+    let held: String = (20..40).map(line).collect();
+    until(&mut app, "saved after the cut", |_| std::fs::read_to_string(&saved).is_ok_and(|s| s == held));
 
     let _ = std::fs::remove_dir_all(&root);
 }

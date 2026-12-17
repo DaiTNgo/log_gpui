@@ -65,6 +65,10 @@ thread_local! {
     /// Each Live Log Space's count of stops: a Live Glob watch started
     /// before the last stop ends (the space may be live again since).
     static STOPS: RefCell<HashMap<u64, u64>> = RefCell::new(HashMap::new());
+    /// The Bookmarks of each Dormant Live Log Space whose lines stay in its
+    /// Remote Caches (decision 7), as they were anchored when it went
+    /// Dormant: put back on their rows by its first build when it wakes.
+    static SLEEPING_MARKS: RefCell<HashMap<u64, Vec<Anchored>>> = RefCell::new(HashMap::new());
     /// Ticks since the window started, to keep the latest URL of each Browser Console tab now and then.
     static SYNC_TICKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
@@ -392,7 +396,7 @@ pub(crate) fn follow_with(w: Ws, device: &str, what: Vec<(Follow, Option<String>
         return None;
     };
     let on = d.name.clone();
-    follow_open(w, &on, what, into, name, Vec::new(), keep, move |f, start| device::remote().follow_from(&d, f, window, start))
+    follow_open(w, &on, what, into, name, Vec::new(), keep, move |f, start| device::remote().follow_from(&d, f, window, start, None))
 }
 
 /// Follows files of this computer as they grow, in the Live Log Space `into`
@@ -572,6 +576,66 @@ pub fn space_cache_dir(id: u64) -> std::path::PathBuf {
     cache_root().join(id.to_string())
 }
 
+/// Removes every Remote Cache of the Live Log Space `id`, then its folder.
+/// One that is still open (held by its lock) stays.
+fn remove_space_caches(id: u64) {
+    remove_caches_in(&space_cache_dir(id));
+}
+
+/// Removes every Remote Cache folder in `dir` (a Live Log Space's), then
+/// `dir` when it is left empty.
+fn remove_caches_in(dir: &std::path::Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = entry.path();
+        if p.is_dir()
+            && let Err(e) = log_core::remote::cache::remove(&p)
+        {
+            log::warn!("Remote Cache not removed: {} ({e})", p.display());
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+/// At start, before a tab is read: the Remote Caches of earlier runs of the
+/// app (one that crashed leaves them) go; a cache another running app holds
+/// stays (decision 3). Returns how many runs' folders went.
+pub fn sweep_old_runs() -> usize {
+    let root = log_core::remote::cache::root_in(&crate::picker::cache_dir());
+    let pid = std::process::id();
+    let (ours, ours_more) = (format!("run-{pid}"), format!("run-{pid}."));
+    let mut gone = 0;
+    for run in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        let name = run.file_name().to_string_lossy().to_string();
+        if !name.starts_with("run-") || name == ours || name.starts_with(&ours_more) || !run.path().is_dir() {
+            continue;
+        }
+        for space in std::fs::read_dir(run.path()).into_iter().flatten().flatten() {
+            remove_caches_in(&space.path());
+        }
+        if std::fs::remove_dir(run.path()).is_ok() {
+            gone += 1;
+        }
+    }
+    if gone > 0 {
+        log::info!("removed the Remote Caches of {gone} earlier runs");
+    }
+    gone
+}
+
+/// The app quits: every Remote Cache of this run closes and goes.
+pub fn quit_caches() {
+    SPACES.with(|s| {
+        for ls in s.borrow().values() {
+            lock(ls).files.clear();
+        }
+    });
+    let root = cache_root();
+    for space in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        remove_caches_in(&space.path());
+    }
+    let _ = std::fs::remove_dir(&root);
+}
+
 /// `f` keeps its lines on disk in a Remote Cache of the Live Log Space `id`
 /// when it is a Remote File or a Remote Command (decision 3): a segment every
 /// tenth of the Live Window. Any other file keeps them in memory.
@@ -647,6 +711,8 @@ pub fn keep_sources(w: Ws, id: u64, name: &str, sources: Vec<SourceSpec>) {
 /// the files it had that are still there). A Device that cannot be reached
 /// shows as any lost connection does, with Retry.
 pub fn reopen(w: Ws, id: u64) {
+    // A Dormant one that kept its lines shows them at once and reads on.
+    wake_space(w, id);
     let Some((name, sources)) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.name.clone(), e.sources.clone()))) else { return };
     let mut by_device: Vec<(String, Vec<(Follow, Option<String>)>)> = Vec::new();
     let mut globs = Vec::new();
@@ -721,7 +787,10 @@ pub fn stop(w: Ws, id: u64) {
 pub fn let_go(w: Ws, id: u64) {
     crate::activity::record("live-dormant", "a Live Log Space went Dormant".to_string());
     end_shells(w, id);
-    let mut left = let_go_lines(w, id);
+    let mut left = match sleep_space(w, id) {
+        Some(devices) => devices,
+        None => let_go_lines(w, id),
+    };
     left.extend(sources_devices(w, id));
     watch::forget(w, id);
     left.sort();
@@ -729,6 +798,78 @@ pub fn let_go(w: Ws, id: u64) {
     for d in left {
         crate::devices::release(w, &d);
     }
+}
+
+/// The Live Log Space `id` goes Dormant keeping its lines in its Remote
+/// Caches (decisions 4 and 7): its sources close, its Line Indexes and build
+/// go, its Bookmarks are kept anchored to their lines, and its Live Globs
+/// stop watching. None when it cannot (a file keeps its text in memory, see
+/// [`LiveSpace::can_sleep`]): its lines go instead. The Devices it read from.
+fn sleep_space(w: Ws, id: u64) -> Option<Vec<String>> {
+    let ls = shared(id)?;
+    {
+        let mut g = lock(&ls);
+        if g.dormant {
+            return Some(Vec::new());
+        }
+        if !g.can_sleep() {
+            return None;
+        }
+        // Anchored while its last build is there: its rows are theirs.
+        let anchored = anchor_bookmarks(w, id, &g);
+        SLEEPING_MARKS.with(|m| m.borrow_mut().insert(id, anchored));
+        g.sleep();
+    }
+    // A Live Glob watch started before this ends.
+    STOPS.with(|s| *s.borrow_mut().entry(id).or_insert(0) += 1);
+    call::forget(id);
+    let mut left: Vec<String> = lock(&ls).files.iter().map(|f| f.device.clone()).collect();
+    if w.live.info.with_untracked(|m| m.contains_key(&id)) {
+        w.live.info.update(|m| {
+            if let Some(i) = m.remove(&id) {
+                left.extend(i.files.into_iter().map(|f| f.device));
+            }
+        });
+    }
+    log::info!("Live Log Space {id} went Dormant: its lines stay in its Remote Caches");
+    Some(left)
+}
+
+/// Whether the Live Log Space `id` is Dormant, its lines kept ([`sleep_space`]).
+pub fn is_asleep(id: u64) -> bool {
+    read_space(id, |ls| ls.dormant).unwrap_or(false)
+}
+
+/// The Live Log Space `id`, Dormant with its lines kept, is chosen again
+/// (decision 4): each file is indexed again from its Remote Cache and its
+/// rows show at once, and a new source reads on from its last Checkpoint
+/// (only what was written since; a file rotated or cut meanwhile gives its
+/// Break). A file with no Checkpoint is read again from its Starting Time.
+/// Returns whether it woke.
+fn wake_space(w: Ws, id: u64) -> bool {
+    let Some(ls) = shared(id) else { return false };
+    if !lock(&ls).dormant {
+        return false;
+    }
+    let window = limits(w).window;
+    let sources = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.sources.clone()).unwrap_or_default());
+    lock(&ls).wake(|f, resume| {
+        let Some(d) = w.dev.get(&f.device) else { return Err(format!("No Device called {}", f.device)) };
+        // Read from scratch: from its Starting Time, as it was followed.
+        let start = sources.iter().find_map(|s| match s {
+            SourceSpec::RemoteFile { starting_time, .. } if is_source_of(s, &f.device, &f.what) => starting_time.clone(),
+            _ => None,
+        });
+        let start = if resume.is_some() { None } else { start };
+        device::remote().follow_from(&d, &f.what, window, start.as_deref(), resume)
+    });
+    log::info!("Live Log Space {id} woke: its lines shown from its Remote Caches, reading on");
+    start(w);
+    tick_space(w, id, true);
+    if let Some(sp) = w.loaded_space_untracked(id).filter(|_| !crate::state::is_quiet()) {
+        w.activate(Some(sp));
+    }
+    true
 }
 
 /// The Terminal's own shells of the Log Space `id` end, and the folders the
@@ -746,16 +887,21 @@ fn let_go_lines(w: Ws, id: u64) -> Vec<String> {
     STOPS.with(|s| *s.borrow_mut().entry(id).or_insert(0) += 1);
     call::forget(id);
     let mut left: Vec<String> = Vec::new();
-    if let Some(ls) = SPACES.with(|s| s.borrow_mut().remove(&id)) {
-        let ls = lock(&ls);
+    if let Some(shared) = SPACES.with(|s| s.borrow_mut().remove(&id)) {
+        let mut ls = lock(&shared);
         ls.close();
         left.extend(ls.files.iter().map(|f| f.device.clone()));
-        // The lines it held go: its Bookmarks keep them as no longer held.
-        let anchored = anchor_bookmarks(w, id, &ls);
+        // The lines it held go: its Bookmarks keep them as no longer held
+        // (a Dormant one's as they were anchored when it went Dormant).
+        let anchored = SLEEPING_MARKS.with(|m| m.borrow_mut().remove(&id)).unwrap_or_else(|| anchor_bookmarks(w, id, &ls));
         if let Some(kept) = follow_bookmarks(w, id, &ls, anchored, false) {
             w.marks.kept.set(kept);
         }
+        // Its Remote Caches close (a worker may still hold the space a moment)
+        // and go with their folder.
+        ls.files.clear();
     }
+    remove_space_caches(id);
     if w.live.info.with_untracked(|m| m.contains_key(&id)) {
         w.live.info.update(|m| {
             if let Some(i) = m.remove(&id) {
@@ -870,7 +1016,8 @@ pub(crate) fn settle_reads(w: Ws) -> Vec<u64> {
     let ids: Vec<u64> = SPACES.with(|s| s.borrow().keys().copied().collect());
     let open: Vec<u64> = w.tabs.with_untracked(|v| v.iter().map(|t| t.space).collect());
     let mut reading = Vec::new();
-    for id in ids.into_iter().filter(|id| open.contains(id)) {
+    // A Dormant one reads nothing until it is chosen again (`reopen`).
+    for id in ids.into_iter().filter(|id| open.contains(id) && !is_asleep(*id)) {
         if reads_now(w, id).is_some() {
             wake(w, id);
             // It reads again: its New Lines Sign goes.
@@ -982,6 +1129,10 @@ fn tick_space(w: Ws, id: u64, first: bool) {
 /// shows in the view, as a Break or in the lost strip, never in the toast:
 /// an Undo there stays (reactive-overlay-close 04).
 fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, prepared: Option<Prepared>, waits: bool) {
+    // Gone Dormant while its build was made: nothing to show.
+    if lock(ls).dormant {
+        return;
+    }
     let has_info = w.live.info.with_untracked(|m| m.contains_key(&id));
     if !changed && prepared.is_none() && !waits && has_info && w.live.signin.with_untracked(Option::is_none) {
         return;
@@ -998,9 +1149,17 @@ fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, prepared: Option<Prepared
     let (built, kept) = match prepared {
         Some(p) => {
             let mut g = lock(ls);
-            let anchored = anchor_bookmarks(w, id, &g);
+            // Woken from Dormant: its Bookmarks as they were anchored then.
+            let slept = SLEEPING_MARKS.with(|m| m.borrow_mut().remove(&id));
+            let anchored = match &slept {
+                Some(a) => a.clone(),
+                None => anchor_bookmarks(w, id, &g),
+            };
             let built = g.commit(p);
             let kept = if built.is_some() { follow_bookmarks(w, id, &g, anchored, true) } else { None };
+            if built.is_none() && let Some(a) = slept {
+                SLEEPING_MARKS.with(|m| m.borrow_mut().insert(id, a));
+            }
             (built, kept)
         }
         None => (None, None),
@@ -1197,6 +1356,7 @@ fn sign_in(w: Ws, id: u64) {
 /// File View (by the file's place now; None for the Log Space), each line
 /// as (file now, place among every line that file held, number shown), and
 /// its lines no longer held. `part` is `Err` when its file was removed.
+#[derive(Clone)]
 struct Anchored {
     id: u64,
     part: Result<Option<usize>, ()>,
@@ -1696,13 +1856,14 @@ pub fn download(w: Ws, device: String, path: String) {
 /// Log Space `id` printed, held now, to a file.
 /// Read and written off the UI thread (`marks::write_off_ui`).
 pub fn save_output(w: Ws, id: u64, file: usize) {
-    let Some((name, read)) = read_space(id, |ls| ls.files.get(file).map(|f| (f.name.clone(), f.bytes_later()))).flatten() else { return };
+    let Some((name, write)) = read_space(id, |ls| ls.files.get(file).map(|f| (f.name.clone(), f.write_later()))).flatten() else { return };
     let dir = downloads_dir();
     let to = dir.join(format!("{name}.log"));
     w.root.run(|| {
         spawn(async move {
             let path = to.clone();
-            let r = crate::marks::write_off_ui(move || std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, read()))).await;
+            // Copied from its Remote Cache on disk, never read whole into memory.
+            let r = crate::marks::write_off_ui(move || std::fs::create_dir_all(&dir).and_then(|_| write(&path))).await;
             match r {
                 Ok(()) => w.say(format!("Saved the output of {name} to {}", crate::picker::tilde(&to))),
                 Err(e) => {

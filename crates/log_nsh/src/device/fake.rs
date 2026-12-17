@@ -75,6 +75,11 @@ pub struct FakeRemote {
     pub gone: Arc<Mutex<std::collections::HashSet<String>>>,
     /// The Android side ([`FakeRemote::adb_found`] and the rest).
     adb: FakeAdb,
+    /// Each file's inode: a new one after [`FakeRemote::rotate`].
+    inodes: Mutex<HashMap<String, u64>>,
+    /// Each file followed with a place to read on from (`resume`), and
+    /// whether it was still the same file, oldest first.
+    pub resumed: Mutex<Vec<(String, bool)>>,
 }
 
 /// What a [`FakeRemote`] says as adb. An ADB Device connects by its serial:
@@ -249,6 +254,21 @@ impl FakeRemote {
     }
 
     /// Sends `event` to every source following `path` (or the command `path`).
+    /// The inode of the file `path` now.
+    fn inode_of(&self, path: &str) -> u64 {
+        *self.inodes.lock().unwrap().entry(path.to_string()).or_insert(1)
+    }
+
+    /// Where the file `path` stands, as the real source tells it after what
+    /// it read: its end, its inode, and the hashes of its first 4 KiB and of
+    /// the 4 KiB before its end.
+    fn checkpoint_of(&self, path: &str) -> SourceEvent {
+        let inode = self.inode_of(path);
+        let bytes = self.files.lock().unwrap().get(path).cloned().unwrap_or_default();
+        let (head, tail) = hashes(&bytes, bytes.len());
+        SourceEvent::Checkpoint { generation: 0, inode: Some(inode), server_end: bytes.len() as u64, head_hash: head, tail_hash: tail }
+    }
+
     fn send(&self, path: &str, event: SourceEvent) {
         for f in self.follows.lock().unwrap().iter() {
             let on = f.what.key() == path;
@@ -282,6 +302,8 @@ impl FakeRemote {
         let lines: Vec<String> = text.lines().map(str::to_string).collect();
         let bytes = lines.iter().map(|l| l.len() as u32 + 1).collect();
         self.send(path, SourceEvent::Append { lines, bytes, streams: None, arrival_ms: None });
+        // As the real source: where the file stands, after the lines it read.
+        self.send(path, self.checkpoint_of(path));
     }
 
     /// The running processes of the Logcat `path` (`"logcat"`) now: `(pid,
@@ -342,6 +364,7 @@ impl FakeRemote {
     /// The file was rotated: `text` is the start of the new file at `path`.
     pub fn rotate(&self, path: &str, text: &str) {
         self.files.lock().unwrap().insert(path.to_string(), Vec::new());
+        *self.inodes.lock().unwrap().entry(path.to_string()).or_insert(1) += 1;
         self.touch(path);
         self.send(path, SourceEvent::Break { kind: BreakKind::Rotated });
         self.grow(path, text);
@@ -364,7 +387,7 @@ impl FakeRemote {
     }
 
     /// [`Remote::follow`] from the Starting Time `start` (None: the last `window` lines).
-    fn follow_since(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
+    fn follow_since(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>, resume: Option<ResumeFrom>) -> Result<SourceHandle, String> {
         if self.down.load(Ordering::SeqCst) {
             return Err("Network is unreachable".into());
         }
@@ -385,7 +408,7 @@ impl FakeRemote {
             let _ = events.try_send(SourceEvent::Status(SourceStatus::Live));
         }
         // From the Starting Time (no Load more reads above it), else the last `window` lines.
-        let floor = match (what, start) {
+        let mut floor = match (what, start) {
             (Follow::File(_), Some(t)) => first_since(&all, t).unwrap_or(0),
             _ => 0,
         };
@@ -394,11 +417,43 @@ impl FakeRemote {
         let tail: Vec<String> = all[first..].to_vec();
         let bytes: Vec<u32> = tail.iter().map(|l| l.len() as u32 + 1).collect();
         let end: u64 = bytes.iter().map(|b| *b as u64).sum();
-        if !locked {
+        // Read on from where the app's lines end, when it is the same file.
+        let mut resumed = false;
+        if let (Some(from), Follow::File(p), false) = (&resume, what, locked) {
+            let text = self.files.lock().unwrap().get(p).cloned().unwrap_or_default();
+            let end = from.server_end() as usize;
+            let same_inode = from.inode().is_none_or(|i| i == self.inode_of(p));
+            let same = same_inode && text.len() >= end && hashes(&text, end) == from.hashes();
+            self.resumed.lock().unwrap().push((p.clone(), same));
+            if same {
+                resumed = true;
+                let after: Vec<String> = String::from_utf8_lossy(&text[end..]).lines().map(str::to_string).collect();
+                if !after.is_empty() {
+                    let bytes = after.iter().map(|l| l.len() as u32 + 1).collect();
+                    let _ = events.try_send(SourceEvent::Append { lines: after, bytes, streams: None, arrival_ms: None });
+                }
+                // Load more reads on above the oldest line kept; none above
+                // a Starting Time, or when that line is of an earlier file.
+                match from.held_start().filter(|_| start.is_none()) {
+                    Some(at) => first = text[..(at as usize).min(text.len())].iter().filter(|&&b| b == b'\n').count(),
+                    None => {
+                        first = all.len();
+                        floor = first;
+                    }
+                }
+            } else {
+                let kind = if same_inode { BreakKind::Truncated } else { BreakKind::Rotated };
+                let _ = events.try_send(SourceEvent::Break { kind });
+            }
+        }
+        if !locked && !resumed {
             let _ = events.try_send(SourceEvent::Tail { lines: tail.clone(), generation: 0, bytes: bytes.clone(), end_offset: end });
         }
-        if first > floor && !locked {
+        if first > floor && !locked && !resumed {
             let _ = events.try_send(SourceEvent::Break { kind: BreakKind::LeftWindow });
+        }
+        if let (Follow::File(p), false) = (what, locked) {
+            let _ = events.try_send(self.checkpoint_of(p));
         }
         // Its Rotated Files, newest first, when they are read (not from a Starting Time).
         let rotated = match what {
@@ -499,6 +554,14 @@ impl FakeRemote {
         self.follows.lock().unwrap().push(FakeFollow { device: d.name.clone(), what: what.clone(), events, told, held });
         Ok(SourceHandle { events: event_rx, commands })
     }
+}
+
+/// FNV-1a of the first 4 KiB of `text` and of the 4 KiB before `end`, as
+/// the real source hashes a file (`log_core::live::remote`).
+fn hashes(text: &[u8], end: usize) -> (u64, u64) {
+    let end = end.min(text.len());
+    let n = 4096.min(end);
+    (log_core::remote::cache::fnv64(&text[..n]), log_core::remote::cache::fnv64(&text[end - n..end]))
 }
 
 /// The Rotated File Load more reads next among those `left` (newest first), as offered.
@@ -934,15 +997,19 @@ impl Remote for FakeRemote {
     /// Like the real sources: the last `window` lines of the file at once,
     /// older ones as the window grows (Load more), new ones as [`FakeRemote::grow`] writes them.
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
-        self.follow_since(d, what, window, None)
+        self.follow_since(d, what, window, None, None)
     }
 
     /// Notes the Starting Time asked, then follows as [`Remote::follow`] does,
-    /// from the first line since that time ([`first_since`]).
-    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
+    /// from the first line since that time ([`first_since`]). With `resume`,
+    /// as the real source: the same file reads on from where the app's lines
+    /// end, another one gives its Break first.
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>, resume: Option<ResumeFrom>) -> Result<SourceHandle, String> {
         let on = what.key().to_string();
-        self.starts.lock().unwrap().push((on, start.map(str::to_string)));
-        self.follow_since(d, what, window, start)
+        if resume.is_none() {
+            self.starts.lock().unwrap().push((on, start.map(str::to_string)));
+        }
+        self.follow_since(d, what, window, start, resume)
     }
 
     /// Each file's length and the time of its last write, from memory; a

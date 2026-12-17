@@ -1014,6 +1014,8 @@ pub fn install(w: Ws, show_active: bool) {
     // of its own; with no list that read, nothing goes.
     // The sweep then brings the Index Cache within its limit; with nothing
     // swept, that is done on its own.
+    // Remote Caches of earlier runs go before a tab is read (live-remote-cache 4.3).
+    crate::live::sweep_old_runs();
     match crate::disk_sweep::spaces_of(&read) {
         Some(spaces) => crate::disk_sweep::start(spaces),
         None => crate::index_cache::first_limit_pass(Vec::new()),
@@ -1054,6 +1056,8 @@ pub fn install(w: Ws, show_active: bool) {
     });
     nsh_core::element::desktop::on_app_quit(move || {
         save_now(w);
+        // This run's Remote Caches go with it.
+        crate::live::quit_caches();
         async {}
     });
 }

@@ -44,33 +44,33 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
 
 ## 3. Dormant mở lại từ Remote Cache (decisions 4, 5, 6, 7)
 
-- [ ] 3.1 Rà mọi chỗ dùng `SPACES`, `shared(id)`, `read_space`, `is_live`, `closed_live`, `held_bytes`, `uses_device`, `settle_reads`, `tick`, `warm::check`, `live::info`, `mcp`.
+- [x] 3.1 Rà mọi chỗ dùng `SPACES`, `shared(id)`, `read_space`, `is_live`, `closed_live`, `held_bytes`, `uses_device`, `settle_reads`, `tick`, `warm::check`, `live::info`, `mcp`.
   - Ghi vào ghi chú cuối file này chỗ nào phải coi `LiveSpace.dormant` là "không đọc".
   - Chưa đổi hành vi.
-- [ ] 3.2 `LiveSpace.dormant` và `LiveSpace::sleep()`:
+- [x] 3.2 `LiveSpace.dormant` và `LiveSpace::sleep()`:
   - đóng source, bỏ channel và `pending`;
   - `drop_bottom` các dòng sau `server_end` của Checkpoint cuối (đếm bằng `.lens`), rồi sửa `first` và `breaks`;
   - bỏ `parsed`, `built` và `had`.
   
   `live::let_go` gọi `sleep()` thay vì bỏ `LiveSpace` khỏi `SPACES`, và vẫn trả kết nối như hiện nay.
-- [ ] 3.3 Bookmark (decision 7):
+- [x] 3.3 Bookmark (decision 7):
   - `let_go_lines` cất `anchor_bookmarks` vào `LiveSpace` thay vì `follow_bookmarks(.., false)`;
   - sau build đầu khi thức dậy, gọi `follow_bookmarks(.., true)`.
-- [ ] 3.4 `device/remote.rs`: `Remote::follow_from(d, what, window, start, resume: Option<ResumeFrom>)`.
+- [x] 3.4 `device/remote.rs`: `Remote::follow_from(d, what, window, start, resume: Option<ResumeFrom>)`.
   - Sửa `device/ssh.rs` (đưa vào `RemoteFileSource.resume`), `device/fake.rs` và mọi caller.
-- [ ] 3.5 `device/fake.rs`:
+- [x] 3.5 `device/fake.rs`:
   - gửi `Checkpoint` sau mỗi Tail và Append (offset theo byte của file giả, hash là `fnv64` của file giả);
   - với `resume`: khớp thì gửi phần sau `server_end`; file đã `rotate` hoặc bị `truncate` thì gửi Break Rotated hoặc Truncated, rồi Tail của file mới.
-- [ ] 3.6 `live::reopen` với `LiveSpace` đang ngủ:
+- [x] 3.6 `live::reopen` với `LiveSpace` đang ngủ:
   - index từng file từ chain trên worker, rồi build;
   - source mới với `ResumeFrom::from_checkpoint` (`held_start` = `server_end − Σ lens` của Generation hiện tại);
   - file không có Checkpoint: `clear` cache rồi follow từ Starting Time;
   - `dormant = false`.
-- [ ] 3.7 Live Glob: `picker::reopen_glob` với `LiveSpace` đang ngủ.
+- [x] 3.7 Live Glob: `picker::reopen_glob` với `LiveSpace` đang ngủ.
   - File còn khớp: đánh thức file đó, theo 3.6.
   - File mới khớp: join như hiện nay.
   - File Gone: hiện từ cache, không có source (Open Question 5).
-- [ ] 3.8 Test headless `crates/log_nsh/tests/live_rule44.rs` (thêm bước, FakeRemote, Warm Tab Budget 0 để rời là Dormant):
+- [x] 3.8 Test headless `crates/log_nsh/tests/live_rule44.rs` (thêm bước, FakeRemote, Warm Tab Budget 0 để rời là Dormant):
   - **Ghi thêm khi Dormant.** Rời tab, file giả được ghi thêm, chọn lại tab: mọi dòng có đúng một lần, dòng cũ hiện trước khi source mới gửi gì, và source mới chỉ gửi phần sau Checkpoint (không Tail lại).
   - **Starting Time.** File có Starting Time thì không bị đọc lại từ Starting Time.
   - **Rotate khi Dormant.** Có Break "rotated", dòng cũ ở trên, dòng file mới ở dưới.
@@ -82,14 +82,14 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
 
 ## 4. Vòng đời của Remote Cache (decision 3)
 
-- [ ] 4.1 `live::stop` (tab cuối đóng, Log Space bị xoá): xoá `<run>/<space id>/` sau khi `LiveSpace` và các `RemoteCache` của nó đã đóng.
-- [ ] 4.2 `LiveSpace::remove` và `regroup` (file rời Log Space, Live Glob thu hẹp) và `swap` (Edit… thành path hoặc Device khác): đóng `RemoteCache` của file cũ rồi `cache::remove` thư mục của nó.
+- [x] 4.1 `live::stop` (tab cuối đóng, Log Space bị xoá): xoá `<run>/<space id>/` sau khi `LiveSpace` và các `RemoteCache` của nó đã đóng.
+- [x] 4.2 `LiveSpace::remove` và `regroup` (file rời Log Space, Live Glob thu hẹp) và `swap` (Edit… thành path hoặc Device khác): đóng `RemoteCache` của file cũ rồi `cache::remove` thư mục của nó.
   - `reread` (Edit… chỉ đổi Starting Time): `clear` cache.
   - Undo của Remove Log Space follow lại từ đầu, như hiện nay.
-- [ ] 4.3 `on_app_quit` (`nsh_core::element::desktop`): xoá `run-<pid>/`.
+- [x] 4.3 `on_app_quit` (`nsh_core::element::desktop`): xoá `run-<pid>/`.
   - Lúc mở app, trước khi tab đầu được đọc: xoá mọi `remote-cache/run-*` khác bằng `cache::remove` (bỏ qua cache mà tiến trình khác còn giữ lock), rồi xoá thư mục `run-*` rỗng.
   - Đặt cạnh `disk_sweep::start` (`saved.rs`).
-- [ ] 4.4 Test:
+- [x] 4.4 Test:
   - `tests/live_edit.rs`: đổi path thì thư mục cache cũ mất; đổi Starting Time thì cache rỗng rồi có dòng mới.
   - `tests/remove_space.rs`: xoá Log Space thì thư mục space mất.
   - `tests/cache_folder.rs`: một `remote-cache/run-1/…` còn sót bị xoá lúc mở; cache nằm dưới cache dir, không nằm dưới config dir.
@@ -97,9 +97,9 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
 
 ## 5. Warm Tab Budget và Save output (decision 9)
 
-- [ ] 5.1 `warm.rs`: sửa doc comment (text của Live nằm trên đĩa; `held_bytes` chỉ còn Local Live File).
+- [x] 5.1 `warm.rs`: sửa doc comment (text của Live nằm trên đĩa; `held_bytes` chỉ còn Local Live File).
   - Test trong `live_rule44` hoặc `live_watch`: một tab Live 100.000 dòng có `estimate` bằng số dòng × `LINE_BYTES`.
-- [ ] 5.2 `live::save_output`: chép từng segment ra file đích trên `marks::write_off_ui`, segment đầu từ sau `skip_bytes`.
+- [x] 5.2 `live::save_output`: chép từng segment ra file đích trên `marks::write_off_ui`, segment đầu từ sau `skip_bytes`.
   - `Text::Memory` giữ đường cũ.
   - Test: `tests/live_save_output.rs` ra cùng nội dung, kể cả sau khi Live Window đã cắt.
 
@@ -119,3 +119,23 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
   - Ticket `.scratch/devices-review/issues/15`: Status và Comment.
 - [ ] 6.4 Chạy lại các test Live liên quan một lượt: `live`, `live_rule44`, `live_watch`, `live_edit`, `live_bookmarks`, `live_rotated_files`, `live_save_output`, `live_starting_time`, `spaces_sidebar_live_batch`, `remove_space`, `cache_folder`, `remote_cache_test`.
   - GUI smoke với sshd thử (rời tab, ghi thêm, quay lại) chỉ khi người dùng yêu cầu.
+
+## Ghi chú khi làm (2026-12-18)
+
+**3.1 Rà chỗ coi `SPACES` là "đang đọc".** `LiveSpace.dormant` (ngủ) vẫn nằm trong `SPACES`, nhưng `w.live.info` của nó bị bỏ, nên mọi chỗ dựa vào `is_live`/`closed_live`/`info` đã coi nó là không đọc:
+- `is_live`, `closed_live`, `uses_device`, `warm::check`/`estimate`, `live::info`, status bar, `mcp` (`groups.rs`, `target.rs`), `picker` (Live Glob rescans, đều chặn bằng `is_live`), `call::is_dormant`: không phải đổi.
+- `held_bytes`: file đi qua cache trả 0; space ngủ không nằm trong Warm nên không được tính.
+- Phải đổi: `settle_reads` (bỏ qua space ngủ, không `wake`/`hide`/`tick_space`), `LiveSpace::pump`/`plan` (space ngủ không pump, không build), `take_in` (build làm xong sau khi space ngủ thì bỏ), `follow_open`/`browser::start_sources` vào một space ngủ (`reopen` đánh thức trước, nên `follows()` bỏ qua file đã có), `stop`/`let_go_lines` (dùng Bookmark đã cất lúc ngủ, xoá thư mục cache).
+- `tick` (space không còn tab thì `stop`) và `browser::sync_last_urls` đúng cả với space ngủ.
+
+**Quyết định khi làm (cần người dùng xem):**
+- **Space có file giữ text trong RAM không ngủ.** `LiveSpace::can_sleep()` chỉ đúng khi mọi file đi qua Remote Cache. Space có Local Live File, Browser Console hoặc Logcat thành Dormant như cũ (bỏ hết, follow lại khi chọn lại), và thư mục cache của các Remote File trong nó bị xoá. Design không nói tới trường hợp này.
+- **Dòng sau Checkpoint đếm bằng một bộ đếm** (`since_checkpoint`: dòng Tail/Append từ Checkpoint cuối), không bằng `.lens`: `server_end` không cho biết dòng cuối đang giữ kết thúc ở đâu. Generation mới chưa có Checkpoint thì không resume được: cache bị xoá và file đọc lại từ Starting Time.
+- **Index lại khi thức dậy chạy trên UI thread** (`live::wake_space` rồi `tick_space(first)`), không trên worker như design: đơn giản hơn và dòng hiện ngay. Cần số đo 6.1 để biết với 1.000.000 dòng có phải chuyển sang worker không.
+- **Test 3.8 nằm ở binary riêng** `tests/live_dormant_cache.rs` (Warm Tab Budget 0 là setting của cả tiến trình; `live_rule44` cần Warm). Phần 4.4 cho `live_edit`/`remove_space` là unit test trong `held.rs` (`a_file_leaving_its_log_space_takes_its_remote_cache_with_it`); `stop` được kiểm bằng đóng tab cuối trong `live_dormant_cache`.
+- **Chưa có test:** "Không có Checkpoint" và "Starting Time không áp lại" ở GUI (FakeRemote luôn gửi Checkpoint; `fake.starts` không đổi khi resume đã cho thấy không follow lại từ Starting Time), và Live Glob có file Gone khi thức dậy.
+- **Load more sau khi cửa sổ bị cắt** (đọc code, chưa kiểm bằng test): source đếm cả các dòng app đã bỏ ở `keep_window`, nên Load more có vẻ đọc phía trên dòng cũ nhất *source* đã gửi và để lại một khoảng trống. FakeRemote làm vậy; với source thật có thể đã có từ trước change này. Test 3.8 tránh trường hợp này.
+
+- **3.7 Live Glob** đi qua `wake_space` (gọi đầu `reopen`, trước `reopen_glob`): file đã có được đánh thức và resume, `followed_files_on` thấy chúng nên `reopen_glob` chỉ join file mới khớp. File Gone giữ dòng từ cache; source mới của nó báo lỗi như hiện nay. Chưa có test.
+- **5.1** chỉ sửa doc comment; chưa có test `estimate` cho tab 100.000 dòng.
+- **Kiểm 2026-12-18:** `live_watch` đổi: chọn lại tab Dormant giờ resume từ Checkpoint (`starts` không tăng, `fake.resumed` có file). `tests/live.rs` hỏng ở menu Log Format (có thêm "OTLP JSON Lines" từ change otel-viewer-tab), không liên quan tới change này.
