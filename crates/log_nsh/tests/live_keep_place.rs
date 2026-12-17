@@ -6,6 +6,12 @@
 //! line at the top of the view that left takes the view to the oldest line
 //! held; with Follow on, the view stays at the newest row. Its own test
 //! binary: the config folder and the fake are per process.
+//!
+//! Row Order Time: the worker's lines are merged in above the view by their
+//! time, the case that moves rows (a new Live Log Space starts in Received,
+//! where its lines come last; `LOG_NSH_LIVE_ROW_ORDER` makes this one start
+//! in Time, as the "By time" item of the Log Space menu would). Received has
+//! its own tests (`row-order` 8.4).
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};
@@ -106,7 +112,10 @@ fn the_line_in_view_stays_while_rows_move_under_it() {
     let root = std::env::temp_dir().join(format!("log_nsh_live_keep_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     // SAFETY: set before the engine starts, in this test binary's only test.
-    unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", root.join("cfg")) };
+    unsafe {
+        std::env::set_var("LOG_NSH_CONFIG_DIR", root.join("cfg"));
+        std::env::set_var(log_nsh::row_order::ENV_LIVE_ORDER, "time");
+    }
     seed(&root);
     let fake = FakeRemote::new();
     // app 0..19 at 10:01:00..19; the worker's first line before them all.

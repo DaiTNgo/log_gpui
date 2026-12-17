@@ -70,6 +70,8 @@ pub mod prefs;
 pub mod probe;
 /// "Follow output of a program…": the default path, the sample command per platform, the waiting words.
 pub mod program_log;
+/// Changing the Row Order of a Log Space and the direction of a Rotation Chain's numbers (openspec `row-order`).
+pub mod row_order;
 pub mod space;
 /// Agent Tabs' Views reached from tests (`tests/agent_tab_views.rs`).
 #[cfg(feature = "testing")]
