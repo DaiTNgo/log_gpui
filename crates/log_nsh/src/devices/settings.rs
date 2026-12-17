@@ -7,6 +7,7 @@
 //! browser" and Test (`browser`).
 
 use super::browser::{self, Note};
+use super::form_index::Nav;
 use crate::device::{Device, Kind, RESERVED_VARS, SignIn, Store, free_name_by, not_kept_text, parse_vars, vars_text};
 use crate::kit::*;
 use crate::state::*;
@@ -92,12 +93,14 @@ fn port_of(s: &str) -> u16 {
 }
 
 fn section(title: &str, help: &str) -> View {
-    view()
+    let v = view()
         .gap(px(sp::XXS))
         .pt(px(SECTION_TOP))
         .pb(px(sp::MD))
         .child(ui(title.to_string()).text_size(px(font::LG)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())))
-        .child(text(help.to_string()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())))
+        .child(text(help.to_string()).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())));
+    // The section index scrolls to it by its title.
+    super::form_index::anchor(title, v)
 }
 
 /// A labeled text field of the draft.
@@ -228,16 +231,31 @@ fn segments_of(items: Vec<(String, bool, String, Option<Box<dyn Fn()>>)>) -> Vie
     v
 }
 
-/// Device Settings, on a Device's tab: the sections in a scrolling page, with Save / Revert on top
-/// and Source and Remove at the end.
+/// Device Settings, on a Device's tab: the section index at the left, and the sections in a
+/// scrolling page, with Save / Revert on top and Source and Remove at the end.
 pub fn form(w: Ws, name: String) -> View {
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("dev-settings").child(scroll().flex_1().min_h(px(0.0)).child(view().max_w(px(FORM_MAX_W)).px(px(PAGE_PAD_X)).py(px(SECTION_TOP)).child(sections(w, name, Mode::Edit))))
+    let nav = Nav::new(SECTION_TOP);
+    let index = nav.index(w, &name);
+    let (seen, sized, filled) = (nav.clone(), nav.clone(), nav.clone());
+    view().flex_1().min_h(px(0.0)).flex_row().bg(rgb(pal::BG.get())).test_id("dev-settings").child(index).child(
+        scroll()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .test_id("dev-settings-body")
+            .element_ref(&nav.scroller())
+            .on_layout(move |b: &Bounds<Points>| sized.viewport(b.size.height.0))
+            .on_scroll(move |e: &ScrollEvent| seen.scrolled(e))
+            .child(view().max_w(px(FORM_MAX_W)).px(px(PAGE_PAD_X)).py(px(SECTION_TOP)).on_layout(move |b: &Bounds<Points>| filled.content(b.size.height.0)).child(sections(w, name, Mode::Edit, &nav))),
+    )
 }
 
 /// The form's sections, the same in both places (`mode` says only what frames them): made again
 /// when the Device, its kind, the sign-in, the tags, the Jump Servers to choose from or Allow
-/// devices change. `key` is the Device's saved name, or [`ADDING`] for the Add Device dialog.
-pub fn sections(w: Ws, name: String, mode: Mode) -> impl IntoElement {
+/// devices change. `key` is the Device's saved name, or [`ADDING`] for the Add Device dialog. The
+/// sections register with `nav` (the host's section index) each time they are made.
+pub fn sections(w: Ws, name: String, mode: Mode, nav: &Nav) -> impl IntoElement {
+    let nav = nav.clone();
     let n = name.clone();
     // Made again when the Device, its kind, the sign-in, the tags, the Jump
     // Servers to choose from or Allow devices change. Not on a keystroke:
@@ -255,7 +273,7 @@ pub fn sections(w: Ws, name: String, mode: Mode) -> impl IntoElement {
         // The draft, the list and the prefs are read untracked: only `shape` makes this run again.
         untracked(|| {
             let Some(d) = draft(w, &n) else { return view() };
-            body(w, &n, d, mode)
+            nav.collect(|| body(w, &n, d, mode))
         })
     })
 }

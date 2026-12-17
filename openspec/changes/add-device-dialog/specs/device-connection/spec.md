@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Add Device mở dialog dùng chung form Settings
-Add Device… SHALL mở một dialog ở giữa cửa sổ, trên một lớp phủ mờ, từ mọi nơi có nó: nút Add Device của dock trái, menu ▾ của dock Devices, dock Devices khi chưa có Device, trang mở đầu và Command Palette (lệnh `devices.add` không kèm `name`). Dialog SHALL chứa đúng form của Device Settings, một form dùng chung cho tạo và sửa: cùng các mục (Connect with, Address, Sign in, Route, Browser, ADB, Default Logs, Variables, Tags, Agents), cùng các trường và cùng luật. Khác nhau chỉ ở khung: Dialog có đầu ghi "Add Device" và chân có Cancel và Add, SHALL NOT có Remove và SHALL NOT có mục Source / Refresh from config; Settings trong tab Device giữ Save / Revert, Source và Remove. Đầu và chân SHALL cố định, thân form SHALL cuộn.
+Add Device… SHALL mở một dialog ở giữa cửa sổ, trên một lớp phủ mờ, từ mọi nơi có nó: nút Add Device của dock trái, menu ▾ của dock Devices, dock Devices khi chưa có Device, trang mở đầu và Command Palette (lệnh `devices.add` không kèm `name`). Dialog SHALL chứa đúng form của Device Settings, một form dùng chung cho tạo và sửa: cùng các mục (Connect with, Address, Sign in, Route, Browser, ADB, Default Logs, Variables, Tags, Agents), cùng các trường và cùng luật. Khác nhau chỉ ở khung: Dialog có đầu ghi "Add Device" và chân có Cancel và Add, SHALL NOT có Remove và SHALL NOT có mục Source / Refresh from config; Settings trong tab Device giữ Save / Revert, Source và Remove. Đầu và chân SHALL cố định, thân form SHALL cuộn. Bên trái thân form SHALL có một mục lục các mục (cột hẹp, Connection · Sign in · Route · Default Logs · Variables · Tags · Agents; chỉ liệt kê các mục mà kiểu đang chọn có, Browser và ADB có mục riêng của chúng): bấm một mục SHALL cuộn thân form tới mục đó, mục đang nằm trong khung nhìn SHALL được đánh dấu bằng màu nhấn và đổi theo khi thân form cuộn; không mục nào bị ẩn hay thu gọn. Settings của Device (tab Device) SHALL có cùng mục lục ở bên trái form; thẻ rộng thêm bằng cột đó (680 + 140 pt) và co lại theo cửa sổ hẹp.
 
 Dialog SHALL mở với SSH được chọn và Name để trống; "Connect with" đổi kiểu ngay trong dialog (Serial và Telnet vẫn mờ "not built yet"). Danh sách máy adb đang thấy, "Pair with code…" và các nút Open a browser, Test của Browser SHALL dùng được trong dialog như trong Settings. Bấm một dòng máy adb đang thấy SHALL điền serial, và điền Name chỉ khi Name đang trống.
 
@@ -58,6 +58,10 @@ Lỗi lưu của Device Settings trong tab Device SHALL hiện cùng một dòng
 #### Scenario: Name đã gõ
 - **WHEN** người dùng đã gõ Name "bench-phone" rồi bấm một dòng máy adb đang thấy
 - **THEN** serial được điền và Name vẫn là "bench-phone"
+
+#### Scenario: Mục lục các mục
+- **WHEN** dialog Add Device mở với SSH được chọn
+- **THEN** cột bên trái thân form liệt kê Connection, Sign in, Route, Default Logs, Variables, Tags, Agents với Connection được đánh dấu; bấm "Sign in" cuộn thân form tới mục Sign in và đánh dấu nó; cuộn thân form tới cuối thì Agents được đánh dấu; đổi sang Browser thì cột chỉ còn Connection, Browser, Tags, Agents; Settings của một Device SSH có cùng cột ở bên trái form
 
 #### Scenario: Cancel
 - **WHEN** người dùng đã gõ vài trường rồi bấm Cancel hoặc Esc
