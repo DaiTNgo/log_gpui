@@ -156,7 +156,9 @@ fn the_telemetry_section_edits_the_mapping_and_the_preview_counts_its_records() 
     wait_until(&mut app, "Log Formats", |a| shows(a, "format-edit-builtin-otlp-json"));
     app.press("id:format-edit-builtin-otlp-json").unwrap();
     wait_until(&mut app, "OTLP editor", |a| has(a, "Telemetry: OTLP (built-in)"));
-    app.press("id:format-telemetry-head").unwrap();
+    // Its head is plain text, not a fold: there is nothing to press and no rules show.
+    assert!(shows(&app, "format-telemetry-head"), "{:?}", texts(&app));
+    assert!(app.press("id:format-telemetry-head").is_err(), "the OTLP head cannot be pressed");
     settle(&mut app, 200);
     assert!(!shows(&app, "format-tel-add-rule"), "it does not open: {:?}", texts(&app));
 }

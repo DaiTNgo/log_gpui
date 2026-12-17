@@ -43,6 +43,8 @@
 
 ## 7. Tab Traces
 
+> Phần logic (không phụ thuộc chỗ gắn tab) đã có trong `crates/log_nsh/src/otel_tab.rs`, có unit test: lọc và sắp danh sách trace, gập/mở và hàng đang thấy của waterfall (gập từ độ sâu 3 khi trên 10.000 span), vị trí thanh và chấm log, màu theo service, cờ chống vòng lặp với Main View. Phần vẽ và gắn vào Bottom View chờ nhóm 6.
+
 - [ ] 7.1 Tạo `crates/log_nsh/src/otel_tab.rs`: ba cột (danh sách trace, waterfall, chi tiết span), cột chi tiết đè lên waterfall khi hẹp, ô lọc và số trace ở đầu tab, tiến độ ở góc
 - [ ] 7.2 Danh sách trace: các cột theo spec, sắp theo start/duration/số lỗi, lọc theo trace id/tên/service/chỉ lỗi, `j`/`k`/`Enter` khi có focus
 - [ ] 7.3 Waterfall cuộn ảo: thụt lề, màu theo service, thanh lỗi, gập/mở bằng `←`/`→`, chấm log có tooltip, thanh nét đứt cho span đang mở, viền nét đứt cho root ảo và nhóm mồ côi, biểu tượng lệch đồng hồ, gập từ độ sâu 3 khi trên 10.000 span
@@ -61,4 +63,4 @@
 ## 9. Tài liệu
 
 - [ ] 9.1 Thêm vào `CONTEXT.md`: Telemetry Mapping, Telemetry Model, Trace, Span, nhóm OpenTelemetry của Bottom View (kèm các từ nên tránh)
-- [ ] 9.2 Ghi ADR cho quyết định "mapping khai báo gắn với Log Format, không script, không DuckDB"
+- [x] 9.2 Ghi ADR cho quyết định "mapping khai báo gắn với Log Format, không script, không DuckDB"

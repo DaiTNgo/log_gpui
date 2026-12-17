@@ -63,6 +63,7 @@ pub mod hl_ui;
 pub mod live_sources;
 pub mod mcp;
 pub mod otel;
+pub mod otel_tab;
 pub mod picker;
 pub mod prefs;
 #[doc(hidden)]
