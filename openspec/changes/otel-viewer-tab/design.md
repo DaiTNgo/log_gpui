@@ -116,3 +116,10 @@ Waterfall là một danh sách cuộn ảo, mỗi hàng là một span đã làm
 - Tên tab: "Traces" hay "OpenTelemetry"? Spec đang dùng nhóm "OpenTelemetry" với một tab "Traces", để sau này thêm tab "Metrics" vào cùng nhóm.
 - Có cần chọn cột bằng chuột ngay trong Preview (bấm vào phần đã tô của dòng để gán field) không, hay chỉ chọn từ danh sách cột?
 - Bảng enum mặc định cho severity: theo bảng `level` hiện có của app, hay theo `SeverityNumber` 1–24 của OTel?
+- Trình soạn Telemetry (nhóm 8) đã chọn cách đơn giản, cần xác nhận:
+  - Đổi thứ tự quy tắc bằng nút ↑/↓ trên mỗi dòng, chưa kéo thả như spec ghi ("kéo đổi thứ tự").
+  - Bảng field: Span start/Span end dùng chung bảng "Span fields" với Span (cùng danh sách `span` của `ColumnsSpec`); attributes có thể có nhiều nguồn, mỗi nguồn một dòng.
+  - Field bắt buộc: trace id, span id; name (khi có quy tắc → Span); start/end theo loại (có end + duration thì start coi như đã có, và ngược lại). Time và body của Log Record coi như đã gán khi template có cột `timestamp`/`message` (bộ đọc tự lấy).
+  - Quy tắc mới: mapping chưa có quy tắc thì thêm "any line → Log"; sau đó thêm "message contains … → Span" đặt trước quy tắc "any line" đầu tiên.
+  - Preview: một dòng template không khớp được map như chỉ có cột `message`; "skipped" đếm dòng Skip không lỗi, "error" đếm dòng có ít nhất một lỗi (cảnh báo không tính). Nhãn trên dòng lỗi là "‹loại› · error", tooltip ghi "field: lý do".
+  - Chưa có chỗ sửa bảng enum (`enums` của `ColumnsSpec`) trong trình soạn; giữ nguyên những gì có trong file.

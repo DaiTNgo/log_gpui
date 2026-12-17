@@ -111,6 +111,10 @@ pub fn save(f: LogFormat) -> std::io::Result<String> {
         store.formats.push(LogFormat { name: f.name.trim().to_string(), ..f.clone() });
         f.id.clone()
     };
+    // Its Telemetry Mapping is kept with it (`add` and `update` leave it out).
+    if let Some(kept) = store.formats.iter_mut().find(|x| x.id == id) {
+        kept.telemetry = f.telemetry.clone();
+    }
     store.save_to(&path).inspect_err(|e| {
         log::warn!("save log formats failed: {} ({}): {}", log_core::fail::file_name(&path), path.display(), log_core::fail::describe(e));
     })?;
