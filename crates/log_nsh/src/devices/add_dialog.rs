@@ -7,7 +7,7 @@
 
 use super::Adding;
 use super::settings::{self, ADDING, Mode};
-use crate::device::{Device, Kind};
+use crate::device::{Device, Kind, Store};
 use crate::kit::*;
 use crate::picker_ui::{DIALOG_RADIUS, DIALOG_TOP, DIALOG_W};
 use crate::state::*;
@@ -83,9 +83,14 @@ pub fn add_and_connect(w: Ws) {
     }
 }
 
-/// The save both buttons share: the saved Device's name, or `None` with the reason on the dialog's foot.
+/// The save both buttons share: the saved Device's final name (the default when none was typed), or
+/// `None` with the reason on the dialog's foot.
 fn save(w: Ws) -> Option<String> {
-    let d = settings::draft(w, ADDING)?;
+    let mut d = settings::draft(w, ADDING)?;
+    // An empty Name takes the Device's default; one typed is never replaced.
+    if d.name.trim().is_empty() {
+        d.name = Store::load().default_name(&d);
+    }
     if !settings::check(w, ADDING, &d) {
         return None;
     }

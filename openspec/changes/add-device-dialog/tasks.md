@@ -49,6 +49,7 @@
 - [x] 7.5 `devices_adb.rs`: replace the step "Add Device offers ADB" so it closes the open Settings first, presses Add Device and waits for `add-dialog-add`, then picks ADB inside the dialog
 - [x] 7.6 Run `cargo test --test devices --test devices_adb --test add_device_dialog` and the `device::` unit tests; no full suite
 - [x] 7.7 Add and Connect (add-device-ux 12): foot button `add-dialog-add-connect` and ⌘/Ctrl+Shift+Enter save as Add then `devices::open`; `add_device_dialog.rs` covers a failed save, the button and the key
+- [x] 7.8 Name on its own row (add-device-ux 06): above the address fields, no required mark; an empty Name takes `Device::default_name` (host, `browser-<port>`, ADB serial or address) made free by `Store::default_name` in `add_dialog::save`, whose result is the final name Add and Connect opens; the placeholder follows the draft (`name_hint`); Settings still refuses an emptied Name; `add_device_dialog.rs` covers each
 
 ## 8. Wrap up
 
