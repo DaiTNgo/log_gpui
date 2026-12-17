@@ -78,10 +78,18 @@ fn test_row_for_ssh_and_adb() {
     assert!(shows(&app, "id:set-test") && shows(&app, "id:set-test-result"), "SSH has a Test row: {:?}", texts(&app));
 
     // ---- A host that does not answer: the step that failed, from a draft with no name; nothing saved.
+    // A Test asks what Add asks about where to reach the Device (not its name): nothing is tried until it is said.
+    app.press("id:set-test").unwrap();
+    until(&mut app, "the address is asked", |a| has_part(a, "Enter an address"));
     app.type_text("id:set-host", "down.lab").unwrap();
     app.type_text("id:set-user", "pi").unwrap();
+    app.type_text("id:set-port", "x").unwrap();
     app.press("id:set-test").unwrap();
-    until(&mut app, "no answer", |a| has_part(a, "No answer from down.lab:22"));
+    until(&mut app, "the port is asked", |a| has_part(a, "Port is a number from 1 to 65535") && !has_part(a, "Enter an address"));
+    assert!(none_saved() && probed() == 0, "nothing was tried");
+    retype(&mut app, "id:set-port", "22");
+    app.press("id:set-test").unwrap();
+    until(&mut app, "no answer", |a| has_part(a, "No answer from down.lab:22") && !has_part(a, "Port is a number"));
     assert!(none_saved() && probed() == 1, "Test saves nothing");
     assert_eq!(fake.probed.lock().unwrap()[0].host, "down.lab", "Test uses the draft");
 

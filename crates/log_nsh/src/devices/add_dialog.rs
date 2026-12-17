@@ -121,7 +121,7 @@ fn save(w: Ws) -> Option<String> {
             Some(name)
         }
         Err(e) => {
-            w.dev.form_error.set(Some((ADDING.to_string(), e, None)));
+            w.dev.form_error.set(Some(super::FormError { key: ADDING.to_string(), text: e, field: None }));
             None
         }
     }

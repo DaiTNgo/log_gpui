@@ -63,6 +63,16 @@ pub enum DPanel {
     Transfers,
 }
 
+/// A line the form of a Device says about a refusal ("Enter an address").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormError {
+    /// The form it is said for: a saved Device's name, or `settings::ADDING`.
+    pub key: String,
+    pub text: String,
+    /// The id of the field it is about, which is outlined in the error color.
+    pub field: Option<&'static str>,
+}
+
 /// An upload or a download: one file, or a folder's files together.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Transfer {
@@ -346,10 +356,9 @@ pub struct Devs {
     /// The Add Device dialog: `Some` while it shows. Its draft is `drafts[settings::ADDING]`;
     /// nothing of it is in `list` or in the files until Add.
     pub adding: Signal<Option<Adding>>,
-    /// Why the last Save (Device Settings) or Add (the dialog) failed, with the key of the form
-    /// it was said for (a saved Device's name, or `settings::ADDING`) and the id of the field it is
-    /// about, which is outlined; an edit of that draft clears it.
-    pub form_error: Signal<Option<(String, String, Option<&'static str>)>>,
+    /// Why the last Save (Device Settings), Add (the dialog) or Test failed; an edit of that
+    /// draft clears it.
+    pub form_error: Signal<Option<FormError>>,
     /// The Device just added: its row in the dock shows an accent for a moment.
     pub just_added: Signal<Option<String>>,
     /// The "Follow output of a program…" card of This Computer's row (`this_computer`).

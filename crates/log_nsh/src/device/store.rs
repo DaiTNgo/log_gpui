@@ -24,6 +24,9 @@ impl Invalid {
 /// Said for a Port that is not digits only, or not from 1 to 65535.
 pub const PORT_MESSAGE: &str = "Port is a number from 1 to 65535";
 
+/// Said for an SSH Device with no host.
+pub const HOST_MESSAGE: &str = "Enter an address";
+
 /// Every saved Device: the Servers of `servers.json` and the rest of `devices.json`.
 pub struct Store {
     pub servers: ServerStore,
@@ -137,17 +140,29 @@ impl Store {
         if base.is_empty() { base } else { self.free_name(&base) }
     }
 
-    /// Whether `d` (found by `old_name`) can be saved, by its Connection Type: a name not taken;
-    /// SSH, a host and a user; ADB, a serial or an address; and a Port from 1 to 65535 for every
-    /// type that has one (ADB: only over Wi-Fi, with an address). The form asks this before it saves, to outline the field; `put_from`
-    /// asks it again, so no other way in saves what the form would not.
+    /// Whether `d` (found by `old_name`) can be saved: a name not taken and not blank, and what
+    /// [`Store::validate_reach`] asks. The form asks this before it saves, to outline the field;
+    /// `put_from` asks it again, so no other way in saves what the form would not.
     pub fn validate(&self, old_name: &str, d: &Device) -> Result<(), Invalid> {
         if d.name != old_name && self.taken(&d.name) {
             return Err(Invalid::at("set-name", format!("A Device is already called {}", d.name)));
         }
+        Self::validate_reach(d)?;
+        if d.name.trim().is_empty() {
+            return Err(Invalid::at("set-name", "A Device needs a name"));
+        }
+        Ok(())
+    }
+
+    /// Whether `d` says where to reach it, by its Connection Type: SSH, a host and a user; ADB, a
+    /// serial or an address; and a Port from 1 to 65535 for every type that has one (ADB: only over
+    /// Wi-Fi, with an address). A Test asks this alone: a Device with no name can be tested. An ADB
+    /// Device with neither is reported at the serial field; the form shows the Address instead when
+    /// it is entered over Wi-Fi.
+    pub fn validate_reach(d: &Device) -> Result<(), Invalid> {
         if d.kind == Kind::Ssh {
             if d.host.trim().is_empty() {
-                return Err(Invalid::at("set-host", "Enter an address"));
+                return Err(Invalid::at("set-host", HOST_MESSAGE));
             }
             if d.user.trim().is_empty() {
                 return Err(Invalid::at("set-user", "Enter a user"));
@@ -164,9 +179,6 @@ impl Store {
         };
         if has_port && d.port == 0 {
             return Err(Invalid::at("set-port", PORT_MESSAGE));
-        }
-        if d.name.trim().is_empty() {
-            return Err(Invalid::at("set-name", "A Device needs a name"));
         }
         Ok(())
     }
@@ -186,12 +198,7 @@ impl Store {
         let old_server = self.servers.by_name(old_name).cloned();
         self.extras.retain(|e| e.name != old_name);
         if d.kind == Kind::Ssh {
-            let auth = match d.sign_in {
-                SignIn::Agent => AuthMethod::Agent { socket: Default::default(), preferred_key: None },
-                SignIn::Key => AuthMethod::Key { path: d.key_path.clone() },
-                SignIn::Password if d.asks => AuthMethod::KeyboardInteractive,
-                SignIn::Password => AuthMethod::Password,
-            };
+            let auth = d.auth();
             let copied = from.and_then(|f| self.servers.by_name(f)).cloned().map(|mut c| {
                 c.id = String::new();
                 c.origin = None;
@@ -378,6 +385,16 @@ mod tests {
         assert_eq!(s.validate("", &ssh("10.0.0.9", " ", 22)), Err(Invalid::at("set-user", "Enter a user")));
         assert_eq!(s.validate("", &ssh("10.0.0.9", "ops", 0)), Err(Invalid::at("set-port", PORT_MESSAGE)));
         assert_eq!(s.validate("", &ssh("10.0.0.9", "ops", 22)), Ok(()));
+    }
+
+    #[test]
+    fn where_to_reach_it_is_asked_without_a_name() {
+        let mut d = ssh("10.0.0.9", "ops", 22);
+        d.name.clear();
+        assert_eq!(Store::validate_reach(&d), Ok(()), "a Test needs no name");
+        assert_eq!(store().validate("", &d), Err(Invalid::at("set-name", "A Device needs a name")));
+        assert_eq!(Store::validate_reach(&ssh("", "ops", 22)), Err(Invalid::at("set-host", HOST_MESSAGE)));
+        assert_eq!(Store::validate_reach(&ssh("10.0.0.9", "ops", 0)), Err(Invalid::at("set-port", PORT_MESSAGE)));
     }
 
     #[test]

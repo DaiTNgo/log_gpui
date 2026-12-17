@@ -5,7 +5,7 @@ use crate::picker::config_dir;
 use log_core::live::{LineSource, RemoteCommandSource, RemoteFileSource, SourceHandle};
 use log_core::remote::browse;
 use russh_sftp::client::SftpSession;
-use log_core::remote::server::{AuthMethod, Server};
+use log_core::remote::server::Server;
 use log_core::remote::{ConnectError, Keychain, KnownHosts, RemoteHub, RemoteSession, TestStep, TestStepKind};
 use std::collections::HashMap;
 use std::path::Path;
@@ -182,22 +182,11 @@ impl SshRemote {
 /// filed under a saved Server. No Server is kept remembering a secret.
 fn probe_chain(d: &Device, store: &log_core::remote::server::ServerStore) -> Result<Vec<Server>, String> {
     static PROBES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    if d.host.trim().is_empty() {
-        return Err("Enter a host".into());
-    }
-    if d.user.trim().is_empty() {
-        return Err("Enter a user".into());
-    }
-    let auth = match d.sign_in {
-        SignIn::Agent => AuthMethod::Agent { socket: Default::default(), preferred_key: None },
-        SignIn::Key => AuthMethod::Key { path: d.key_path.clone() },
-        SignIn::Password if d.asks => AuthMethod::KeyboardInteractive,
-        SignIn::Password => AuthMethod::Password,
-    };
+    Store::validate_reach(d).map_err(|e| e.message)?;
     let name = if d.name.trim().is_empty() { d.host.trim().to_string() } else { d.name.clone() };
-    let mut target = Server::new(&name, d.host.trim(), d.user.trim(), auth);
+    let mut target = Server::new(&name, d.host.trim(), d.user.trim(), d.auth());
     target.id = format!("probe-{}", PROBES.fetch_add(1, Ordering::SeqCst) + 1);
-    target.port = if d.port == 0 { 22 } else { d.port };
+    target.port = d.port;
     target.needs_sign_in_prompt = d.asks;
     let mut chain = vec![target];
     let mut next = match &d.jump {
@@ -319,10 +308,8 @@ impl Remote for SshRemote {
         // each registration puts back what it replaced, so an open connection keeps its own channel.
         let was: Vec<(String, Option<mpsc::UnboundedSender<ConnEvent>>)> = {
             let mut asks = self.asks.lock().unwrap();
-            for s in &chain {
-                asks.insert(s.name.clone(), events.clone());
-            }
-        }
+            chain.iter().map(|s| (s.name.clone(), asks.insert(s.name.clone(), events.clone()))).collect()
+        };
         let steps = Mutex::new(Vec::<TestStep>::new());
         let report = |step: TestStep| steps.lock().unwrap().push(step);
         let mut typed: Vec<String> = Vec::new();
@@ -707,6 +694,7 @@ impl Remote for SshRemote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use log_core::remote::server::AuthMethod;
 
     #[test]
     fn pid_line_is_dropped() {
@@ -737,7 +725,10 @@ mod tests {
         assert_eq!((chain[1].host.as_str(), chain[1].port), ("10.0.0.5", 22));
         d.jump = Some("gone".into());
         assert_eq!(probe_chain(&d, &store).unwrap_err(), "Jump Server gone is gone");
-        assert_eq!(probe_chain(&draft(" "), &store).unwrap_err(), "Enter a host");
+        assert_eq!(probe_chain(&draft(" "), &store).unwrap_err(), "Enter an address");
+        let mut no_port = draft("10.0.0.5");
+        no_port.port = 0;
+        assert_eq!(probe_chain(&no_port, &store).unwrap_err(), PORT_MESSAGE);
     }
 
     #[test]

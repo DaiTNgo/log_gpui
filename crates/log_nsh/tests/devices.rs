@@ -369,5 +369,18 @@ fn devices_dock_and_device_tab() {
     let saved = Store::load().devices().into_iter().find(|d| d.name == "pixel-7").unwrap();
     assert_eq!(saved.tags, vec!["lab", "android", "usb"]);
 
+    // ---- On a Device's own Settings, "Settings › Agents" opens that page; the draft stays.
+    app.clear("id:dev-filter").unwrap();
+    settle(&mut app, 150);
+    app.press("id:dev-prod-2").unwrap();
+    settle(&mut app, 300);
+    app.type_text("id:set-tag-new", "kept").unwrap();
+    app.submit("id:set-tag-new").unwrap();
+    settle(&mut app, 150);
+    app.press("id:set-agents-link").unwrap();
+    until(&mut app, "the Agents page of Settings", |a| has(a, "Allow control") && !shows(a, "id:set-agents-link"));
+    app.press("id:dev-prod-2").unwrap();
+    until(&mut app, "the draft is still there", |a| shows(a, "id:set-tag-x-kept"));
+
     let _ = std::fs::remove_dir_all(&root);
 }

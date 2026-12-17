@@ -27,7 +27,7 @@ pub use remote::{
     CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, PairError, Paired, Pipe, Remote, Router, Shell, ShellIn, download_until, glob_newest, glob_picks, is_glob, remote, set_remote,
 };
 pub use ssh::SshRemote;
-pub use store::{Invalid, PORT_MESSAGE, Store, free_name_by};
+pub use store::{HOST_MESSAGE, Invalid, PORT_MESSAGE, Store, free_name_by};
 #[cfg(any(test, feature = "testing"))]
 pub use fake::FakeRemote;
 
@@ -229,6 +229,17 @@ impl Device {
             self.port = Device::new("", kind).port;
         }
         self.kind = kind;
+    }
+
+    /// How an SSH Device signs in, as a Server keeps it.
+    pub fn auth(&self) -> log_core::remote::server::AuthMethod {
+        use log_core::remote::server::AuthMethod;
+        match self.sign_in {
+            SignIn::Agent => AuthMethod::Agent { socket: Default::default(), preferred_key: None },
+            SignIn::Key => AuthMethod::Key { path: self.key_path.clone() },
+            SignIn::Password if self.asks => AuthMethod::KeyboardInteractive,
+            SignIn::Password => AuthMethod::Password,
+        }
     }
 
     /// ADB: its default app (the Device Variable `package`) as written,

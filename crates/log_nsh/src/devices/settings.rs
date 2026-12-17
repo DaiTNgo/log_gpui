@@ -6,9 +6,10 @@
 //! Default Logs and Variables, its port, the browser program, "Open a
 //! browser" and Test (`browser`).
 
+use super::FormError;
 use super::browser::{self, Note};
 use super::form_index::Nav;
-use crate::device::{Device, Kind, SignIn, Store, free_name_by, not_kept_text, parse_vars, vars_text};
+use crate::device::{Device, Invalid, Kind, SignIn, Store, free_name_by, not_kept_text, parse_vars, vars_text};
 use crate::kit::*;
 use crate::state::*;
 use nsh_core::element::{input, overlay};
@@ -28,10 +29,10 @@ const PAGE_PAD_X: f32 = 28.0;
 const SECTION_TOP: f32 = 18.0;
 /// The close mark of a tag chip, a notch under `size::ICON_XS` to sit inside its 22 pt pill.
 const TAG_X: f32 = 9.0;
-/// The Variables field shows about three `name = value` lines before it grows.
 /// One line of hint text (`font::MONO`) with its leading. The sign-in note holds at least one
 /// line under its top gap, so a note that wraps can push what follows, never the other way.
 const HINT_LINE_H: f32 = 17.0;
+/// The Variables field shows about three `name = value` lines before it grows.
 const VARS_MIN_H: f32 = 64.0;
 
 /// The key of the Add Device dialog's draft in `w.dev.drafts`. A saved Device cannot have it:
@@ -64,7 +65,7 @@ pub(super) fn edit(w: Ws, name: &str, f: impl FnOnce(&mut Device)) {
     let Some(mut d) = draft(w, name) else { return };
     f(&mut d);
     // What it said was wrong is not any more said once the form is edited.
-    if w.dev.form_error.with_untracked(|e| e.as_ref().is_some_and(|(k, _, _)| k == name)) {
+    if w.dev.form_error.with_untracked(|e| e.as_ref().is_some_and(|e| e.key == name)) {
         w.dev.form_error.set(None);
     }
     w.dev.drafts.update(|m| {
@@ -76,13 +77,23 @@ pub(super) fn edit(w: Ws, name: &str, f: impl FnOnce(&mut Device)) {
 /// cannot, the form says why on its error line and outlines the field it is about. The same
 /// rules as `Store::put_from`, which asks them again.
 pub(super) fn check(w: Ws, key: &str, d: &Device) -> bool {
-    match Store::load().validate(key, d) {
+    refuse(w, key, Store::load().validate(key, d))
+}
+
+/// Whether `checked` passed; when not, the form of `key` says why and outlines the field.
+fn refuse(w: Ws, key: &str, checked: Result<(), Invalid>) -> bool {
+    match checked {
         Ok(()) => true,
         Err(e) => {
-            w.dev.form_error.set(Some((key.to_string(), e.message, e.field)));
+            w.dev.form_error.set(Some(FormError { key: key.to_string(), text: e.message, field: e.field }));
             false
         }
     }
+}
+
+/// [`check`] for what a Test needs: where to reach the Device (a host, a user, a port), not a name.
+fn check_reach(w: Ws, key: &str, d: &Device) -> bool {
+    refuse(w, key, Store::validate_reach(d))
 }
 
 /// A Port field's text as a port: digits only, from 1 to 65535. Anything else is 0, which the
@@ -383,7 +394,7 @@ fn head(v: View, w: Ws, n: &str, d: &Device) -> View {
 pub(super) fn error_line(w: Ws, key: &str, id: &str) -> impl IntoElement {
     let (key, id) = (key.to_string(), id.to_string());
     dynamic(move || {
-        let said = w.dev.form_error.with(|e| e.as_ref().filter(|(k, _, _)| *k == key).map(|(_, t, _)| t.clone()));
+        let said = w.dev.form_error.with(|e| e.as_ref().filter(|e| e.key == key).map(|e| e.text.clone()));
         match said {
             Some(t) => view().max_w(px(FORM_MAX_W)).test_id(&id).child(text(t).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::ERROR.get()))),
             None => view(),
@@ -570,6 +581,10 @@ fn test_row(v: View, w: Ws, n: &str) -> View {
             return;
         }
         let Some(d) = draft(w, &name) else { return };
+        // What Add would refuse about where to reach it is said the same way, and nothing is tried.
+        if !check_reach(w, &name, &d) {
+            return note.set(Note::None);
+        }
         test_device(w, d, note, asking, r.clone());
     });
     let secret = signal(String::new());
@@ -956,8 +971,19 @@ fn default_logs(v: View, w: Ws, n: &str) -> View {
 /// asking for it. What is typed stays in the field; the draft takes the good
 /// lines, and every line not kept is named under it (the first three, then
 /// how many more), so reopening shows nothing the user was not warned of.
+/// The text follows the draft: what another part of the form writes to the
+/// Variables (the Default app chips set `package`), a Revert and a Refresh
+/// show here; while the draft already holds what the text says, the text is
+/// left alone (a typed comment or a line not kept stays).
 fn variables(v: View, w: Ws, n: &str) -> View {
     let typed = signal(draft(w, n).map(|d| vars_text(&d.variables)).unwrap_or_default());
+    let nf = n.to_string();
+    effect(move || {
+        let Some(d) = draft(w, &nf) else { return };
+        if parse_vars(&typed.get_untracked()).0 != d.variables {
+            typed.set(vars_text(&d.variables));
+        }
+    });
     let n2 = n.to_string();
     let field = input()
         .multiline(true)
@@ -974,19 +1000,8 @@ fn variables(v: View, w: Ws, n: &str) -> View {
         .placeholder("name = value")
         .label("Variables, one name = value a line")
         .value(typed)
-/// The text follows the draft: what another part of the form writes to the
-/// Variables (the Default app chips set `package`), a Revert and a Refresh
-/// show here; while the draft already holds what the text says, the text is
-/// left alone (a typed comment or a line not kept stays).
         .on_change(move |s: &str| {
             typed.set(s.to_string());
-    let nf = n.to_string();
-    effect(move || {
-        let Some(d) = draft(w, &nf) else { return };
-        if parse_vars(&typed.get_untracked()).0 != d.variables {
-            typed.set(vars_text(&d.variables));
-        }
-    });
             let (vars, _) = parse_vars(s);
             edit(w, &n2, move |d| d.variables = vars);
         })
@@ -1144,7 +1159,7 @@ fn save(w: Ws, name: &str) {
             });
             w.say(format!("Saved {}", d.name));
         }
-        Err(e) => w.dev.form_error.set(Some((name.to_string(), e, None))),
+        Err(e) => w.dev.form_error.set(Some(FormError { key: name.to_string(), text: e, field: None })),
     }
 }
 
@@ -1284,7 +1299,7 @@ fn adb_section(v: View, w: Ws, n: &str) -> View {
     let summary = {
         let name = n.to_string();
         dynamic(move || {
-            let asked = w.dev.form_error.with(|e| e.as_ref().is_some_and(|(k, _, f)| *k == name && *f == Some("set-adb-serial")));
+            let asked = w.dev.form_error.with(|e| e.as_ref().is_some_and(|e| e.key == name && e.field == Some("set-adb-serial")));
             let (words, color) = match draft(w, &name).as_ref().and_then(adb_points_at) {
                 Some(at) => (format!("This Device connects to: {at}"), pal::FG2.get()),
                 None => ("Nothing picked yet. Pick a device above, or enter it by hand.".to_string(), if asked { pal::ERROR.get() } else { pal::HINT.get() }),
