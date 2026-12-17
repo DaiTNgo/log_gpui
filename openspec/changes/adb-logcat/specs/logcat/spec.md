@@ -8,7 +8,7 @@ A Logcat SHALL be followed from the Android devices part of the Open picker, fro
 - **THEN** both are read on one timeline, and Sources lists both with their Devices and Clock Offsets
 
 ### Requirement: Logcat buffers and apps
-A Logcat SHALL read the buffers ticked for it among main, system, crash, events and radio (at least one ticked) and, when apps are set, only the lines of those apps, found as requirement "The app finds an app's processes by itself" says. The apps SHALL be chosen where the Logcat is followed or edited, in an App field that takes one or more packages and suggests the packages installed on the device, third-party ones first; empty SHALL mean every app. Its name SHALL end with ` · <package>` for one app and ` · <first package> +<n>` for more, the tooltip listing them all. Device Settings › Logcat SHALL keep the default buffers and the default app a new Logcat of that Device starts with; the default app SHALL be the Device Variable `package`. A package that is not installed SHALL fail the Logcat with "com.example.shop is not installed on pixel-7". A Logcat already followed SHALL keep what it was followed with until it is edited; Edit… in Sources SHALL change its buffers and apps in place, drawing a Break that says what it reads now and starting a new Generation.
+A Logcat SHALL read the buffers ticked for it among main, system, crash, events, radio and kernel (at least one ticked) and, when apps are set, only the lines of those apps, found as requirement "The app finds an app's processes by itself" says. The apps SHALL be chosen where the Logcat is followed or edited, in an App field that takes one or more packages and suggests the packages installed on the device, third-party ones first; empty SHALL mean every app. Its name SHALL end with ` · <package>` for one app and ` · <first package> +<n>` for more, the tooltip listing them all. Device Settings › Logcat SHALL keep the default buffers and the default app a new Logcat of that Device starts with; the default app SHALL be the Device Variable `package`. A package that is not installed SHALL fail the Logcat with "com.example.shop is not installed on pixel-7". A Logcat already followed SHALL keep what it was followed with until it is edited; Edit… in Sources SHALL change its buffers and apps in place, drawing a Break that says what it reads now and starting a new Generation.
 
 #### Scenario: Pick the app on the row
 - **WHEN** the user types `shop` in the App field of the Pixel 7 row in the Open picker, picks `com.example.shop` and presses "Follow logcat"
@@ -25,6 +25,28 @@ A Logcat SHALL read the buffers ticked for it among main, system, crash, events 
 #### Scenario: Switch to every app
 - **WHEN** the user chooses Edit… on `pixel-7:logcat · com.example.shop` in Sources and empties the App field
 - **THEN** the lines so far stay, a Break reads "now reads main, system, crash · every app", and lines of every app come after it
+
+### Requirement: The kernel buffer
+The kernel buffer SHALL be offered with the other buffers, unticked by default. Its lines SHALL be kept whatever apps the Logcat is set to, since they belong to no app. When the device keeps no kernel log (most phones sold to the public keep it only on test builds), the Logcat SHALL read its other buffers and Sources SHALL say "pixel-7 keeps no kernel log: phones usually keep it only on test builds and emulators"; a Logcat with the kernel buffer alone ticked SHALL show that note and read nothing.
+
+#### Scenario: Kernel lines beside one app
+- **WHEN** the user ticks kernel for `pixel-7:logcat · com.example.shop` in Edit… and saves
+- **THEN** the kernel's lines come beside the lines of `com.example.shop`, on one timeline, and lines of other apps still do not
+
+#### Scenario: A phone without a kernel log
+- **WHEN** the user ticks kernel on a phone that keeps no kernel log
+- **THEN** the main, system and crash lines still come and Sources says "pixel-7 keeps no kernel log: phones usually keep it only on test builds and emulators"
+
+### Requirement: The log of the last boot
+A followed Logcat SHALL offer "Open last boot's log" in its menu in Sources and on the ADB Device tab. It SHALL add to the same Live Log Space a source named `<device>:logcat (last boot)`, with the apps after it as a Logcat's name has them, that reads once what the device kept from before its last restart (`logcat -L`), with the same buffers and apps as the Logcat it came from, on the device's clock, and then ends: it SHALL NOT be followed, resumed or read again on reconnect, and it SHALL say "last boot's log read" when done. When the device kept none, it SHALL end with "pixel-7 kept no log of its last boot" and add no lines.
+
+#### Scenario: After the phone restarted by itself
+- **WHEN** the phone restarted during a test and the user chooses "Open last boot's log" on `pixel-7:logcat · com.example.shop`
+- **THEN** `pixel-7:logcat (last boot) · com.example.shop` shows the shop app's lines from before the restart, and the followed Logcat goes on beside it
+
+#### Scenario: Nothing kept
+- **WHEN** the user chooses "Open last boot's log" on a phone that keeps no log across restarts
+- **THEN** the source ends with "pixel-7 kept no log of its last boot" and no line is added
 
 ### Requirement: The app finds an app's processes by itself
 The user SHALL only name the app. The app SHALL work out by itself which processes belong to it and keep every line they log, with no further choice or press, while the Logcat is read:
