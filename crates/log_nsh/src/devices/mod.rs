@@ -339,6 +339,8 @@ pub struct Devs {
     pub fview: Signal<files_view::FilesView>,
     /// The Device whose row in the dock asks "Delete …?" (its menu's Delete Device…).
     pub deleting: Signal<Option<String>>,
+    /// The form whose Jump Server menu is open (a saved Device's name, or `settings::ADDING`).
+    pub route_menu: Signal<Option<String>>,
     /// The Add Device dialog: `Some` while it shows. Its draft is `drafts[settings::ADDING]`;
     /// nothing of it is in `list` or in the files until Add.
     pub adding: Signal<Option<Adding>>,
@@ -367,6 +369,7 @@ impl Devs {
             next_transfer: signal(1),
             fview: signal(files_view::FilesView::load()),
             deleting: signal(None),
+            route_menu: signal(None),
             adding: signal(None),
             form_error: signal(None),
             just_added: signal(None),
