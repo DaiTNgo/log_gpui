@@ -15,7 +15,9 @@
 //! + (Focus Tabs and Bookmarks), the place icon, Copy, and ⋯ for Bookmarks.
 //! The place icon (a maximize sign, which resizes nothing) and a right click
 //! on a tab offer Split Left, Split Right, Move to ▸ another column, and Open
-//! in new window. Dragging the place icon changes nothing until the drop, but
+//! in new window. Any tab of a group drags the whole group (a long press holds
+//! it up at once: its name at the pointer, the edge bands faint). A drag
+//! changes nothing until the drop, but
 //! shows where a drop would put the group: on its own column's tab row the
 //! boxes slide to the new order; on another column's tab row an overlay says
 //! "Join tabs" with an insertion line; in the edge band of a column's body it
@@ -91,6 +93,10 @@ pub struct Bottom {
     pub(super) plan: Signal<Option<DropPlan>>,
     pub(super) rail_dx: Signal<[f32; 4]>,
     pub(super) dragged: Signal<Option<FpTab>>,
+    /// The group held up by a long press on one of its tabs, and where (in
+    /// window points), until the pointer moves (Native Shell's drag then
+    /// shows its own preview there) or is let go.
+    pub(super) lifted: Signal<Option<(FpTab, f32, f32)>>,
     /// Measurement generation counter and settled generation to guard against stale rects.
     pub(super) meas_gen: Signal<u32>,
     pub(super) meas_ready: Signal<u32>,
@@ -135,6 +141,7 @@ impl Bottom {
             plan: signal(None),
             rail_dx: signal([0.0; 4]),
             dragged: signal(None),
+            lifted: signal(None),
             meas_gen: signal(0),
             meas_ready: signal(0),
             focused: signal(FpTab::Focus),

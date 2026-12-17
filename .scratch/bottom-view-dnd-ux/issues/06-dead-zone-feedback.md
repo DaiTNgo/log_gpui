@@ -1,6 +1,6 @@
 # 06: Phản hồi ở vùng chết
 
-**Status:** needs-triage
+**Status:** resolved
 
 Parent: `.scratch/bottom-view-dnd-ux/PRD.md`
 
@@ -14,3 +14,9 @@ Parent: `.scratch/bottom-view-dnd-ux/PRD.md`
 
 - [ ] Chọn cách cùng người dùng
 - [ ] Test: ở vùng chết có gợi ý, thả xuống vẫn không đổi gì
+
+## Comments
+
+**2026-12-17, người dùng:** đồng ý kéo bằng tab, long press hiện proxy ngay. Làm trong change `bottom-view-drag-by-tab`.
+
+**2026-12-17:** đã làm trong change `bottom-view-drag-by-tab` (chưa thử tay).
