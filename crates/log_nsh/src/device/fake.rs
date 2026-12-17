@@ -75,6 +75,11 @@ pub struct FakeRemote {
     pub gone: Arc<Mutex<std::collections::HashSet<String>>>,
     /// The Android side ([`FakeRemote::adb_found`] and the rest).
     adb: FakeAdb,
+    /// Every Device [`Remote::probe`] tested, as the form held it, oldest first.
+    pub probed: Mutex<Vec<Device>>,
+    /// What [`Remote::probe`] says for a host (an ADB Device: its serial, or its `host:port`), set
+    /// by [`FakeRemote::probe_says`]; the others are told as `host` and `serial` words say.
+    probe_says: Mutex<HashMap<String, Result<String, String>>>,
 }
 
 /// What a [`FakeRemote`] says as adb. An ADB Device connects by its serial:
@@ -559,6 +564,29 @@ impl FakeRemote {
         v
     }
 
+    /// What a Test of the Device at `host` (an ADB Device: its serial, or `host:port`) says, in
+    /// place of what its words say.
+    pub fn probe_says(&self, host: &str, result: Result<String, String>) {
+        self.probe_says.lock().unwrap().insert(host.to_string(), result);
+    }
+
+    /// The Test of an ADB Device: as its serial says (see [`FakeAdb`]), naming the model adb lists.
+    fn probe_adb(&self, d: &Device) -> Result<String, String> {
+        let key = if d.adb_serial.trim().is_empty() { format!("{}:{}", d.host.trim(), d.port) } else { d.adb_serial.trim().to_string() };
+        if key.contains("gone") {
+            return Err("Not plugged in, or USB debugging is off (Settings › Developer options)".into());
+        }
+        let ready = self.adb.allowed.lock().unwrap().contains(&key);
+        if key.contains("unauth") && !ready {
+            return Err("unauthorized: accept the prompt on the phone".into());
+        }
+        if key.contains("offline") && !ready {
+            return Err("offline: unplug it and plug it back, or restart Wireless debugging".into());
+        }
+        let model = self.adb.found.lock().unwrap().as_ref().and_then(|r| r.as_ref().ok()).and_then(|l| l.iter().find(|f| f.serial == key).map(|f| f.display_model())).unwrap_or(key);
+        Ok(format!("{model} · device"))
+    }
+
     /// The device of `serial` is allowed (USB debugging) or back from offline.
     pub fn allow(&self, serial: &str) {
         self.adb.allowed.lock().unwrap().insert(serial.to_string());
@@ -674,6 +702,41 @@ impl Remote for FakeRemote {
             }
             let _ = events.send(ConnEvent::Ready(Some(38)));
         });
+    }
+
+    fn probe(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) -> Result<String, String> {
+        self.probed.lock().unwrap().push(d.clone());
+        let key = match d.kind {
+            Kind::Adb if !d.adb_serial.trim().is_empty() => d.adb_serial.trim().to_string(),
+            Kind::Adb => format!("{}:{}", d.host.trim(), d.port),
+            _ => d.host.clone(),
+        };
+        if let Some(said) = self.probe_says.lock().unwrap().get(&key).cloned() {
+            return said;
+        }
+        if d.kind == Kind::Adb {
+            return self.probe_adb(d);
+        }
+        if self.down.load(Ordering::SeqCst) || d.host.contains("down") {
+            return Err(format!("No answer from {}:{}", d.host, d.port));
+        }
+        if d.host.contains("newkey") && !self.trusted.lock().unwrap().contains(&d.name) {
+            let (reply, answer) = oneshot::channel();
+            let _ = events.send(ConnEvent::HostKey { fingerprint: format!("SHA256:fake-{}", d.host), reply });
+            if !answer.blocking_recv().unwrap_or(false) {
+                return Err("Host key refused".into());
+            }
+            self.trusted.lock().unwrap().insert(d.name.clone());
+        }
+        if d.host.contains("pw") {
+            let (reply, answer) = oneshot::channel();
+            let _ = events.send(ConnEvent::Ask { title: format!("{} asks for a password", d.name), prompts: vec![("Password".into(), false)], reply });
+            match answer.blocking_recv().ok().flatten() {
+                Some(v) if v.first().is_some_and(|c| !c.is_empty()) => {}
+                _ => return Err("Cancelled".into()),
+            }
+        }
+        Ok(format!("Signed in as {}", d.user))
     }
 
     fn disconnect(&self, d: &Device) {
