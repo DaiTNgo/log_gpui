@@ -111,7 +111,7 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
   - thời gian mở lại Dormant Tab.
   
   Ghi vào design.md mục "Số đo". Đánh dấu task 9.4 của `openspec/changes/remote-local-cache/tasks.md` là được thay bằng task này.
-- [ ] 6.2 `CONTEXT.md`, sau khi người dùng trả lời Open Questions 2 và 4:
+- [x] 6.2 `CONTEXT.md`, sau khi người dùng trả lời Open Questions 2 và 4:
   - Warm Tab (Remote File giữ Line Index trên Remote Cache, source Paused);
   - quy tắc 43 (nói rõ Local Live File còn giữ dòng trong memory nếu Open Question 4 thành ticket riêng);
   - Remote Cache (thư mục theo lần chạy và theo Log Space nếu cần nói).
@@ -139,3 +139,4 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
 - **3.7 Live Glob** đi qua `wake_space` (gọi đầu `reopen`, trước `reopen_glob`): file đã có được đánh thức và resume, `followed_files_on` thấy chúng nên `reopen_glob` chỉ join file mới khớp. File Gone giữ dòng từ cache; source mới của nó báo lỗi như hiện nay. Chưa có test.
 - **5.1** chỉ sửa doc comment; chưa có test `estimate` cho tab 100.000 dòng.
 - **Kiểm 2026-12-18:** `live_watch` đổi: chọn lại tab Dormant giờ resume từ Checkpoint (`starts` không tăng, `fake.resumed` có file). `tests/live.rs` hỏng ở menu Log Format (có thêm "OTLP JSON Lines" từ change otel-viewer-tab), không liên quan tới change này.
+- **6.2** (2026-12-18): người dùng chọn đề xuất của Open Questions 2 và 4. CONTEXT.md sửa Warm Tab, Remote Cache (lúc nào xoá), Dormant Tab (space có Local Live File, Browser Console, Logcat) và quy tắc 43; ticket `devices-review/16` cho Local Live File.

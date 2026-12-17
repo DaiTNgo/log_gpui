@@ -156,7 +156,7 @@ The newest lines a Remote File, Remote Command or Browser Console tab holds, up 
 _Avoid_: Buffer, cache, history limit.
 
 **Remote Cache**:
-Where the lines a Remote File or Remote Command received are kept on the user's disk while a tab shows it, read through a Line Index like a local file. It lets the text stay out of memory and lets a Dormant Tab show its lines again at once. It goes when no open tab shows the file and when the app quits; it is never a saved copy (that is a Remote Copy).
+Where the lines a Remote File or Remote Command received are kept on the user's disk while a tab shows it, read through a Line Index like a local file. It lets the text stay out of memory and lets a Dormant Tab show its lines again at once. It goes when the file leaves its Log Space, when no tab of that Log Space is open, and when the app quits; it is never a saved copy (that is a Remote Copy).
 _Avoid_: Mirror, download, local copy.
 
 **Device**:
@@ -269,11 +269,11 @@ Reading the text of every line again in the background for something that needs 
 _Avoid_: Search job, background search.
 
 **Dormant Tab**:
-A tab whose lines are not read: not yet since the app opened (the tabs open at quit come back Dormant, but for the one shown), or let go when the user left it and it no longer fit in the Warm Tab Budget. It keeps its Filter, Focus Tabs, Search Expression, place, Markers and Bookmarks (Focus Tabs and Search Expression for the run of the app only), and is read again when chosen; its Remote Files show the lines in their Remote Cache at once and read only what is new.
+A tab whose lines are not read: not yet since the app opened (the tabs open at quit come back Dormant, but for the one shown), or let go when the user left it and it no longer fit in the Warm Tab Budget. It keeps its Filter, Focus Tabs, Search Expression, place, Markers and Bookmarks (Focus Tabs and Search Expression for the run of the app only), and is read again when chosen; its Remote Files show the lines in their Remote Cache at once and read only what is new. A Live Log Space that also follows a Local Live File, a Browser Console or a Logcat lets all its lines go when it becomes Dormant and follows its sources again when chosen.
 _Avoid_: Unloaded tab, sleeping tab, lazy tab.
 
 **Warm Tab**:
-A tab the user just left whose files keep their Line Index in memory, within the Warm Tab Budget. It reads nothing until chosen again; then it shows at once and reads only what was written to its files meanwhile. Past the budget the tab left longest ago becomes a Dormant Tab. Its Remote Files are never kept: they open again from their Remote Cache.
+A tab the user just left whose files keep their Line Index in memory, within the Warm Tab Budget. It reads nothing until chosen again; then it shows at once and reads only what was written to its files meanwhile. Past the budget the tab left longest ago becomes a Dormant Tab. Its Remote Files keep their Line Index over their Remote Cache, their sources Paused.
 _Avoid_: Cached tab, background tab, kept tab.
 
 **Warm Tab Budget**:
@@ -621,7 +621,7 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 40. **Invalid Patterns Keep Last Preview**: While the template of a Log Format is invalid, the Preview keeps the result of the last valid one. The error shows only once the user stops typing or leaves the field.
 41. **A Jump Never Narrows**: Go to Time, next/previous Match and next/previous error only move the current line. They never change Search, Filter, the Time Range or which lines the view and the Bottom View show, and what is typed in the Go to bar is not remembered.
 42. **Reading Never Blocks**: Opening a file, Search, a Filter or Highlight Rule Custom Value, a new Detected Field and another Log Format all run in the background with progress; results show as they come, and the view can always be read and scrolled.
-43. **Text Stays On Disk**: The app never holds the text of every line in memory: only the lines shown and a small set around them. A Remote File's lines are on disk in its Remote Cache (L10).
+43. **Text Stays On Disk**: The app never holds the text of every line in memory: only the lines shown and a small set around them. A Remote File's lines are on disk in its Remote Cache (L10). A Local Live File still holds the lines it received in memory for now (`.scratch/devices-review/issues/16`).
 44. **Only The Open Tab Reads**: When the app opens only the chosen tab is read; every other tab is a Dormant Tab. Only the open tab reads: a tab the user leaves stops reading at once, but for two kinds that keep reading while open: a Live tab with Watch on, and a Live Log Space with a Remote Command or a Browser Console tab (stopping one loses its lines: there is no file to catch up from) (ADR-0026). Its Line Indexes stay in memory as a Warm Tab while they fit in the Warm Tab Budget, the tab left longest ago going Dormant first; a Dormant Tab reads its files again when chosen (a Remote File from its Remote Cache, then only what is new on the Device). Closing the last tab that shows files of a Device ends the connection to it.
 45. **Syntax Color Sits Lowest**: Text is painted, from the top, by a Marker, a Highlight Rule, a Search Match, a Text Highlight, Syntax Color or a Value Color (they color different cells), then the default color. A higher paint covers a lower one only over the characters (or cell) it covers. Turning off Search Highlight or Syntax Color changes nothing about the other, nor about which lines Match. Only the lines on screen are tokenized, and at most their first 4096 bytes.
 46. **Lines And Text Are Selected Apart**: The Gutter makes a Line Selection; a drag in cells selects text. Selecting either opens nothing. Line Selections are for copying lines and Bookmarks; selected text, inside one cell, is for copying, Markers and Text Highlights.

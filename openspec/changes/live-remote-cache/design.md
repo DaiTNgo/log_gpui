@@ -252,8 +252,8 @@ Live Window mặc định giữ 100.000. Task 6.1 đo các số dưới đây v�
 ## Open Questions
 
 1. **Load more trong log_nsh.** log_gpui đã bỏ Load more, Back to Live Window và `HoldMode::Extended` khi có cache (`remote-local-cache` decision 10), nhưng log_nsh vẫn có. Đề xuất: giữ, với `held_start` khi resume (decision 6). Bỏ Load more là một change riêng nếu người dùng muốn.
-2. **CONTEXT.md, Warm Tab.** Câu "Its Remote Files are never kept: they open again from their Remote Cache" không khớp code: Warm Live Tab giữ Line Index với source Paused (live-tab-watch nhóm 0). Đề xuất: sửa CONTEXT thành "Its Remote Files keep their Line Index over their Remote Cache, their sources Paused".
+2. **CONTEXT.md, Warm Tab.** Câu "Its Remote Files are never kept: they open again from their Remote Cache" không khớp code: Warm Live Tab giữ Line Index với source Paused (live-tab-watch nhóm 0). Đề xuất: sửa CONTEXT thành "Its Remote Files keep their Line Index over their Remote Cache, their sources Paused". **Đã chốt 2026-12-18: theo đề xuất.**
 3. **Live Window mặc định.** Text đã nằm trên đĩa. Có nâng mặc định từ 100.000 lên 1.000.000 như log_gpui không? Đề xuất: quyết sau khi có số đo ở task 6.1.
-4. **Local Live File** vẫn giữ text trong RAM, trái quy tắc 43. Đề xuất: một ticket riêng (`devices-review/16`), đọc Line Index thẳng trên file local như Static Log Space.
+4. **Local Live File** vẫn giữ text trong RAM, trái quy tắc 43. Đề xuất: một ticket riêng (`devices-review/16`), đọc Line Index thẳng trên file local như Static Log Space. **Đã chốt 2026-12-18: theo đề xuất** (`.scratch/devices-review/issues/16-local-live-file-text-in-memory.md`).
 5. **File Gone khi Dormant Tab mở lại.** Đề xuất: hiện lại dòng từ cache, không có source. Tab chỉ bị rời chứ chưa đóng, nên Gone vẫn "giữ dòng tới khi tab cuối đóng".
 6. **Cùng một file trong hai Live Log Space** thì có hai cache, tốn đĩa gấp đôi. Đề xuất: chấp nhận (decision 3).
