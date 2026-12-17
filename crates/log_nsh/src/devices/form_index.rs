@@ -55,7 +55,8 @@ struct Inner {
     /// its last sections cannot reach the top.
     view_h: Cell<f32>,
     content_h: Cell<f32>,
-    pinned: Cell<bool>,
+    /// Until when a click's choice holds (on the engine's clock, which a test moves by hand).
+    pinned_until: Cell<Option<nsh_core::time::Instant>>,
     /// The section in view: its place among `anchors`.
     current: Signal<usize>,
     /// Counts the bodies made: the index is made again after each.
@@ -82,7 +83,7 @@ pub fn anchor(title: &str, v: View) -> View {
 impl Nav {
     /// A form whose body starts `inset` below the top of its scroll's content.
     pub fn new(inset: f32) -> Nav {
-        Nav(Rc::new(Inner { scroller: element_ref(), inset, anchors: RefCell::new(Vec::new()), at: Cell::new(0.0), view_h: Cell::new(0.0), content_h: Cell::new(0.0), pinned: Cell::new(false), current: signal(0), built: signal(0) }))
+        Nav(Rc::new(Inner { scroller: element_ref(), inset, anchors: RefCell::new(Vec::new()), at: Cell::new(0.0), view_h: Cell::new(0.0), content_h: Cell::new(0.0), pinned_until: Cell::new(None), current: signal(0), built: signal(0) }))
     }
 
     /// The scroll view the host puts the body in.
@@ -128,7 +129,7 @@ impl Nav {
     /// The section in view: the last whose top is at or above the top of the view; at the end of the
     /// body, the last section.
     fn refresh(&self) {
-        if self.0.pinned.get() {
+        if self.0.pinned_until.get().is_some_and(|until| nsh_core::time::now() < until) {
             return;
         }
         let edge = self.0.at.get() + SLACK;
@@ -150,13 +151,11 @@ impl Nav {
         if top == f32::MAX {
             return;
         }
-        self.0.pinned.set(true);
+        self.0.pinned_until.set(nsh_core::time::now().checked_add(Duration::from_millis(PIN_MS)));
         self.0.current.set(i);
         // The first section goes to the very top: what is above it (Settings' Save and Revert) shows.
         let y = if i == 0 { 0.0 } else { (self.0.inset + top).max(0.0) };
         self.0.scroller.scroll_to(nsh_core::geometry::point(Points(0.0), Points(y)), false);
-        let nav = self.clone();
-        set_timeout(Duration::from_millis(PIN_MS), move || nav.0.pinned.set(false));
     }
 
     fn listed(&self, kind: Kind) -> Vec<Entry> {
