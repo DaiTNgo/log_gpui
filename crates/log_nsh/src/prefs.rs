@@ -77,6 +77,9 @@ pub enum Kind {
     /// A program of this computer, picked with the system's dialog; empty:
     /// `default` as said. Only the user sets it: the app runs it.
     Path { default: &'static str },
+    /// A command typed (`code`, `open -a TextEdit`): the app runs it with a file's path after it,
+    /// not through a shell; empty: `default` as said. Only the user sets it: the app runs it.
+    Command { default: &'static str },
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -103,7 +106,7 @@ pub const PERF_MONITOR_OPTS: &[(&str, &str)] = &[("off", "Off"), ("fps", "Frame 
 pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortable", "Comfortable")];
 
 /// Every setting, page by page.
-pub const DEFS: [Def; 24] = [
+pub const DEFS: [Def; 25] = [
     def(SetPage::Appearance, "theme", "Theme", "all windows", "The colors of every window, light or dark. Moving through the list shows each one; Esc goes back.", Kind::Theme, true),
     def(SetPage::Appearance, "perfMonitor", "Performance Monitor", "all windows", "Measure how fast the app draws, to find what is slow. Frame rate: a small pill with the frames a second. Panel: the readings and the frame-cost trace. While on, the app's log gets one nsh::fps line a second. Off measures nothing. Starting with NSH_FPS set shows it whatever this says.", Kind::Choice { def: "off", opts: PERF_MONITOR_OPTS }, true),
     def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines.", Kind::Switch(true), true),
@@ -120,6 +123,7 @@ pub const DEFS: [Def; 24] = [
     Def { group: "Live Globs", ..def(SetPage::Live, "globFiles", "Files per Live Glob", "", "The most files one Live Glob reads at once. Past it, the newest-changed files win and the status bar says how many wait.", Kind::Number { def: 50, unit: "files" }, true) },
     def(SetPage::Live, "globScan", "Look for new files every", "", "How often a Live Glob checks its folder for files that start to match.", Kind::Number { def: 5, unit: "s" }, true),
     Def { group: "Devices", ..def(SetPage::Live, DOWNLOAD_DIR, "Download folder", "Device Files", "Where Download saves the files and folders of a Device. Download to… still asks each time.", Kind::Folder { default: "~/Downloads" }, true) },
+    def(SetPage::Live, EDITOR, "Editor", "Device Files", "What Edit… opens a file of a Device with: a command such as code, subl or notepad++, given the file's path as its last argument. Empty: the default app of this computer for that kind of file. Each save is uploaded to the Device as you save.", Kind::Command { default: "the default app of this computer" }, true),
     Def { group: "ADB", ..def(SetPage::Live, ADB_PROGRAM, "ADB program", "ADB Devices", "The adb program that starts the adb server when none runs. Empty: the one of the Android SDK (ANDROID_HOME, the usual SDK folder) or on the PATH. A server already running is used as it is.", Kind::Path { default: "found on its own" }, true) },
     def(SetPage::Memory, "warmBudget", "Warm Tab Budget", "all tabs", "Memory tabs you left may keep so they come back at once. 0 turns it off: a tab stops holding lines as soon as you leave it.", Kind::Number { def: 512, unit: "MB" }, false),
     Def { group: "Disk", ..def(SetPage::Memory, "indexCache", "Index Cache", "all files", "Keep on disk what reading a large file built, so it opens again at once, even after a restart. Only what was written since is read. Off: every kept index is deleted.", Kind::Switch(true), true) },
@@ -132,6 +136,10 @@ pub const DEFS: [Def; 24] = [
 
 /// Where Device Files downloads to (Settings › Live & remote); empty: `~/Downloads`.
 pub const DOWNLOAD_DIR: &str = "downloadDir";
+
+/// The command Edit… opens a Device's file with (Settings › Live & remote ›
+/// Devices); empty: the default app of this computer.
+pub const EDITOR: &str = "editor";
 
 /// The adb program that starts an adb server (Settings › Live & remote ›
 /// ADB); empty: found on its own (`log_core::adb::program`).
@@ -255,7 +263,7 @@ impl Prefs {
             Kind::Number { def, .. } => def.to_string(),
             Kind::Choice { def, .. } => def.to_string(),
             Kind::Theme => log_core::zed_theme::DEFAULT_THEME.to_string(),
-            Kind::Folder { .. } | Kind::Path { .. } => String::new(),
+            Kind::Folder { .. } | Kind::Path { .. } | Kind::Command { .. } => String::new(),
         };
         if value == default {
             self.changed.remove(key);
@@ -294,7 +302,7 @@ impl Prefs {
             (Some(v), _) => v.clone(),
             (None, Some(Kind::Choice { def, .. })) => def.to_string(),
             (None, Some(Kind::Theme)) => log_core::zed_theme::DEFAULT_THEME.to_string(),
-            (None, Some(Kind::Folder { .. } | Kind::Path { .. })) => String::new(),
+            (None, Some(Kind::Folder { .. } | Kind::Path { .. } | Kind::Command { .. })) => String::new(),
             _ => String::new(),
         }
     }
@@ -322,7 +330,7 @@ pub fn default_text(d: &Def) -> String {
         Kind::Number { def, unit } => format!("Reset to {} {unit}", shown(d.key, def)).trim_end().to_string(),
         Kind::Choice { def, opts } => format!("Reset to {}", opts.iter().find(|o| o.0 == def).map_or(def, |o| o.1)),
         Kind::Theme => format!("Reset to {}", log_core::zed_theme::DEFAULT_THEME),
-        Kind::Folder { default } | Kind::Path { default } => format!("Reset to {default}"),
+        Kind::Folder { default } | Kind::Path { default } | Kind::Command { default } => format!("Reset to {default}"),
     }
 }
 

@@ -9,10 +9,11 @@
 //! Permissions), the quick Filter, the list (sorted by its header, with
 //! Permissions and Owner columns to turn on, a ⋯ menu per row, keys once it
 //! was pressed), files and folders dropped on it upload, and the selection
-//! with Open a copy and Follow.
+//! with Open a copy and Follow. A double click (Enter) on a file Edits it
+//! with the editor of this computer (`edit`).
 
 use super::files_view::{self, SortKey};
-use super::{Conn, DPanel, Devs, Rt, View as DView, picked, xfer};
+use super::{Conn, DPanel, Devs, Rt, View as DView, base, edit, picked, xfer};
 use crate::device::{self, FileEntry, Kind};
 use log_core::units::format_bytes;
 use crate::kit::*;
@@ -215,6 +216,8 @@ fn files_panel(w: Ws, name: String) -> View {
         .child(ask_delete(w, &name))
         .child(deleting_row(w, &name))
         .child(clash_box(w, &name))
+        .child(edit_box(w, &name))
+        .child(big_box(w, &name))
         .child(perms_box(w, &name))
         .child(filter_row(w, &name))
         .child(list_box(w, &name, files))
@@ -610,6 +613,73 @@ fn clash_box(w: Ws, name: &str) -> impl IntoElement {
                 .child(super::tab::button("Skip", "dev-clash-skip", false, go(xfer::Choice::Skip)))
                 .child(super::tab::button("Keep both", "dev-clash-both", false, go(xfer::Choice::KeepBoth))),
         )
+    })
+}
+
+/// Edit…'s questions, the first one: a file changed on the Device since it
+/// was opened (Overwrite, Keep server's, Save as), or changes not uploaded
+/// when it is stopped or its tab closes (Upload, Discard, Keep editing). Shown
+/// in Files and in Transfers: an edit is saved while Transfers is what shows.
+fn edit_box(w: Ws, name: &str) -> impl IntoElement {
+    let devs = w.dev;
+    let n = name.to_string();
+    let first = computed(move || devs.rt_with(&n, |rt| rt.edit_asks.first().cloned()));
+    let (n, dn) = (name.to_string(), name.to_string());
+    dynamic(move || {
+        let Some(a) = first.get() else { return view() };
+        let file = base(&a.remote);
+        let n = n.clone();
+        let go = |c: edit::Answer| {
+            let (n, r) = (n.clone(), a.remote.clone());
+            move || edit::answer(w, &n, &r, c)
+        };
+        match a.kind {
+            edit::AskKind::Conflict => {
+                let copy = super::files_view::keep_both_name(&file, |_| false);
+                ask_box("dev-edit-conflict", false)
+                    .child(ui(format!("{file} changed on {dn} since you opened it")).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())).whitespace_normal().test_id("dev-edit-conflict-text"))
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap(px(sp::SM))
+                            .child(super::tab::button("Overwrite", "dev-edit-overwrite", true, go(edit::Answer::Overwrite)))
+                            .child(super::tab::button("Keep server's", "dev-edit-keep-server", false, go(edit::Answer::KeepServers)))
+                            .child(super::tab::button(format!("Save as {copy}"), "dev-edit-save-as", false, go(edit::Answer::SaveAs))),
+                    )
+            }
+            edit::AskKind::Unsaved => ask_box("dev-edit-unsaved", false)
+                .child(ui(format!("{file} has changes not uploaded to {dn}")).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())).whitespace_normal().test_id("dev-edit-unsaved-text"))
+                .child(
+                    view()
+                        .flex_row()
+                        .gap(px(sp::SM))
+                        .child(super::tab::button("Upload", "dev-edit-upload", true, go(edit::Answer::Upload)))
+                        .child(super::tab::button("Discard", "dev-edit-discard", false, go(edit::Answer::Discard)))
+                        .child(super::tab::button("Keep editing", "dev-edit-keep", false, go(edit::Answer::KeepEditing))),
+                ),
+        }
+    })
+}
+
+/// A file too big to Edit: "app.log is 1.2 GB. Open a copy here instead?"
+fn big_box(w: Ws, name: &str) -> impl IntoElement {
+    let devs = w.dev;
+    let n = name.to_string();
+    let big = computed(move || devs.rt_with(&n, |rt| rt.big.clone()));
+    let n = name.to_string();
+    dynamic(move || {
+        let Some((path, size)) = big.get() else { return view() };
+        let (a, b) = (n.clone(), n.clone());
+        ask_box("dev-edit-big", false)
+            .child(ui(format!("{} is {}. Open a copy here instead?", base(&path), format_bytes(size))).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())).whitespace_normal().test_id("dev-edit-big-text"))
+            .child(
+                view()
+                    .flex_row()
+                    .gap(px(sp::SM))
+                    .child(super::tab::button("Open a copy", "dev-edit-big-copy", true, move || super::answer_big(w, &a, false)))
+                    .child(super::tab::button("Edit anyway", "dev-edit-big-edit", false, move || super::answer_big(w, &b, true))),
+            )
     })
 }
 
@@ -1051,8 +1121,8 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
         (Some(t), true) => format!("Broken link → {t}"),
         (Some(t), false) => format!("→ {t}"),
         _ if e.is_dir => format!("{full}/ · double-click opens it"),
-        _ if archive => format!("{full} · archive: double-click opens a copy"),
-        _ => format!("{full} · double-click follows it"),
+        _ if archive || !is_ssh(devs, name) => format!("{full} · double-click opens a copy"),
+        _ => format!("{full} · double-click edits it"),
     };
     let mut row = row_btn()
         .h(px(size::ROW_H))
@@ -1230,9 +1300,32 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
         } else {
             ("Follow in a Log Space".to_string(), "Open a copy".to_string())
         };
+        // Edit… leads and is bold: it is what a double click does. For one file of an SSH
+        // Device that an editor can read.
+        let copy_files = files.clone();
+        if ssh {
+            let (nn, ff) = (n.clone(), f.clone());
+            let on = files.len() == 1 && !archive;
+            m = m.child(
+                row_btn()
+                    .h(px(size::ROW_H))
+                    .gap(px(sp::MD))
+                    .px(px(sp::LG))
+                    .opacity(if on { 1.0 } else { alpha::MUTED })
+                    .test_id("dev-m-edit")
+                    .on_press(move || {
+                        devs.update(&nn, |rt| rt.menu = None);
+                        if on {
+                            super::open_default(w, &nn, &ff)
+                        }
+                    })
+                    .child(ui("Edit…").flex_1().font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())))
+                    .child(mono(if archive { "archive".to_string() } else { "⏎".to_string() }).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
+            );
+        }
         m = m
+            .child(item(&copy, "", false, true, "dev-m-copy", Box::new(move || super::open_files(w, &b, copy_files.clone(), false))))
             .child(item(&follow, if archive && files.len() == 1 { "archive" } else { "" }, false, !live.is_empty(), "dev-m-follow", Box::new(move || super::open_files(w, &a, live.clone(), true))))
-            .child(item(&copy, "", false, true, "dev-m-copy", Box::new(move || super::open_files(w, &b, files.clone(), false))))
             .child(sep())
             .child(item("Download", "", false, true, "dev-m-download", Box::new(move || super::download(w, &g, t_dl.clone()))))
             .child(item("Download to…", "", false, true, "dev-m-download-to", Box::new(move || super::download_to(w, &h, t_dlto.clone()))))
@@ -1251,10 +1344,12 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
 fn transfers_panel(w: Ws, name: String) -> View {
     let devs = w.dev;
     let n = name.clone();
-    view().flex_1().child(dynamic(move || {
+    // Edit…'s questions are asked here too: a file is saved while Transfers shows.
+    view().flex_1().child(edit_box(w, &name)).child(dynamic(move || {
         let transfers = devs.rt_with(&n, |rt| rt.transfers.clone());
         let done = transfers.iter().filter(|t| t.finished).count();
-        let running = transfers.len() - done;
+        let editing = transfers.iter().filter(|t| t.editing).count();
+        let running = transfers.len() - done - editing;
         let n2 = n.clone();
         let mut v = view()
             .child(
@@ -1269,7 +1364,7 @@ fn transfers_panel(w: Ws, name: String) -> View {
                     .border_b(px(1.0))
                     .border_color(rgb(pal::CELL_LINE.get()))
                     .child(ui("Transfers").text_size(px(font::MONO)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())))
-                    .child(ui(format!("{running} running · {done} done")).flex_1().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())).test_id("dev-xsum"))
+                    .child(ui(if editing > 0 { format!("{running} running · {done} done · {editing} editing") } else { format!("{running} running · {done} done") }).flex_1().text_size(px(font::SM)).text_color(rgb(pal::FAINT.get())).test_id("dev-xsum"))
                     .child(if done > 0 {
                         pressable()
                             .px(px(sp::SM))
@@ -1287,6 +1382,44 @@ fn transfers_panel(w: Ws, name: String) -> View {
             return v.child(text("No transfers yet. Upload, download or drop files in Files.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())).p(px(sp::XL)));
         }
         for t in transfers {
+            // A file being edited: what it is, how its saves go, Stop.
+            if t.editing {
+                let (n, id) = (n.clone(), t.id);
+                let state = if t.note.is_empty() { "Each save is uploaded".to_string() } else { t.note.clone() };
+                v = v.child(
+                    view()
+                        .px(px(sp::XL))
+                        .py(px(sp::MD))
+                        .gap(px(sp::SM))
+                        .border_b(px(1.0))
+                        .border_color(rgb(pal::LINE_SOFT.get()))
+                        .test_id(&format!("dev-x-{id}"))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(sp::SM))
+                                .child(ui("✎").text_color(rgb(pal::ACCENT.get())))
+                                .child(mono(t.what.clone()).flex_1().truncate().text_size(px(font::SM)).text_color(rgb(pal::FG.get())).label(t.what.clone())),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(sp::MD))
+                                .child(ui(state).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(if t.error.is_some() { pal::ERROR.get() } else { pal::HINT.get() })).test_id(&format!("dev-x-state-{id}")))
+                                .child(
+                                    pressable()
+                                        .px(px(sp::SM))
+                                        .rounded(px(radius::MD))
+                                        .test_id(&format!("dev-x-stop-{id}"))
+                                        .on_press(move || edit::stop(w, &n, id))
+                                        .child(ui("Stop").text_size(px(font::CAP)).text_color(rgb(pal::ACCENT.get()))),
+                                ),
+                        ),
+                );
+                continue;
+            }
             let pct = t.pct();
             let files = t.files.map(|(d, n)| format!(" · {d}/{n} files")).unwrap_or_default();
             let state = match (&t.error, t.finished) {

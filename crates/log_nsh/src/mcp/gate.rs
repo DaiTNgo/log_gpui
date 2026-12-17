@@ -95,9 +95,9 @@ pub fn blocked_pref(key: &str) -> bool {
     prefs::def_of(key).is_some_and(blocked)
 }
 
-/// The Agents page, and a program the app runs (the ADB program).
+/// The Agents page, and a program the app runs (the ADB program, the Editor).
 fn blocked(d: &prefs::Def) -> bool {
-    d.page == SetPage::Agents || matches!(d.kind, prefs::Kind::Path { .. })
+    d.page == SetPage::Agents || matches!(d.kind, prefs::Kind::Path { .. } | prefs::Kind::Command { .. })
 }
 
 /// The keys [`blocked_pref`] refuses, in the page's order.
@@ -176,8 +176,8 @@ mod tests {
 
     #[test]
     fn agents_never_change_their_own_switches_or_a_devices_box() {
-        // The ADB program is a program the app runs: the user's too.
-        assert_eq!(blocked_prefs(), [prefs::ADB_PROGRAM, prefs::MCP_SERVER, prefs::MCP_CONTROL, prefs::MCP_DEVICES, prefs::MCP_PORT]);
+        // The ADB program and the Editor are programs the app runs: the user's too.
+        assert_eq!(blocked_prefs(), [prefs::EDITOR, prefs::ADB_PROGRAM, prefs::MCP_SERVER, prefs::MCP_CONTROL, prefs::MCP_DEVICES, prefs::MCP_PORT]);
         for k in blocked_prefs() {
             let err = pref_change_allowed(k).unwrap_err();
             assert!(err.contains("only the user"), "{err}");

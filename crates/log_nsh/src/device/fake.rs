@@ -60,7 +60,7 @@ pub struct FakeRemote {
     perms: Mutex<HashMap<String, u32>>,
     /// Symlinks, by their path (no `/` at the end), to what they point at.
     links: Mutex<HashMap<String, String>>,
-    /// Files and folders [`Remote::delete`] and [`Remote::chmod`] refuse ("Permission denied").
+    /// Files and folders [`Remote::delete`], [`Remote::chmod`] and [`Remote::upload`] refuse ("Permission denied").
     refused: Mutex<std::collections::HashSet<String>>,
     /// The Terminal's own shells ([`Remote::pipe`]) running now.
     pipes: Arc<Mutex<Vec<FakePipe>>>,
@@ -165,7 +165,7 @@ impl FakeRemote {
         self.perms.lock().unwrap().get(p).copied().unwrap_or(if dir { 0o755 } else { 0o644 })
     }
 
-    /// [`Remote::delete`] and [`Remote::chmod`] of `path` fail from now on.
+    /// [`Remote::delete`], [`Remote::chmod`] and [`Remote::upload`] of `path` fail from now on.
     pub fn refuse(&self, path: &str) {
         self.refused.lock().unwrap().insert(path.trim_end_matches('/').to_string());
     }
@@ -816,6 +816,13 @@ impl Remote for FakeRemote {
     }
 
     fn upload(&self, _d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("Connection lost".into());
+        }
+        // A file written over keeps its mode and owner (SFTP opens it in place): `perms` stay.
+        if self.refused.lock().unwrap().contains(remote.trim_end_matches('/')) {
+            return Err("Permission denied".into());
+        }
         let bytes = std::fs::read(local).map_err(|e| e.to_string())?;
         let n = bytes.len() as u64;
         progress(n / 2, n);
