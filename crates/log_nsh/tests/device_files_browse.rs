@@ -86,6 +86,13 @@ fn device_files_browse() {
     fake.link("/var/log/api/current.log", "app.log");
     device::set_remote(fake.clone() as Arc<dyn device::Remote>);
 
+    // The editor is the test: it notes the file it was asked to open.
+    let opened: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>> = Default::default();
+    let o2 = opened.clone();
+    log_nsh::device_edit::set_opener(Some(Arc::new(move |p: &std::path::Path, _: &str| {
+        o2.lock().unwrap().push(p.to_path_buf());
+        Ok(())
+    })));
     log_nsh::set_open_path(None);
     let mut config = EngineConfig::new(Root::of::<log_nsh::App>());
     config.environment = Environment { os: Os::MacOs, idiom: Idiom::Desktop, ..Environment::default() };
@@ -350,11 +357,11 @@ fn device_files_browse() {
     app.press("id:dev-home").unwrap();
     until(&mut app, "home", |a| shows(a, "id:dev-file-.profile"));
 
-    // ---- A double click on a file opens a copy of it (Follow is its own command).
+    // ---- A double click on a file edits it (Follow is its own command): the editor opens that file alone.
     app.press("id:dev-file-.profile").unwrap();
     app.press("id:dev-file-.profile").unwrap();
-    until(&mut app, "a copy opens", |a| has(a, "Static · 1 file"));
-    assert!(!has_part(&app, "Following .profile"), "not followed: {:?}", texts(&app));
+    until(&mut app, "edited", |_| opened.lock().unwrap().iter().any(|p| p.ends_with("edit/prod-2/home/deploy/.profile")));
+    assert_eq!(opened.lock().unwrap().len(), 1, "that file alone");
 
     // ---- Follow logs in it, on a folder with no .log file yet: Files waits (Cancel stops it),
     // and follows the first one that comes.

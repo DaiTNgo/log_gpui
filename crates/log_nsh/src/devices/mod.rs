@@ -13,6 +13,7 @@ pub mod add_dialog;
 pub mod browser;
 pub mod cmds;
 pub mod dock;
+pub mod edit;
 pub mod files;
 pub mod files_view;
 pub mod settings;
@@ -82,12 +83,18 @@ pub struct Transfer {
     /// Its turn has not come yet ([`xfer::MAX_RUNNING`] files run at once).
     pub waiting: bool,
     pub cancelled: bool,
+    /// An Edit… in progress (`edit`): a row that stays while the file is edited,
+    /// with Stop instead of Cancel; `what` is "Editing config.yaml · saved 14:02".
+    pub editing: bool,
+    /// An Editing row's state line (empty: its saves are uploaded as they come).
+    pub note: String,
 }
 
 
 impl Transfer {
+    /// Copying now or waiting its turn: an Editing row only waits for saves.
     pub fn running(&self) -> bool {
-        !self.finished
+        !self.finished && !self.editing
     }
     /// Bytes a second so far, once it has run a moment.
     pub fn speed(&self, now_ms: u64) -> Option<u64> {
@@ -194,6 +201,10 @@ pub struct Rt {
     /// Files follows the Shell's folder.
     pub follow_cwd: bool,
     pub transfers: Vec<Transfer>,
+    /// What Edit… asks, oldest first: a file changed on the Device, changes not uploaded.
+    pub edit_asks: Vec<edit::EditAsk>,
+    /// A file too big to Edit, asked about: (its full path, its size).
+    pub big: Option<(String, u64)>,
     /// The Shell's right-click menu.
     pub shell_menu: bool,
     /// The Shell ended (exit): New Shell starts another.
@@ -666,6 +677,8 @@ pub fn disconnect(w: Ws, name: &str) {
     if w.dev.rt.with_untracked(|m| m.get(name).is_some_and(|r| r.conn != Conn::Off)) {
         log::info!("device {name}: disconnected");
     }
+    // Files being edited stop being watched; what was not uploaded is kept.
+    edit::end_device(w, name);
     let (shell, ask, key) = side(name, |s| {
         s.leaving = true;
         s.pid = None;
@@ -1608,15 +1621,48 @@ pub fn is_archive(path: &str) -> bool {
     [".gz", ".zst", ".xz", ".bz2", ".zip", ".tar"].iter().any(|x| path.ends_with(x))
 }
 
-/// What a double click on the row `key` does: a folder opens, a file opens
-/// as a copy to look at (Follow is its own command). Only that row,
-/// whatever is selected.
+/// What a double click on the row `key` does: a folder opens, a file is
+/// edited with the editor of this computer ([`open_default`]). Only that
+/// row, whatever is selected.
 pub fn activate(w: Ws, name: &str, key: &str) {
     if key.ends_with('/') {
         list(w, name, key);
     } else {
         select_only(w, name, key);
-        open_files(w, name, vec![key.to_string()], false);
+        open_default(w, name, key);
+    }
+}
+
+/// The default command on one file (a double click, Enter): Edit on an SSH
+/// Device; an archive (no editor reads it) opens as a copy, as does any file
+/// of a Device that cannot Edit. A file over [`edit::BIG_FILE`] asks first:
+/// Open a copy or Edit anyway.
+pub fn open_default(w: Ws, name: &str, path: &str) {
+    let ssh = w.dev.get(name).is_some_and(|d| d.kind == Kind::Ssh);
+    if !ssh || is_archive(path) {
+        open_files(w, name, vec![path.to_string()], false);
+        return;
+    }
+    let size = w.dev.rt_with(name, |rt| match &rt.entries {
+        Some(Ok(v)) => v.iter().find(|e| !e.is_dir && format!("{}{}", rt.dir, e.name) == path).map_or(0, |e| e.size),
+        _ => 0,
+    });
+    if size > edit::BIG_FILE {
+        w.dev.update(name, |rt| rt.big = Some((path.to_string(), size)));
+        return;
+    }
+    edit::edit(w, name, path);
+}
+
+/// The answer to "app.log is 1.2 GB. Open a copy here instead?": a copy, or Edit anyway.
+pub fn answer_big(w: Ws, name: &str, edit_it: bool) {
+    let mut asked = None;
+    w.dev.update(name, |rt| asked = rt.big.take());
+    let Some((path, _)) = asked else { return };
+    if edit_it {
+        edit::edit(w, name, &path);
+    } else {
+        open_files(w, name, vec![path], false);
     }
 }
 
@@ -1696,8 +1742,8 @@ pub fn stop_waiting_logs(w: Ws, name: &str, dir: &str) {
     w.dev.update(name, |rt| rt.waiting_logs.retain(|x| x != dir));
 }
 
-/// Enter (⌘↓): a folder selected alone opens; else the files selected open
-/// as copies, as a double click does.
+/// Enter (⌘↓): a folder selected alone opens, a file selected alone does what
+/// a double click does; several files selected open as copies.
 fn run_default(w: Ws, name: &str) {
     let (all, cursor) = w.dev.rt_with(name, |rt| (picked(rt), rt.cursor.clone()));
     let all = if all.is_empty() { cursor.into_iter().collect() } else { all };
@@ -1708,6 +1754,10 @@ fn run_default(w: Ws, name: &str) {
         }
     }
     let files: Vec<String> = all.into_iter().filter(|p| !p.ends_with('/')).collect();
+    if let [one] = files.as_slice() {
+        open_default(w, name, one);
+        return;
+    }
     open_files(w, name, files, false);
 }
 
@@ -1791,9 +1841,10 @@ pub fn open_perms(w: Ws, name: &str, items: Vec<(String, bool)>) {
     w.dev.update(name, |rt| rt.perms = Some(items));
 }
 
-/// Whether a dialog of Files shows (Delete?, a name taken, Permissions).
+/// Whether a dialog of Files shows (Delete?, a name taken, Permissions,
+/// what Edit… asks).
 pub fn dialog_open(rt: &Rt) -> bool {
-    rt.asking.is_some() || rt.perms.is_some() || !rt.clashes.is_empty()
+    rt.asking.is_some() || rt.perms.is_some() || !rt.clashes.is_empty() || !rt.edit_asks.is_empty() || rt.big.is_some()
 }
 
 /// The rows a PageUp or PageDown moves.
