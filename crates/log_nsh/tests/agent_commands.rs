@@ -219,7 +219,7 @@ fn workspace_log_space_settings_and_devices_commands_take_args() {
     assert!(err.contains("Serial Devices are not built yet"), "{err}");
     assert!(device_named(&mut app, "test-board").is_none());
     // ADB is (openspec adb-logcat).
-    run(&mut app, agent, "devices.add", json!({ "name": "test-phone", "kind": "adb" })).unwrap();
+    run(&mut app, agent, "devices.add", json!({ "name": "test-phone", "kind": "adb", "adb_serial": "R58N" })).unwrap();
     assert!(device_named(&mut app, "test-phone").is_some());
     let err = run(&mut app, None, "devices.edit", json!({ "device": "test-gw", "kind": "telnet" })).unwrap_err();
     assert!(err.contains("Telnet Devices are not built yet"), "{err}");

@@ -69,12 +69,35 @@ fn edit(w: Ws, name: &str, f: impl FnOnce(&mut Device)) {
     let Some(mut d) = draft(w, name) else { return };
     f(&mut d);
     // What it said was wrong is not any more said once the form is edited.
-    if w.dev.form_error.with_untracked(|e| e.as_ref().is_some_and(|(k, _)| k == name)) {
+    if w.dev.form_error.with_untracked(|e| e.as_ref().is_some_and(|(k, _, _)| k == name)) {
         w.dev.form_error.set(None);
     }
     w.dev.drafts.update(|m| {
         m.insert(name.to_string(), d);
     });
+}
+
+/// Whether `d` can be saved from the form of `key` (a Device's saved name, or [`ADDING`]): when it
+/// cannot, the form says why on its error line and outlines the field it is about. The same
+/// rules as `Store::put_from`, which asks them again.
+pub(super) fn check(w: Ws, key: &str, d: &Device) -> bool {
+    match Store::load().validate(key, d) {
+        Ok(()) => true,
+        Err(e) => {
+            w.dev.form_error.set(Some((key.to_string(), e.message, e.field)));
+            false
+        }
+    }
+}
+
+/// A Port field's text as a port: digits only, from 1 to 65535. Anything else is 0, which the
+/// form refuses with its Port message (never a port the user did not type).
+fn port_of(s: &str) -> u16 {
+    let s = s.trim();
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    s.parse().unwrap_or(0)
 }
 
 fn section(title: &str, help: &str) -> View {
@@ -105,12 +128,15 @@ fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Dev
         }
     });
     let creating = name == ADDING;
+    // The field the form's error line is about is outlined in the error color.
+    let (nk, fid) = (name.to_string(), id.to_string());
+    let outlined = move || w.dev.form_error.with(|e| e.as_ref().is_some_and(|(k, _, f)| *k == nk && *f == Some(fid.as_str())));
     let mut input = input()
         .h(px(size::SMALL_BAR_H))
         .px(px(sp::MD))
         .rounded(px(radius::MD))
         .border_1()
-        .border_color(rgb(pal::LINE.get()))
+        .border_color(move || rgb(if outlined() { pal::ERROR_EDGE.get() } else { pal::LINE.get() }))
         .bg(rgb(pal::BG.get()))
         .font_family(if mono_font { MONO } else { SANS })
         .text_size(px(font::MD))
@@ -276,7 +302,7 @@ fn head(v: View, w: Ws, n: &str, d: &Device) -> View {
 pub(super) fn error_line(w: Ws, key: &str, id: &str) -> impl IntoElement {
     let (key, id) = (key.to_string(), id.to_string());
     dynamic(move || {
-        let said = w.dev.form_error.with(|e| e.as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t.clone()));
+        let said = w.dev.form_error.with(|e| e.as_ref().filter(|(k, _, _)| *k == key).map(|(_, t, _)| t.clone()));
         match said {
             Some(t) => view().max_w(px(FORM_MAX_W)).test_id(&id).child(text(t).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::ERROR.get()))),
             None => view(),
@@ -302,21 +328,21 @@ fn connect_with(v: View, w: Ws, n: &str, d: &Device) -> View {
 
 /// Address (or the ADB device, or the serial port), with the Name.
 fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
-    let name_f = field(w, n, "Name", "set-name", false, |d| d.name.clone(), |d, s| d.name = s.to_string());
+    let name_f = field(w, n, "Name *", "set-name", false, |d| d.name.clone(), |d, s| d.name = s.to_string());
     match d.kind {
         Kind::Ssh | Kind::Telnet => v
             .child(section("Address", if d.kind == Kind::Ssh { "Where the app reaches this machine." } else { "For devices with no SSH." }))
-            .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string())))
+            .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, if d.kind == Kind::Ssh { "Host *" } else { "Host" }, "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string())))
             .child(
                 view()
                     .flex_row()
                     .gap(px(sp::LG))
                     .pt(px(sp::MD))
-                    .child(field(w, n, "User", "set-user", true, |d| d.user.clone(), |d, s| d.user = s.to_string()))
-                    .child(field(w, n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
+                    .child(field(w, n, if d.kind == Kind::Ssh { "User *" } else { "User" }, "set-user", true, |d| d.user.clone(), |d, s| d.user = s.to_string()))
+                    .child(field(w, n, "Port *", "set-port", true, |d| d.port.to_string(), |d, s| d.port = port_of(s))),
             ),
         Kind::Adb => v
-            .child(section("Device", "Over a USB cable (its serial), or over Wi-Fi with Wireless debugging (its address)."))
+            .child(section("Device", "Over a USB cable (its serial), or over Wi-Fi with Wireless debugging (its address). One of the two is required."))
             .child(view().flex_row().gap(px(sp::LG)).child(name_f).child(field(w, n, "Serial (USB)", "set-adb-serial", true, |d| d.adb_serial.clone(), |d, s| d.adb_serial = s.to_string())))
             .child(
                 view()
@@ -324,7 +350,7 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
                     .gap(px(sp::LG))
                     .pt(px(sp::MD))
                     .child(field(w, n, "Address (Wi-Fi)", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
-                    .child(field(w, n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
+                    .child(field(w, n, "Port *", "set-port", true, |d| d.port.to_string(), |d, s| d.port = port_of(s))),
             ),
         Kind::Serial => v
             .child(section("Port", "A USB-serial adapter or a board’s own USB port. Only one app can open a port at a time."))
@@ -339,7 +365,7 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
                     .gap(px(sp::LG))
                     .child(name_f)
                     .child(field(w, n, "Host", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
-                    .child(field(w, n, "Port", "set-port", true, |d| d.port.to_string(), |d, s| d.port = s.trim().parse().unwrap_or(0))),
+                    .child(field(w, n, "Port *", "set-port", true, |d| d.port.to_string(), |d, s| d.port = port_of(s))),
             )
             .child(open_port_warning(w, n)),
     }
@@ -636,6 +662,9 @@ fn refresh(w: Ws, name: &str) {
 
 fn save(w: Ws, name: &str) {
     let Some(d) = w.dev.drafts.with(|m| m.get(name).cloned()) else { return };
+    if !check(w, name, &d) {
+        return;
+    }
     // The same save as "Devices: Edit Device" (renamed: its tab follows the new name).
     match super::cmds::save_device(w, name, &d, false) {
         Ok(()) => {
@@ -644,7 +673,7 @@ fn save(w: Ws, name: &str) {
             });
             w.say(format!("Saved {}", d.name));
         }
-        Err(e) => w.dev.form_error.set(Some((name.to_string(), e))),
+        Err(e) => w.dev.form_error.set(Some((name.to_string(), e, None))),
     }
 }
 

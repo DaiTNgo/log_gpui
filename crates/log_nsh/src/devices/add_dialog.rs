@@ -63,6 +63,9 @@ fn changed(w: Ws) -> bool {
 /// dialog stays and says why on its foot.
 pub fn add(w: Ws) {
     let Some(d) = settings::draft(w, ADDING) else { return };
+    if !settings::check(w, ADDING, &d) {
+        return;
+    }
     let from = w.dev.adding.with_untracked(|a| a.as_ref().and_then(|a| a.from.clone()));
     match super::cmds::save_device_from(w, ADDING, &d, false, from.as_deref()) {
         Ok(()) => {
@@ -85,7 +88,7 @@ pub fn add(w: Ws) {
             });
             w.say(format!("Added {name}"));
         }
-        Err(e) => w.dev.form_error.set(Some((ADDING.to_string(), e))),
+        Err(e) => w.dev.form_error.set(Some((ADDING.to_string(), e, None))),
     }
 }
 

@@ -27,7 +27,7 @@ pub use remote::{
     CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, Pipe, Remote, Router, Shell, ShellIn, download_until, glob_newest, glob_picks, is_glob, remote, set_remote,
 };
 pub use ssh::SshRemote;
-pub use store::Store;
+pub use store::{Invalid, PORT_MESSAGE, Store};
 #[cfg(any(test, feature = "testing"))]
 pub use fake::FakeRemote;
 

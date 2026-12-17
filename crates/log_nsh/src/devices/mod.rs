@@ -343,8 +343,9 @@ pub struct Devs {
     /// nothing of it is in `list` or in the files until Add.
     pub adding: Signal<Option<Adding>>,
     /// Why the last Save (Device Settings) or Add (the dialog) failed, with the key of the form
-    /// it was said for (a saved Device's name, or `settings::ADDING`); an edit of that draft clears it.
-    pub form_error: Signal<Option<(String, String)>>,
+    /// it was said for (a saved Device's name, or `settings::ADDING`) and the id of the field it is
+    /// about, which is outlined; an edit of that draft clears it.
+    pub form_error: Signal<Option<(String, String, Option<&'static str>)>>,
     /// The Device just added: its row in the dock shows an accent for a moment.
     pub just_added: Signal<Option<String>>,
     /// The "Follow output of a program…" card of This Computer's row (`this_computer`).
