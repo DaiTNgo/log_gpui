@@ -48,6 +48,7 @@
 - [x] 7.4 same file: Settings of a saved Device with Host cleared → Save shows the line beside Save; SSH → ADB in the dialog and in Settings puts the port to 5555, and a typed 2222 stays
 - [x] 7.5 `devices_adb.rs`: replace the step "Add Device offers ADB" so it closes the open Settings first, presses Add Device and waits for `add-dialog-add`, then picks ADB inside the dialog
 - [x] 7.6 Run `cargo test --test devices --test devices_adb --test add_device_dialog` and the `device::` unit tests; no full suite
+- [x] 7.7 Add and Connect (add-device-ux 12): foot button `add-dialog-add-connect` and ⌘/Ctrl+Shift+Enter save as Add then `devices::open`; `add_device_dialog.rs` covers a failed save, the button and the key
 
 ## 8. Wrap up
 
