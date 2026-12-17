@@ -231,8 +231,9 @@ fn measure(w: Ws) -> (ColWidths, Basis) {
         let seen = memo.seen.entry(key).or_default();
         let mut one = |k: &str, fit: f32| shown_width(manual.get(k).copied(), font, fit, seen.entry(k.to_string()).or_insert(0.0));
         ColWidths {
-            // With a Clock Offset in force, room for it beside the time (` +1.20s`).
-            time: one("time", fit(max.timestamp + crate::live::ui::time_extra_chars(w), "TIMESTAMP", false)),
+            // With a Clock Offset in force, room for it beside the time (` +1.20s`); and room for
+            // the ↩ of a Late Line.
+            time: one("time", fit(max.timestamp + crate::live::ui::time_extra_chars(w) + late_extra_chars(w), "TIMESTAMP", false)),
             source: one("source", fit(max.source, "SOURCE", false)),
             level: one("level", fit(max.level, "LEVEL", false)),
             module: one("module", fit(max.module, "MODULE", false)),
@@ -247,6 +248,22 @@ fn measure(w: Ws) -> (ColWidths, Basis) {
         }
     });
     (widths, basis)
+}
+
+/// The mark in front of the time of a Late Line.
+const LATE_MARK: &str = "\u{21A9}";
+
+/// How many more characters the TIMESTAMP column needs for the mark of a Late Line: the mark
+/// and a space, in a Log Space of several files whose Row Order is not Time (the only ones
+/// that have Late Lines). Not tracked.
+fn late_extra_chars(w: Ws) -> usize {
+    let any = w.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.space.is_merged() && !f.space.row_order().is_time()));
+    if any { 2 } else { 0 }
+}
+
+/// What the TIMESTAMP cell of a Late Line says when hovered: how much earlier than the newest line above it is.
+pub(crate) fn late_tip(secs: f64) -> String {
+    format!("{} earlier than the newest line above", crate::duration_fmt::format_duration((secs * 1000.0).round() as i64, true))
 }
 
 /// The width effect's work (`lib.rs`): the widths of the columns now into
@@ -679,9 +696,17 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         row = row.child(match c {
             // A Device with a Clock Offset: the time moved by it, the offset beside it (not a stretch of the stored line).
             ViewCol::Time => {
-                let time = match crate::live::ui::shifted_time(w, r) {
-                    Some(shifted) => one(wd.time, "time".into(), CellText::Name(shifted.into()), CellAt::Outside, pal::MUTED.get(), None),
-                    None => one(wd.time, "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), None),
+                // A Late Line (its time is earlier than the newest above it, in a Row Order that is not
+                // Time): the time muted, ↩ before it, and how late it is on hover. A Clock Offset is
+                // never beside it: it applies in Time only, where there are no Late Lines.
+                let late = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.late(n)));
+                let time = match (late, crate::live::ui::shifted_time(w, r)) {
+                    (Some(secs), _) => {
+                        let shown = format!("{LATE_MARK} {}", r.time.text(&r.raw));
+                        one(wd.time, "time".into(), CellText::Name(shown.into()), CellAt::Outside, pal::FAINT.get(), None).tooltip(crate::start::tip(late_tip(secs)))
+                    }
+                    (None, Some(shifted)) => one(wd.time, "time".into(), CellText::Name(shifted.into()), CellAt::Outside, pal::MUTED.get(), None),
+                    (None, None) => one(wd.time, "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), None),
                 };
                 // An Arrival Time (when the app read the line, not a time written in it) is in italics.
                 if r.arrival { time.italic() } else { time }
@@ -1435,5 +1460,12 @@ pub(crate) mod tests {
         let by_key: Vec<f32> = ["time", "source", "level", "module", "pid", "other"].iter().map(|k| w.of_key(k)).collect();
         assert_eq!(by_key, vec![1.0, 2.0, 3.0, 4.0, 5.0, COL_DETECTED]);
         assert_eq!(w.of(&ViewCol::Field("pid".into())), w.of_key("pid"));
+    }
+
+    #[test]
+    fn a_late_line_says_how_much_earlier_it_is_than_the_newest_line_above() {
+        assert_eq!(late_tip(1.4), "1.4 s earlier than the newest line above");
+        assert_eq!(late_tip(0.25), "250 ms earlier than the newest line above");
+        assert_eq!(late_tip(125.0), "2 m 05 s earlier than the newest line above");
     }
 }
