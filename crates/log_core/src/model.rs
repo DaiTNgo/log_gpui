@@ -474,7 +474,7 @@ impl LogEntry {
     }
 
     /// Whether this line continues the line above it (a stack trace line).
-    pub(crate) fn is_continuation(&self) -> bool {
+    pub fn is_continuation(&self) -> bool {
         self.parent.is_some()
     }
 

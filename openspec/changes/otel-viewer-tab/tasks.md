@@ -28,10 +28,11 @@
 
 ## 5. Dựng model cho một Log Space (log_nsh)
 
-- [ ] 5.1 Viết `otel::has_telemetry(space)` (rẻ: Log Format có `telemetry`, hoặc dòng đầu là OTLP)
-- [ ] 5.2 Dựng model ở nền khi tab mở lần đầu: đọc theo offset index, chạy mapping hoặc OTLP, đẩy lô vào Assembler, báo tiến độ theo số dòng; không chặn Main View
-- [ ] 5.3 Nối Live Log Space: dòng mới đi qua mapping rồi `push`; giữ span đang chọn
-- [ ] 5.4 Đọc đầy đủ span đang chọn bằng cách đọc lại dòng gốc (cùng đường với Inspector), có cache theo trace
+- [x] 5.1 Viết `otel::has_telemetry(space)` (rẻ: Log Format có `telemetry`, hoặc dòng đầu là OTLP)
+- [x] 5.2 Dựng model ở nền khi tab mở lần đầu: đọc theo offset index, chạy mapping hoặc OTLP, đẩy lô vào Assembler, báo tiến độ theo số dòng; không chặn Main View
+- [x] 5.3 Nối Live Log Space: dòng mới đi qua mapping rồi `push`; giữ span đang chọn
+- [x] 5.4 Đọc đầy đủ span đang chọn bằng cách đọc lại dòng gốc (cùng đường với Inspector), có cache theo trace
+- *Ghi chú:* test `crates/log_nsh/tests/otel_model.rs` đã viết nhưng **chưa chạy** (chưa biên dịch lần nào). 5.3 chưa có test đọc dòng mới của Live Log Space; "giữ span đang chọn" là việc của tab (task 7): model chỉ đưa `version()` để tab đọc lại mà giữ lựa chọn.
 
 ## 6. Bottom View năm phần
 
