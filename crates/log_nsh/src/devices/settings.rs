@@ -971,8 +971,19 @@ fn variables(v: View, w: Ws, n: &str) -> View {
         .placeholder("name = value")
         .label("Variables, one name = value a line")
         .value(typed)
+/// The text follows the draft: what another part of the form writes to the
+/// Variables (the Default app chips set `package`), a Revert and a Refresh
+/// show here; while the draft already holds what the text says, the text is
+/// left alone (a typed comment or a line not kept stays).
         .on_change(move |s: &str| {
             typed.set(s.to_string());
+    let nf = n.to_string();
+    effect(move || {
+        let Some(d) = draft(w, &nf) else { return };
+        if parse_vars(&typed.get_untracked()).0 != d.variables {
+            typed.set(vars_text(&d.variables));
+        }
+    });
             let (vars, _) = parse_vars(s);
             edit(w, &n2, move |d| d.variables = vars);
         })

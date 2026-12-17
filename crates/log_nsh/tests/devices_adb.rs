@@ -143,6 +143,13 @@ fn adb_devices_in_the_dock() {
     until(&mut app, "free text is a chip", |a| shows(a, "id:set-adb-app-chip-com.free"));
     app.press("id:add-dialog >> id:set-adb-app-x-com.example.mail").unwrap();
     until(&mut app, "the chip is gone", |a| !shows(a, "id:set-adb-app-chip-com.example.mail") && shows(a, "id:set-adb-app-chip-com.free"));
+    // ---- The chips write the Device Variable `package`: the Variables text shows it, and what is typed there goes back to the chips.
+    until(&mut app, "the chips in Variables", |a| a.screen().input_text("id:add-dialog >> id:set-vars") == Ok(Some("package = com.free")));
+    app.clear("id:add-dialog >> id:set-vars").unwrap();
+    app.type_text("id:add-dialog >> id:set-vars", "package = com.typed").unwrap();
+    until(&mut app, "the typed app is the chip", |a| shows(a, "id:set-adb-app-chip-com.typed") && !shows(a, "id:set-adb-app-chip-com.free"));
+    app.type_text("id:add-dialog >> id:set-adb-app", "com.more,").unwrap();
+    until(&mut app, "the next chip is in Variables", |a| a.screen().input_text("id:add-dialog >> id:set-vars") == Ok(Some("package = com.typed, com.more")));
     app.press("id:add-dialog-cancel").unwrap();
     until(&mut app, "the dialog closed", |a| !shows(a, "id:add-dialog-add"));
 
