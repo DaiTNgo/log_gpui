@@ -513,7 +513,7 @@ fn follow_open(
                         followed.push(source_of(device, &f, start));
                     }
                     taken.push((name.clone(), on.clone()));
-                    joining.push(LiveFile::new(name.clone(), device.to_string(), f, handle, options, lim.window).with_own(own));
+                    joining.push(cached(LiveFile::new(name.clone(), device.to_string(), f, handle, options, lim.window).with_own(own), id, lim.window));
                     added.push(name);
                 }
                 Err(e) => failed.push(format!("{base}: {e}")),
@@ -549,6 +549,45 @@ fn follow_open(
     let into_text = if into.is_some() { space_name.clone() } else { format!("a new Live Log Space “{space_name}”") };
     w.say(format!("Following {} of {} in {into_text}", added.join(", "), shown_device_here(device)));
     Some(id)
+}
+
+/// Where the Remote Caches of this run of the app are (decision 3):
+/// `remote-cache/run-<pid>` in the cache folder. A second window of the same
+/// process (each headless test app) has its own, `run-<pid>.<n>`, so two
+/// never hold one cache.
+pub fn cache_root() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    thread_local! {
+        static RUN: u32 = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let run = match RUN.with(|r| *r) {
+        0 => format!("run-{}", std::process::id()),
+        n => format!("run-{}.{n}", std::process::id()),
+    };
+    log_core::remote::cache::root_in(&crate::picker::cache_dir()).join(run)
+}
+
+/// The folder of the Remote Caches of the Live Log Space `id`.
+pub fn space_cache_dir(id: u64) -> std::path::PathBuf {
+    cache_root().join(id.to_string())
+}
+
+/// `f` keeps its lines on disk in a Remote Cache of the Live Log Space `id`
+/// when it is a Remote File or a Remote Command (decision 3): a segment every
+/// tenth of the Live Window. Any other file keeps them in memory.
+pub(crate) fn cached(f: LiveFile, id: u64, window: usize) -> LiveFile {
+    use log_core::remote::cache::{CacheTarget, dir_for};
+    if f.device == LOCAL_DEVICE {
+        return f;
+    }
+    let target = match &f.what {
+        Follow::File(p) => CacheTarget::File { path: format!("{}\0{p}", f.device) },
+        Follow::Command(c) => CacheTarget::Command { command: format!("{}\0${c}", f.device) },
+        _ => return f,
+    };
+    let server = id.to_string();
+    let dir = dir_for(&cache_root(), &server, &target);
+    f.with_cache(&dir, target, &server, window / 10)
 }
 
 /// A Live Log Space no tab reads now: Follow into it follows again under its id.
@@ -951,6 +990,10 @@ fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, prepared: Option<Prepared
     if changed || tried {
         // An Agent Tab's call waits until nothing more comes (`call::caught_up`).
         call::fed(id);
+    }
+    // A file whose Remote Cache could not be written says so, once.
+    for notice in lock(ls).take_notices() {
+        w.say(notice);
     }
     let (built, kept) = match prepared {
         Some(p) => {

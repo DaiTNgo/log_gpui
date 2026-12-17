@@ -18,24 +18,25 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
 
 ## 2. log_nsh: dòng Remote đi qua Remote Cache (decisions 2, 3, 5, 8)
 
-- [ ] 2.1 `crates/log_nsh/src/live/held.rs`: `LiveFile.source` thành `enum Text { Memory(Arc<BytesSource>), Cache { cache: RemoteCache, chain: Arc<ChainSource> } }`.
+- [x] 2.1 `crates/log_nsh/src/live/held.rs`: `LiveFile.source` thành `enum Text { Memory(Arc<BytesSource>), Cache { cache: RemoteCache, chain: Arc<ChainSource> } }`.
   - `push`, `set`, `prepend`, `drop_oldest`, `restart`, `clear`, `bytes`, `bytes_later` và `held_bytes` đi qua nó, như bảng ở decision 2.
   - `Text::Memory` giữ nguyên code hiện tại.
-- [ ] 2.2 Thư mục cache (decision 3):
+- [x] 2.2 Thư mục cache (decision 3):
   - `live::cache_root()` = `log_core::remote::cache::root_in(&picker::cache_dir()).join(format!("run-{}", std::process::id()))`.
+    - *Làm:* cửa sổ thứ hai của cùng tiến trình (mỗi app headless của test chạy song song) dùng `run-<pid>.<n>`, để hai app trong một tiến trình không tranh `lock` của cùng `<space id>`.
   - `follow_open` mở `RemoteCache` ở `dir_for(root, <space id>, target)` cho mỗi file không phải `LOCAL_DEVICE`, với `segment_lines = max(window / 10, 1)`.
   - Mở lỗi: áp decision 8 (2.5).
-- [ ] 2.3 `LiveFile::apply`:
+- [x] 2.3 `LiveFile::apply`:
   - Tail, Append, Backfill và Earlier ghi `bytes` vào `.lens`. Remote Command không có `bytes` nên ghi `len + 1`.
   - Earlier mở `begin_generation` ở trên cùng.
   - Break bắt đầu Generation mới (`starts_generation`) mở `begin_generation` ở dưới.
   - `SourceEvent::Checkpoint` gọi `set_checkpoint`.
-- [ ] 2.4 Sau `drop_top`, `prepend` hoặc `clear`: dựng `IndexedFile` mới trên chain mới, gọi `release()` trên chain cũ, rồi mới xoá segment (rủi ro Windows).
-- [ ] 2.5 Ghi lỗi (decision 8):
+- [x] 2.4 Sau `drop_top`, `prepend` hoặc `clear`: dựng `IndexedFile` mới trên chain mới, gọi `release()` trên chain cũ, rồi mới xoá segment (rủi ro Windows).
+- [x] 2.5 Ghi lỗi (decision 8):
   - lỗi đầu tiên dừng việc áp event của file, gửi `Close`, đặt `status = Error(..)`;
   - notice một lần "<file> is not read any further: could not write its Remote Cache (…)";
   - event đến sau bị bỏ; dòng đã có vẫn hiện.
-- [ ] 2.6 Test (unit trong `held.rs`, với `fake(window)` đã có):
+- [x] 2.6 Test (unit trong `held.rs`, với `fake(window)` đã có):
   - **Cùng rows.** Cùng chuỗi event (Tail, Append, Backfill, Earlier, Break, cắt Live Window, Clear, Load more) cho `Text::Memory` và `Text::Cache` ra cùng rows, Break, `first` và `top()`.
   - **Text ra khỏi RAM.** `held_bytes() == 0` với cache.
   - **Ghi lỗi.** Thư mục chỉ đọc thì có notice, source nhận `Close`, rows còn.
