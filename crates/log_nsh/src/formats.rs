@@ -10,11 +10,12 @@ use log_core::browser_console;
 use log_core::index::indexing::IndexOptions;
 use log_core::log_format::{FormatChoice, FormatChoices, LogFormat, LogFormatStore, compile_template, resolve};
 use log_core::space_view::ParsedFile;
+use log_core::telemetry::TelemetrySpec;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// The built-in formats: (id, name, template, globs).
-pub const BUILT_IN: [(&str, &str, &str, &str); 6] = [
+pub const BUILT_IN: [(&str, &str, &str, &str); 7] = [
     (
         "builtin-spring-boot",
         "Spring Boot",
@@ -32,7 +33,18 @@ pub const BUILT_IN: [(&str, &str, &str, &str); 6] = [
     ("builtin-json-lines", "JSON lines", r#"{"time":"%{TIMESTAMP:timestamp}","level":"%{LEVEL:level}","msg":"%{DATA:message}"%{GREEDY}"#, "*.jsonl"),
     // The lines of a Browser Console (`log_core::browser_console`): no file name to match, a live source reads with it by id.
     (browser_console::FORMAT_ID, browser_console::FORMAT_NAME, browser_console::FORMAT_TEMPLATE, ""),
+    // OTLP JSON Lines, read as telemetry by the built-in reader (`log_core::telemetry::otlp`). No glob: a
+    // file whose first line is OTLP is read as such whatever its format.
+    (OTLP_FORMAT_ID, "OTLP JSON Lines", "%{GREEDY:message}", ""),
 ];
+
+/// The id of the built-in "OTLP JSON Lines" format.
+pub const OTLP_FORMAT_ID: &str = "builtin-otlp-json";
+
+/// The telemetry of a built-in format as it ships (only OTLP JSON Lines has one).
+fn built_in_telemetry(id: &str) -> Option<TelemetrySpec> {
+    (id == OTLP_FORMAT_ID).then_some(TelemetrySpec::Otlp)
+}
 
 pub fn is_built_in(id: &str) -> bool {
     BUILT_IN.iter().any(|b| b.0 == id)
@@ -40,7 +52,7 @@ pub fn is_built_in(id: &str) -> bool {
 
 /// The built-in format of `id` as it ships (what Revert of an edited built-in could go back to).
 pub fn built_in(id: &str) -> Option<LogFormat> {
-    BUILT_IN.iter().find(|b| b.0 == id).map(|b| LogFormat { id: b.0.into(), name: b.1.into(), template: b.2.into(), globs: globs_of(b.3) })
+    BUILT_IN.iter().find(|b| b.0 == id).map(|b| LogFormat { id: b.0.into(), name: b.1.into(), template: b.2.into(), globs: globs_of(b.3), telemetry: built_in_telemetry(b.0) })
 }
 
 /// `"a*.log, b*.log"` -> `["a*.log", "b*.log"]`.
@@ -70,7 +82,17 @@ pub fn library() -> Vec<LogFormat> {
 }
 
 fn merge(store: &LogFormatStore) -> Vec<LogFormat> {
-    let mut out: Vec<LogFormat> = BUILT_IN.iter().map(|b| store.get(b.0).cloned().unwrap_or_else(|| built_in(b.0).unwrap())).collect();
+    let mut out: Vec<LogFormat> = BUILT_IN
+        .iter()
+        .map(|b| {
+            let mut f = store.get(b.0).cloned().unwrap_or_else(|| built_in(b.0).unwrap());
+            // The OTLP reader of OTLP JSON Lines is not the user's to change.
+            if b.0 == OTLP_FORMAT_ID {
+                f.telemetry = built_in_telemetry(b.0);
+            }
+            f
+        })
+        .collect();
     out.extend(store.formats.iter().filter(|f| !is_built_in(&f.id)).cloned());
     out
 }
@@ -237,11 +259,24 @@ mod tests {
             r#"10.20.8.4 - - [07/Dec/2026:10:05:12 +0000] "GET /health HTTP/1.1" 200 3 "-" "curl/8""#,
             r#"{"time":"2026-12-07T10:05:12Z","level":"INFO","msg":"ready","pid":1}"#,
             "2026-12-07T10:05:12.481Z\tWARN\thttp://localhost:3000/app.js:42\tcart {id: 7, items: Array(2)}",
+            r#"{"resourceSpans":[]}"#,
         ];
+        assert_eq!(samples.len(), BUILT_IN.len());
         for (b, s) in BUILT_IN.iter().zip(samples) {
             let c = compile_template(b.2).unwrap_or_else(|e| panic!("{}: {}", b.1, e.message));
             assert!(c.read(s).is_some(), "{} reads {s}", b.1);
         }
+    }
+
+    #[test]
+    fn otlp_json_lines_reads_as_telemetry_and_keeps_it() {
+        assert_eq!(built_in(OTLP_FORMAT_ID).unwrap().telemetry, Some(TelemetrySpec::Otlp));
+        assert_eq!(built_in("builtin-syslog").unwrap().telemetry, None);
+        // An edited copy saved without it still reads as OTLP.
+        let mut edited = built_in(OTLP_FORMAT_ID).unwrap();
+        edited.telemetry = None;
+        let lib = merge(&LogFormatStore { formats: vec![edited] });
+        assert_eq!(lib.iter().find(|f| f.id == OTLP_FORMAT_ID).unwrap().telemetry, Some(TelemetrySpec::Otlp));
     }
 
     #[test]

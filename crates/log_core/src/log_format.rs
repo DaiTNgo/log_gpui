@@ -50,6 +50,9 @@ pub struct LogFormat {
     /// File name globs (`access*.log`) the format applies to on its own.
     #[serde(default)]
     pub globs: Vec<String>,
+    /// How its lines are read as telemetry (spans, log records), if at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<crate::telemetry::TelemetrySpec>,
 }
 
 /// Why a template cannot be used, and which part of it is wrong.
@@ -394,7 +397,7 @@ impl LogFormatStore {
     /// Add a format; returns its id.
     pub fn add(&mut self, name: &str, template: &str, globs: Vec<String>) -> String {
         let id = self.fresh_id();
-        self.formats.push(LogFormat { id: id.clone(), name: name.trim().to_string(), template: template.to_string(), globs });
+        self.formats.push(LogFormat { id: id.clone(), name: name.trim().to_string(), template: template.to_string(), globs, telemetry: None });
         id
     }
 
@@ -473,7 +476,7 @@ mod alone_format_tests {
     use super::*;
 
     fn lib() -> Vec<LogFormat> {
-        let f = |id: &str| LogFormat { id: id.into(), name: id.into(), template: "%{TIMESTAMP:timestamp} %{GREEDY:message}".into(), globs: vec![format!("{id}*.log")] };
+        let f = |id: &str| LogFormat { id: id.into(), name: id.into(), template: "%{TIMESTAMP:timestamp} %{GREEDY:message}".into(), globs: vec![format!("{id}*.log")], telemetry: None };
         vec![f("api"), f("worker")]
     }
 
