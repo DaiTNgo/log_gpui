@@ -139,7 +139,7 @@ impl Store {
 
     /// Whether `d` (found by `old_name`) can be saved, by its Connection Type: a name not taken;
     /// SSH, a host and a user; ADB, a serial or an address; and a Port from 1 to 65535 for every
-    /// type that has one. The form asks this before it saves, to outline the field; `put_from`
+    /// type that has one (ADB: only over Wi-Fi, with an address). The form asks this before it saves, to outline the field; `put_from`
     /// asks it again, so no other way in saves what the form would not.
     pub fn validate(&self, old_name: &str, d: &Device) -> Result<(), Invalid> {
         if d.name != old_name && self.taken(&d.name) {
@@ -156,7 +156,13 @@ impl Store {
         if d.kind == Kind::Adb && d.adb_serial.trim().is_empty() && d.host.trim().is_empty() {
             return Err(Invalid::at("set-adb-serial", "Enter a serial (USB) or an address (Wi-Fi)"));
         }
-        if matches!(d.kind, Kind::Ssh | Kind::Telnet | Kind::Adb | Kind::Browser) && d.port == 0 {
+        // An ADB Device over USB (a serial, no address) has no port to ask for.
+        let has_port = match d.kind {
+            Kind::Ssh | Kind::Telnet | Kind::Browser => true,
+            Kind::Adb => !d.host.trim().is_empty(),
+            Kind::Serial => false,
+        };
+        if has_port && d.port == 0 {
             return Err(Invalid::at("set-port", PORT_MESSAGE));
         }
         if d.name.trim().is_empty() {
@@ -381,6 +387,9 @@ mod tests {
         assert_eq!(s.validate("", &d), Err(Invalid::at("set-adb-serial", "Enter a serial (USB) or an address (Wi-Fi)")));
         d.adb_serial = "R58N".into();
         assert_eq!(s.validate("", &d), Ok(()));
+        d.port = 0;
+        assert_eq!(s.validate("", &d), Ok(()), "over USB there is no port to ask for");
+        d.port = 5555;
         d.adb_serial.clear();
         d.host = "192.168.1.20".into();
         assert_eq!(s.validate("", &d), Ok(()));

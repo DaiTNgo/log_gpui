@@ -77,6 +77,8 @@ pub struct FakeRemote {
     adb: FakeAdb,
     /// Every Device [`Remote::probe`] tested, as the form held it, oldest first.
     pub probed: Mutex<Vec<Device>>,
+    /// Every `address` and `code` [`Remote::pair`] was asked to pair with, oldest first.
+    pub paired: Mutex<Vec<(String, String)>>,
     /// Every Device [`Remote::draft_packages`] listed the apps of, as the form held it, oldest first.
     pub listed: Mutex<Vec<Device>>,
     /// What [`Remote::probe`] says for a host (an ADB Device: its serial, or its `host:port`), set
@@ -101,6 +103,8 @@ struct FakeAdb {
     info: Mutex<HashMap<String, AdbInfo>>,
     /// The Logcats a followed Logcat was told to read instead, oldest first.
     replaced: Mutex<Vec<LogcatSpec>>,
+    /// The hosts that pair, with the connect endpoint mDNS finds for each ([`FakeRemote::adb_pairs`]).
+    pairing: Mutex<HashMap<String, Option<(String, u16)>>>,
 }
 
 /// One Terminal shell a [`FakeRemote`] runs: its pid, and whether it was
@@ -554,6 +558,12 @@ impl FakeRemote {
         log_core::adb::Found { serial: serial.into(), state, model: Some(model.into()), product: None, transport_id: None, reach: log_core::adb::Reach::of_serial(serial) }
     }
 
+    /// The device at `host` pairs (Pair with code), and mDNS then finds `connect` for it (None:
+    /// not advertised); any other host fails to pair. Every pairing asked is in [`FakeRemote::paired`].
+    pub fn adb_pairs(&self, host: &str, connect: Option<(&str, u16)>) {
+        self.adb.pairing.lock().unwrap().insert(host.to_string(), connect.map(|(h, p)| (h.to_string(), p)));
+    }
+
     /// The apps every ADB Device lists.
     pub fn adb_apps(&self, apps: &[&str]) {
         *self.adb.apps.lock().unwrap() = apps.iter().map(|a| a.to_string()).collect();
@@ -635,6 +645,15 @@ impl Remote for FakeRemote {
         }
         self.adb.finders.lock().unwrap().push(tx);
         Some(rx)
+    }
+
+    fn pair(&self, addr: &str, code: &str, _sure: bool) -> Result<Paired, PairError> {
+        self.paired.lock().unwrap().push((addr.to_string(), code.to_string()));
+        let host = addr.trim().rsplit_once(':').map_or(addr.trim(), |(h, _)| h).to_string();
+        match self.adb.pairing.lock().unwrap().get(&host) {
+            Some(connect) => Ok(Paired { said: format!("Paired with {host}"), connect: connect.clone() }),
+            None => Err(PairError::Failed(format!("Failed to pair to {addr}: no such device"))),
+        }
     }
 
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {

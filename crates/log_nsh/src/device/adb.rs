@@ -22,6 +22,10 @@ pub const FILES_LATER: &str = "Files, Transfers and the Shell of an ADB Device c
 /// command prints nothing.
 const STOP_LOOK: Duration = Duration::from_millis(200);
 
+/// How many times, and how far apart, a paired device is looked up by mDNS for its connect port.
+const MDNS_LOOKS: u32 = 5;
+const MDNS_WAIT: Duration = Duration::from_millis(800);
+
 /// What was read of a device once, when it connected.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AdbInfo {
@@ -374,6 +378,33 @@ impl Remote for AdbRemote {
         // fails there ("<pkg> is not installed on <device>").
         self.session(d)?;
         Ok(replace_with(d, spec, window))
+    }
+
+    fn pair(&self, addr: &str, code: &str, sure: bool) -> Result<Paired, PairError> {
+        use log_core::adb::program::{self, PairCheck, Places};
+        let prog = program::find(&Places::from_env(program_setting())).ok_or_else(|| PairError::Failed(program::NOT_FOUND.to_string()))?;
+        let protocol = self.rt.block_on(async { tokio::time::timeout(Duration::from_secs(2), self.server.version()).await.ok()?.ok() });
+        match program::pair_check(&prog, protocol) {
+            PairCheck::TooOld(why) => return Err(PairError::Failed(why)),
+            PairCheck::AskFirst { program: p, server: s } if !sure => return Err(PairError::Ask(program::pair_question(p, s))),
+            _ => {}
+        }
+        let said = program::pair(&prog, addr, code).map_err(PairError::Failed)?;
+        let host = addr.trim().rsplit_once(':').map_or(addr.trim(), |(h, _)| h);
+        // The device advertises its connect port a moment after pairing.
+        let mut connect = None;
+        for i in 0..MDNS_LOOKS {
+            if i > 0 {
+                std::thread::sleep(MDNS_WAIT);
+            }
+            if let Ok(services) = program::mdns_services(&prog) {
+                connect = program::connect_endpoint(&services, host);
+                if connect.is_some() {
+                    break;
+                }
+            }
+        }
+        Ok(Paired { said, connect })
     }
 
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
