@@ -309,7 +309,9 @@ impl Remote for SshRemote {
         let chain = probe_chain(d, &Store::load().servers)?;
         let target = chain.len() - 1;
         let _ = events.send(ConnEvent::Step(format!("Reaching {}", chain[target].address())));
-        {
+        // The hub names the Server that asks, and a saved Device's name is the draft's in Settings:
+        // each registration puts back what it replaced, so an open connection keeps its own channel.
+        let was: Vec<(String, Option<mpsc::UnboundedSender<ConnEvent>>)> = {
             let mut asks = self.asks.lock().unwrap();
             for s in &chain {
                 asks.insert(s.name.clone(), events.clone());
@@ -345,9 +347,12 @@ impl Remote for SshRemote {
         }
         {
             let mut asks = self.asks.lock().unwrap();
-            for s in &chain {
-                if asks.get(&s.name).is_some_and(|tx| tx.same_channel(&events)) {
-                    asks.remove(&s.name);
+            for (name, before) in was.into_iter().rev() {
+                if asks.get(&name).is_some_and(|tx| tx.same_channel(&events)) {
+                    match before {
+                        Some(tx) => asks.insert(name, tx),
+                        None => asks.remove(&name),
+                    };
                 }
             }
         }
