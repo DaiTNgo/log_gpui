@@ -93,13 +93,7 @@ pub(super) fn host_suggestions(w: Ws, name: &str) -> Option<View> {
             for f in matching.iter().take(SUGGESTED) {
                 let (n2, f2) = (n.clone(), (*f).clone());
                 chips = chips.child(
-                    pressable()
-                        .flex_row()
-                        .items_center()
-                        .h(px(size::BTN_SM))
-                        .px(px(sp::MD))
-                        .rounded(px(radius::FULL))
-                        .bg(rgb(pal::CHROME.get()))
+                    settings::chip_pill(pressable())
                         .label(format!("Fill from Host {}", f.alias))
                         .test_id(&format!("set-host-pick-{}", f.alias))
                         .on_press(move || settings::edit(w, &n2, |d| apply_fill(d, &f2)))

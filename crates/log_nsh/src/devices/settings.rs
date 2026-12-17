@@ -1006,24 +1006,24 @@ fn variables(v: View, w: Ws, n: &str) -> View {
     v.child(section_help("Variables", "A Terminal Command run on this Device fills {name} with its value. For example: log_dir = /srv/api/logs")).child(field).child(line)
 }
 
+/// A chip: `base` (a plain view, or a pressable one) as the pill the form's chips share (Tags,
+/// the Default apps, the `~/.ssh/config` Hosts).
+pub(super) fn chip_pill(base: View) -> View {
+    base.flex_row().items_center().gap(px(sp::XS)).h(px(size::BTN_SM)).px(px(sp::MD)).rounded(px(radius::FULL)).bg(rgb(pal::CHROME.get()))
+}
+
+/// The close mark at the end of a chip.
+fn chip_x(label: &str, id: &str, go: impl Fn() + 'static) -> View {
+    view().cursor_pointer().label(label.to_string()).test_id(id).on_press(go).child(icon(ic::CLOSE, TAG_X).text_color(rgb(pal::MUTED.get())))
+}
+
 /// Tags (no Device Group: the dock is flat): chips and a field to add one.
 fn tags(v: View, w: Ws, n: &str, d: &Device) -> View {
     let mut chips = view().flex_row().flex_wrap().gap(px(sp::SM)).items_center();
     for t in d.tags.clone() {
         let n = n.to_string();
         let t2 = t.clone();
-        chips = chips.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(sp::XS))
-                .h(px(size::BTN_SM))
-                .px(px(sp::MD))
-                .rounded(px(radius::FULL))
-                .bg(rgb(pal::CHROME.get()))
-                .child(ui(t.clone()).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())))
-                .child(view().cursor_pointer().label(format!("Remove {t}")).test_id(&format!("set-tag-x-{t}")).on_press(move || edit(w, &n, |d| d.tags.retain(|x| x != &t2))).child(icon(ic::CLOSE, TAG_X).text_color(rgb(pal::MUTED.get())))),
-        );
+        chips = chips.child(chip_pill(view()).child(ui(t.clone()).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get()))).child(chip_x(&format!("Remove {t}"), &format!("set-tag-x-{t}"), move || edit(w, &n, |d| d.tags.retain(|x| x != &t2)))));
     }
     let new_tag = signal(String::new());
     let n4 = n.to_string();
@@ -1569,31 +1569,16 @@ fn default_app(w: Ws, n: &str) -> View {
             let mut row = view().flex_row().flex_wrap().gap(px(sp::SM)).items_center().test_id("set-adb-apps");
             for a in d.apps() {
                 let (n, gone) = (name.clone(), a.clone());
-                row = row.child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(sp::XS))
-                        .h(px(size::BTN_SM))
-                        .px(px(sp::MD))
-                        .rounded(px(radius::FULL))
-                        .bg(rgb(pal::CHROME.get()))
-                        .test_id(&format!("set-adb-app-chip-{a}"))
-                        .child(mono(a.clone()).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())))
-                        .child(
-                            view()
-                                .cursor_pointer()
-                                .label(format!("Remove {a}"))
-                                .test_id(&format!("set-adb-app-x-{a}"))
-                                .on_press(move || {
-                                    edit(w, &n, |d| {
-                                        let rest: Vec<String> = d.apps().into_iter().filter(|x| x != &gone).collect();
-                                        d.set_app(&rest.join(", "));
-                                    })
-                                })
-                                .child(icon(ic::CLOSE, TAG_X).text_color(rgb(pal::MUTED.get()))),
-                        ),
-                );
+                row = row.child(chip_pill(view()).test_id(&format!("set-adb-app-chip-{a}")).child(mono(a.clone()).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get()))).child(chip_x(
+                    &format!("Remove {a}"),
+                    &format!("set-adb-app-x-{a}"),
+                    move || {
+                        edit(w, &n, |d| {
+                            let rest: Vec<String> = d.apps().into_iter().filter(|x| x != &gone).collect();
+                            d.set_app(&rest.join(", "));
+                        })
+                    },
+                )));
             }
             row
         })
