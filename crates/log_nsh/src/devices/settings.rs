@@ -388,7 +388,7 @@ fn name_row(v: View, w: Ws, n: &str) -> View {
     v.child(view().flex_row().pt(px(sp::LG)).child(field(w, n, "Name", "set-name", false, |d| d.name.clone(), |d, s| d.name = s.to_string())))
 }
 
-/// Address (or the ADB device, or the serial port).
+/// Address (or the serial port, or the Browser's port); an ADB Device's is in `adb_section`, under the devices adb sees.
 fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
     match d.kind {
         Kind::Ssh | Kind::Telnet => {
@@ -411,17 +411,7 @@ fn address(v: View, w: Ws, n: &str, d: &Device) -> View {
                     .child(field(w, n, "Port *", "set-port", true, |d| d.port.to_string(), |d, s| d.port = port_of(s))),
             )
         }
-        Kind::Adb => v
-            .child(section("Device", "Over a USB cable (its serial), or over Wi-Fi with Wireless debugging (its address). One of the two is required."))
-            .child(view().flex_row().child(field(w, n, "Serial (USB)", "set-adb-serial", true, |d| d.adb_serial.clone(), |d, s| d.adb_serial = s.to_string())))
-            .child(
-                view()
-                    .flex_row()
-                    .gap(px(sp::LG))
-                    .pt(px(sp::MD))
-                    .child(field(w, n, "Address (Wi-Fi)", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
-                    .child(field(w, n, "Port *", "set-port", true, |d| d.port.to_string(), |d, s| d.port = port_of(s))),
-            ),
+        Kind::Adb => v,
         Kind::Serial => v
             .child(section("Port", "A USB-serial adapter or a board’s own USB port. Only one app can open a port at a time."))
             .child(view().flex_row().child(field(w, n, "Port", "set-serial-port", true, |d| d.serial_port.clone(), |d, s| d.serial_port = s.to_string())))
@@ -1095,61 +1085,115 @@ fn save(w: Ws, name: &str) {
     }
 }
 
-// ----- ADB: the devices adb sees, pairing, the Logcat's defaults ---------------------
+// ----- ADB: the devices adb sees, Enter by hand, pairing, the Logcat's defaults ----------
 
-/// The devices adb sees (a press fills the serial, and the name of a new
-/// Device), the port note, Pair with code…, and the Logcat: the buffers
-/// read when none are chosen (at least one) and the default apps (the
+/// How an ADB Device is entered by hand: its serial (USB) or its address and port (Wi-Fi), never both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum By {
+    Usb,
+    Wifi,
+}
+
+/// What a Device points at, for the line under the list: its serial, else its address and port;
+/// None while it has neither.
+fn adb_points_at(d: &Device) -> Option<String> {
+    let (serial, host) = (d.adb_serial.trim(), d.host.trim());
+    if !serial.is_empty() {
+        Some(format!("Serial {serial}"))
+    } else if !host.is_empty() {
+        Some(format!("Address {host}:{}", d.port))
+    } else {
+        None
+    }
+}
+
+/// Which of the two a Device is entered by: its serial wins (it is what connecting uses first);
+/// None while it has neither.
+fn adb_entered_by(d: &Device) -> Option<By> {
+    if !d.adb_serial.trim().is_empty() {
+        Some(By::Usb)
+    } else if !d.host.trim().is_empty() {
+        Some(By::Wifi)
+    } else {
+        None
+    }
+}
+
+/// The ADB form: the devices adb sees (the row the form points at is marked), what the form
+/// points at, Enter by hand (a serial or an address and port), Pair with code…, Test, and the
+/// Logcat: the buffers read when none are chosen (at least one) and the default apps (the
 /// Device Variable `package`: one app, or several separated by commas).
 fn adb_section(v: View, w: Ws, n: &str) -> View {
     use log_core::adb::Found;
     let found: Signal<Option<Result<Vec<Found>, String>>> = signal(None);
-    if let Some(mut rx) = crate::device::remote().discover() {
+    let watch: std::rc::Rc<dyn Fn()> = {
         let name = n.to_string();
-        w.root.run(|| {
-            spawn(async move {
-                while let Some(list) = rx.recv().await {
-                    // Settings closed: the list is no longer wanted (the tracker ends with it).
-                    if !form_shown(w, &name) {
-                        return;
-                    }
-                    found.set(Some(list));
-                }
-            })
-        });
-    }
+        std::rc::Rc::new(move || {
+            found.set(None);
+            if let Some(mut rx) = crate::device::remote().discover() {
+                let name = name.clone();
+                w.root.run(|| {
+                    spawn(async move {
+                        while let Some(list) = rx.recv().await {
+                            // Settings closed: the list is no longer wanted (the tracker ends with it).
+                            if !form_shown(w, &name) {
+                                return;
+                            }
+                            found.set(Some(list));
+                        }
+                    })
+                });
+            }
+        })
+    };
+    watch();
     let name = n.to_string();
+    let picked = computed(move || draft(w, &name).map(|d| d.adb_serial.trim().to_string()).unwrap_or_default());
+    let name = n.to_string();
+    let hint = |t: String| text(t).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get()));
     let list = dynamic(move || {
+        let picked = picked.get();
         let mut col = view().gap(px(sp::XXS)).test_id("set-adb-found");
         match found.get() {
-            None => col = col.child(text("Looking for devices…").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get()))),
-            Some(Err(e)) => col = col.child(text(e).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::ERROR.get()))),
-            Some(Ok(l)) if l.is_empty() => {
-                col = col.child(text("adb sees no device. Plug one in with USB debugging on (Settings › Developer options), or pair one over Wi-Fi below.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())))
+            None => col = col.child(hint("Looking for devices…".to_string())),
+            Some(Err(e)) => {
+                let again = watch.clone();
+                col = col
+                    .child(text(e).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::ERROR.get())).test_id("set-adb-found-error"))
+                    .child(hint("To fix it, install Android SDK Platform-Tools, or set Settings › Live & remote › ADB program. Then Try again.".to_string()).test_id("set-adb-found-fix"))
+                    .child(view().flex_row().pt(px(sp::SM)).child(super::tab::button("Try again", "set-adb-retry", false, move || again())));
             }
+            Some(Ok(l)) if l.is_empty() => col = col.child(hint("adb sees no device. Plug one in with USB debugging on (Settings › Developer options), or pair one over Wi-Fi below.".to_string())),
             Some(Ok(l)) => {
                 for f in l {
                     let n = name.clone();
                     let (serial, model) = (f.serial.clone(), f.display_model());
+                    let on = !picked.is_empty() && picked == serial;
+                    let mark = view().w(px(size::ICON)).h(px(size::ICON)).flex_none();
+                    let mark = if on { mark.child(icon(ic::CHECK, size::ICON).text_color(rgb(pal::ACCENT.get()))) } else { mark };
                     col = col.child(
                         row_btn()
                             .gap(px(sp::MD))
                             .px(px(sp::MD))
                             .py(px(sp::XS))
                             .rounded(px(radius::MD))
+                            .bg(soft_ground(on))
                             .label(format!("Use {model} ({serial})"))
+                            .accessibility_state(AccessibilityState { selected: on, ..AccessibilityState::default() })
                             .test_id(&format!("set-adb-found-{serial}"))
                             .on_press(move || {
                                 let (serial, model) = (serial.clone(), model.clone());
                                 edit(w, &n, move |d| {
                                     d.adb_serial = serial;
+                                    d.host.clear();
                                     // A Device not named yet takes the model's name.
                                     if d.name.trim().is_empty() {
                                         d.name = log_core::adb::devices::device_name_from_model(&model);
                                     }
                                 })
                             })
-                            .child(ui(f.display_model()).text_color(rgb(pal::FG.get())))
+                            .child(mark)
+                            .child(ui(f.display_model()).text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG.get() })))
                             .child(mono(format!("{} · {} · {}", f.serial, f.reach.label(), f.state.words())).text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get()))),
                     );
                 }
@@ -1157,50 +1201,154 @@ fn adb_section(v: View, w: Ws, n: &str) -> View {
         }
         col
     });
+
+    let draft_now = draft(w, n);
+    let by = signal(draft_now.as_ref().and_then(adb_entered_by).unwrap_or(By::Usb));
+    let open = signal(draft_now.as_ref().is_some_and(|d| adb_entered_by(d).is_some()));
+    {
+        // Another way to the same fields (a press on a row, Revert, Pair with code…) moves the switch with them.
+        let name = n.to_string();
+        effect(move || {
+            let Some(now) = draft(w, &name).as_ref().and_then(adb_entered_by) else { return };
+            if by.get_untracked() != now {
+                by.set(now);
+            }
+        });
+    }
+    let summary = {
+        let name = n.to_string();
+        dynamic(move || {
+            let asked = w.dev.form_error.with(|e| e.as_ref().is_some_and(|(k, _, f)| *k == name && *f == Some("set-adb-serial")));
+            let (words, color) = match draft(w, &name).as_ref().and_then(adb_points_at) {
+                Some(at) => (format!("This Device connects to: {at}"), pal::FG2.get()),
+                None => ("Nothing picked yet. Pick a device above, or enter it by hand.".to_string(), if asked { pal::ERROR.get() } else { pal::HINT.get() }),
+            };
+            view().pt(px(sp::SM)).test_id("set-adb-summary").child(text(words).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(color)))
+        })
+    };
+    let by_hand = {
+        let name = n.to_string();
+        dynamic(move || {
+            let (shown, now) = (open.get(), by.get());
+            // The fields read the draft: only a switch or a reveal makes this again, not a keystroke.
+            untracked(|| {
+                let toggle = view().flex_row().pt(px(sp::SM)).child(text_btn(if shown { "Hide" } else { "Enter by hand" }, "set-adb-by-hand", move || open.set(!open.get_untracked())));
+                if !shown {
+                    return view().child(toggle);
+                }
+                let (usb, wifi) = (name.clone(), name.clone());
+                let port = Device::new("", Kind::Adb).port;
+                let choose = segments(vec![
+                    (
+                        "USB serial".to_string(),
+                        now == By::Usb,
+                        "set-adb-by-usb".to_string(),
+                        Box::new(move || {
+                            edit(w, &usb, |d| {
+                                d.host.clear();
+                                if d.port == 0 {
+                                    d.port = port;
+                                }
+                            });
+                            by.set(By::Usb);
+                        }) as Box<dyn Fn()>,
+                    ),
+                    (
+                        "Wi-Fi address".to_string(),
+                        now == By::Wifi,
+                        "set-adb-by-wifi".to_string(),
+                        Box::new(move || {
+                            edit(w, &wifi, |d| {
+                                d.adb_serial.clear();
+                                if d.port == 0 {
+                                    d.port = port;
+                                }
+                            });
+                            by.set(By::Wifi);
+                        }) as Box<dyn Fn()>,
+                    ),
+                ]);
+                let fields = match now {
+                    By::Usb => view().child(view().flex_row().child(field(w, &name, "Serial *", "set-adb-serial", true, |d| d.adb_serial.clone(), |d, s| d.adb_serial = s.to_string()))),
+                    By::Wifi => view()
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap(px(sp::LG))
+                                .child(field(w, &name, "Address *", "set-host", true, |d| d.host.clone(), |d, s| d.host = s.to_string()))
+                                .child(field(w, &name, "Port *", "set-port", true, |d| d.port.to_string(), |d, s| d.port = port_of(s))),
+                        )
+                        .child(hint("The port is the one Wireless debugging shows under its address, not the pairing port.".to_string()).pt(px(sp::SM))),
+                };
+                view().gap(px(sp::SM)).child(toggle).child(choose).child(fields)
+            })
+        })
+    };
     let v = v
         .child(section("Devices adb sees", "Pick one to fill its serial. The list follows what is plugged in."))
         .child(list)
-        .child(text("Over Wi-Fi, the port is the one Wireless debugging shows under its address, not the pairing port.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::SM)));
-    let v = pair_section(v, w);
+        .child(summary)
+        .child(by_hand);
+    let v = pair_section(v, w, n, by, open);
     let v = test_row(v, w, n, Kind::Adb);
     logcat_defaults(v, w, n)
 }
 
 /// Pair with code…: the address and port of Wireless debugging's "Pair
 /// device with pairing code", the code, and what pairing said. A program
-/// of another version than the running server asks first.
-fn pair_section(v: View, w: Ws) -> View {
+/// of another version than the running server asks first. Once paired, the
+/// device is looked up by mDNS and the form's Address and Port take its
+/// connect endpoint (and Enter by hand shows them).
+fn pair_section(v: View, w: Ws, n: &str, by: Signal<By>, hand: Signal<bool>) -> View {
     let open = signal(false);
     let (addr, code) = (signal(String::new()), signal(String::new()));
     let note = signal(Note::None);
     let ask: Signal<Option<String>> = signal(None);
-    let go = move |sure: bool| {
-        let (a, c) = (addr.get_untracked().trim().to_string(), code.get_untracked().trim().to_string());
-        if a.is_empty() || c.is_empty() {
-            return note.set(Note::Failed("Type the address and port, and the code".into()));
-        }
-        note.set(Note::Working(format!("Pairing with {a}…")));
-        ask.set(None);
-        w.root.run(|| {
-            spawn(async move {
-                let r = blocking(move || pair_now(&a, &c, sure)).await.unwrap_or_else(|e| Err(PairOut::Failed(e.to_string())));
-                match r {
-                    Ok(said) => {
-                        code.set(String::new());
-                        note.set(Note::Done(said));
+    let go: std::rc::Rc<dyn Fn(bool)> = {
+        let name = n.to_string();
+        std::rc::Rc::new(move |sure: bool| {
+            use crate::device::PairError;
+            let (a, c) = (addr.get_untracked().trim().to_string(), code.get_untracked().trim().to_string());
+            if a.is_empty() || c.is_empty() {
+                return note.set(Note::Failed("Type the address and port, and the code".into()));
+            }
+            note.set(Note::Working(format!("Pairing with {a}…")));
+            ask.set(None);
+            let name = name.clone();
+            w.root.run(|| {
+                spawn(async move {
+                    let r = blocking(move || crate::device::remote().pair(&a, &c, sure)).await.unwrap_or_else(|e| Err(PairError::Failed(e.to_string())));
+                    match r {
+                        Ok(paired) => {
+                            code.set(String::new());
+                            match paired.connect {
+                                Some((host, port)) => {
+                                    let at = format!("{host}:{port}");
+                                    edit(w, &name, move |d| {
+                                        d.adb_serial.clear();
+                                        d.host = host;
+                                        d.port = port;
+                                    });
+                                    by.set(By::Wifi);
+                                    hand.set(true);
+                                    note.set(Note::Done(format!("{}. Address and Port are filled from what adb found: {at}", paired.said)));
+                                }
+                                None => note.set(Note::Done(format!("{}. adb did not find its connect address: enter the Address and the Port that Wireless debugging shows.", paired.said))),
+                            }
+                        }
+                        Err(PairError::Ask(q)) => {
+                            note.set(Note::None);
+                            ask.set(Some(q));
+                        }
+                        Err(PairError::Failed(e)) => note.set(Note::Failed(e)),
                     }
-                    Err(PairOut::Ask(q)) => {
-                        note.set(Note::None);
-                        ask.set(Some(q));
-                    }
-                    Err(PairOut::Failed(e)) => note.set(Note::Failed(e)),
-                }
-            })
-        });
+                })
+            });
+        })
     };
     let body = dynamic(move || {
         if !open.get() {
-            return view().pt(px(sp::MD)).child(beside(super::tab::button("Pair with code…", "set-adb-pair-open", false, move || open.set(true)), note, "set-adb-pair-note"));
+            return view().pt(px(sp::MD)).child(beside(view().flex_row().child(super::tab::button("Pair with code…", "set-adb-pair-open", false, move || open.set(true))), note, "set-adb-pair-note"));
         }
         let input_of = |sig: Signal<String>, label: &str, place: &str, id: &str| {
             input()
@@ -1219,13 +1367,14 @@ fn pair_section(v: View, w: Ws) -> View {
                 .on_change(move |s: &str| sig.set(s.to_string()))
                 .test_id(id)
         };
+        let (pair, anyway) = (go.clone(), go.clone());
         let mut p = view()
             .gap(px(sp::SM))
             .pt(px(sp::MD))
             .test_id("set-adb-pair")
             .child(view().flex_row().gap(px(sp::LG)).child(input_of(addr, "Address and port", "192.168.1.23:37000", "set-adb-pair-addr")).child(input_of(code, "Pairing code", "123456", "set-adb-pair-code")))
             .child(beside(
-                view().flex_row().gap(px(sp::MD)).child(super::tab::button("Pair", "set-adb-pair-go", true, move || go(false))).child(super::tab::button("Close", "set-adb-pair-close", false, move || open.set(false))),
+                view().flex_row().gap(px(sp::MD)).child(super::tab::button("Pair", "set-adb-pair-go", true, move || pair(false))).child(super::tab::button("Close", "set-adb-pair-close", false, move || open.set(false))),
                 note,
                 "set-adb-pair-note",
             ));
@@ -1235,33 +1384,12 @@ fn pair_section(v: View, w: Ws) -> View {
                     .gap(px(sp::SM))
                     .test_id("set-adb-pair-ask")
                     .child(text(q).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::WARN_TEXT.get())))
-                    .child(view().flex_row().gap(px(sp::MD)).child(super::tab::button("Pair anyway", "set-adb-pair-anyway", false, move || go(true))).child(super::tab::button("Cancel", "set-adb-pair-cancel", false, move || ask.set(None)))),
+                    .child(view().flex_row().gap(px(sp::MD)).child(super::tab::button("Pair anyway", "set-adb-pair-anyway", false, move || anyway(true))).child(super::tab::button("Cancel", "set-adb-pair-cancel", false, move || ask.set(None)))),
             );
         }
         p
     });
-    v.child(section("Pair with code", "For Wireless debugging (Android 11 and newer): on the phone, Wireless debugging › Pair device with pairing code.")).child(body)
-}
-
-/// What pairing came to, besides done.
-enum PairOut {
-    /// The program is not the running server's version: asked first.
-    Ask(String),
-    Failed(String),
-}
-
-/// Pairs with `adb pair` (blocking). `sure`: the version question was answered.
-fn pair_now(addr: &str, code: &str, sure: bool) -> Result<String, PairOut> {
-    use log_core::adb::program::{self, PairCheck, Places};
-    let prog = program::find(&Places::from_env(crate::device::adb::program_setting())).ok_or_else(|| PairOut::Failed(program::NOT_FOUND.to_string()))?;
-    let server = log_core::adb::AdbServer::from_env();
-    let protocol = tokio::runtime::Builder::new_current_thread().enable_all().build().ok().and_then(|rt| rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(2), server.version()).await.ok()?.ok() }));
-    match program::pair_check(&prog, protocol) {
-        PairCheck::TooOld(why) => return Err(PairOut::Failed(why)),
-        PairCheck::AskFirst { program: p, server: s } if !sure => return Err(PairOut::Ask(program::pair_question(p, s))),
-        _ => {}
-    }
-    program::pair(&prog, addr, code).map_err(PairOut::Failed)
+    v.child(section("Pair with code", "For Wireless debugging (Android 11 and newer): on the phone, Wireless debugging › Pair device with pairing code. Once paired, its Address and Port are filled in.")).child(body)
 }
 
 /// The Logcat's defaults: the buffers a Logcat reads when none are chosen
@@ -1520,6 +1648,16 @@ mod tests {
         let list = vec![ssh("outer", "deploy", "bastion", None), inner];
         let d = ssh("pi", "pi", "10.0.0.5", Some("inner"));
         assert_eq!(line(route_hops(&list, &d, "This Mac")), "This Mac → deploy@bastion → ops@10.1.0.2:2222 → pi@10.0.0.5:22");
+    }
+
+    #[test]
+    fn adb_points_at_its_serial_else_its_address() {
+        let mut d = Device::new("pixel", Kind::Adb);
+        assert_eq!((adb_points_at(&d), adb_entered_by(&d)), (None, None));
+        d.host = "192.168.1.20".into();
+        assert_eq!((adb_points_at(&d), adb_entered_by(&d)), (Some("Address 192.168.1.20:5555".to_string()), Some(By::Wifi)));
+        d.adb_serial = " R58N ".into();
+        assert_eq!((adb_points_at(&d), adb_entered_by(&d)), (Some("Serial R58N".to_string()), Some(By::Usb)), "the serial is what connecting uses first");
     }
 
     #[test]

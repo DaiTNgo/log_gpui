@@ -123,7 +123,10 @@ fn test_row_for_ssh_and_adb() {
 
     // ---- ADB: its state in words; the Test row is there too.
     app.press("id:set-kind-adb").unwrap();
-    until(&mut app, "the ADB form", |a| shows(a, "id:set-adb-serial") && shows(a, "id:set-test"));
+    // The SSH host typed is an address to ADB, so Enter by hand is open on Wi-Fi: USB drops it.
+    until(&mut app, "the ADB form", |a| shows(a, "id:set-adb-by-usb") && shows(a, "id:set-test"));
+    app.press("id:set-adb-by-usb").unwrap();
+    until(&mut app, "the serial by hand", |a| shows(a, "id:set-adb-serial"));
     app.type_text("id:set-adb-serial", "R58Nunauth").unwrap();
     app.press("id:set-test").unwrap();
     until(&mut app, "unauthorized", |a| has_part(a, "unauthorized: accept the prompt on the phone"));

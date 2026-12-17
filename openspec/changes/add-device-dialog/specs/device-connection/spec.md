@@ -49,7 +49,7 @@ Lỗi lưu của Device Settings trong tab Device SHALL hiện cùng một dòng
 
 #### Scenario: Chọn ADB
 - **WHEN** người dùng chọn ADB trong dialog và adb thấy "Pixel 7" (serial R58N)
-- **THEN** các mục Address, Sign in, Route của SSH ẩn đi; danh sách máy adb và "Pair with code…" hiện; bấm "Pixel 7" điền serial R58N và Name "Pixel 7" khi Name đang trống
+- **THEN** các mục Address, Sign in, Route của SSH ẩn đi; danh sách máy adb đứng đầu, ngay dưới Name, rồi "Enter by hand" (serial USB hoặc địa chỉ và cổng Wi-Fi, không cả hai) và "Pair with code…" hiện; bấm "Pixel 7" điền serial R58N, đánh dấu dòng đó và Name "Pixel 7" khi Name đang trống
 
 #### Scenario: Name để trống
 - **WHEN** người dùng để Name trống, điền Host "bench-host", User "pi" rồi bấm Add (hoặc Add and Connect)
@@ -99,11 +99,11 @@ Tab Device SHALL có mục "Connect with" với năm lựa chọn SSH, ADB, Seri
 - **THEN** chỉ còn host, cổng (9222), đường dẫn trình duyệt và nút "Open a browser"
 
 #### Scenario: Cổng theo kiểu mới
-- **WHEN** người dùng đang ở SSH với cổng 22 chưa sửa và chọn ADB
-- **THEN** ô Port là 5555
+- **WHEN** người dùng đang ở SSH với cổng 22 chưa sửa, chọn ADB và mở "Enter by hand" › Wi-Fi
+- **THEN** ô Port là 5555 (qua USB không có ô Port)
 
 #### Scenario: Cổng đã sửa được giữ
-- **WHEN** người dùng đã đổi cổng SSH thành 2222 rồi chọn ADB
+- **WHEN** người dùng đã đổi cổng SSH thành 2222 rồi chọn ADB và mở "Enter by hand" › Wi-Fi
 - **THEN** ô Port vẫn là 2222
 
 ### Requirement: Menu chuột phải của dòng Device

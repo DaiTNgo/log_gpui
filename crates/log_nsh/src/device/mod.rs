@@ -24,7 +24,7 @@ mod fake_shell;
 
 pub use adb::{AdbInfo, AdbRemote, LogcatSpec};
 pub use remote::{
-    CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, Pipe, Remote, Router, Shell, ShellIn, download_until, glob_newest, glob_picks, is_glob, remote, set_remote,
+    CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, PairError, Paired, Pipe, Remote, Router, Shell, ShellIn, download_until, glob_newest, glob_picks, is_glob, remote, set_remote,
 };
 pub use ssh::SshRemote;
 pub use store::{Invalid, PORT_MESSAGE, Store, free_name_by};

@@ -69,6 +69,24 @@ pub struct Pipe {
     pub input: mpsc::UnboundedSender<ShellIn>,
 }
 
+/// What `adb pair` came to when it worked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paired {
+    /// "Paired with 192.168.1.23".
+    pub said: String,
+    /// The address and port to connect to, found by mDNS (`adb mdns services`) once paired;
+    /// None: the device did not advertise it in time.
+    pub connect: Option<(String, u16)>,
+}
+
+/// What pairing came to when it did not work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairError {
+    /// The program is not the running server's version: this is the question to put first.
+    Ask(String),
+    Failed(String),
+}
+
 /// Everything the Device tab does over the network. The calls other than
 /// `connect` block: call them from `blocking`.
 pub trait Remote: Send + Sync {
@@ -172,6 +190,14 @@ pub trait Remote: Send + Sync {
     /// Remote has no ADB.
     fn discover(&self) -> Option<mpsc::UnboundedReceiver<Result<Vec<Found>, String>>> {
         None
+    }
+
+    /// Pairs with an Android device by `adb pair` (Wireless debugging's pairing code), then looks
+    /// the device up by mDNS for the address and port to connect to. `sure`: the question of
+    /// [`PairError::Ask`] was answered yes. Blocks: call it from `blocking`.
+    fn pair(&self, addr: &str, code: &str, sure: bool) -> Result<Paired, PairError> {
+        let _ = (addr, code, sure);
+        Err(PairError::Failed("This cannot pair with a device".into()))
     }
 
     /// The apps installed on an ADB Device, third-party first.
@@ -490,6 +516,9 @@ impl Remote for Router {
     }
     fn discover(&self) -> Option<mpsc::UnboundedReceiver<Result<Vec<Found>, String>>> {
         self.adb.discover()
+    }
+    fn pair(&self, addr: &str, code: &str, sure: bool) -> Result<Paired, PairError> {
+        self.adb.pair(addr, code, sure)
     }
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
         self.of(d).packages(d)

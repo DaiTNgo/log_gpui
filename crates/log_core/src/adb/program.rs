@@ -225,6 +225,36 @@ pub fn pair(program: &Program, addr: &str, code: &str) -> Result<String, String>
     }
 }
 
+/// `adb mdns services`: what the server found by mDNS, one service per line
+/// (`adb-R58N-xxxx  _adb-tls-connect._tcp  192.168.1.23:41234`).
+pub fn mdns_services(program: &Program) -> Result<String, String> {
+    let (out, err, ok) = output(&program.path, &["mdns", "services"])?;
+    if ok { Ok(out) } else { Err(err.trim().to_string()) }
+}
+
+/// The address and port to `adb connect` to the device at `host`, from the output of
+/// [`mdns_services`]: the `_adb-tls-connect` service on that host. A host that
+/// advertises it twice gives the last one. None: not advertised (yet).
+pub fn connect_endpoint(services: &str, host: &str) -> Option<(String, u16)> {
+    let host = host.trim().trim_matches(['[', ']']);
+    services
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split_whitespace();
+            let (_, kind, at) = (cols.next()?, cols.next()?, cols.next()?);
+            if !kind.contains("_adb-tls-connect") {
+                return None;
+            }
+            let (h, port) = at.rsplit_once(':')?;
+            if h.trim_matches(['[', ']']) != host {
+                return None;
+            }
+            let port = port.parse::<u16>().ok().filter(|p| *p != 0)?;
+            Some((host.to_string(), port))
+        })
+        .last()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +336,15 @@ mod tests {
             pair_question(41, 40),
             "Your adb (41) is not the running adb server (40): pairing restarts the server and drops Android Studio's devices. Pair anyway?"
         );
+    }
+
+    #[test]
+    fn connect_endpoint_of_a_paired_host() {
+        let out = "List of discovered mdns services\nadb-R58N-abc\t_adb-tls-pairing._tcp\t192.168.1.23:37000\nadb-R58N-abc\t_adb-tls-connect._tcp\t192.168.1.23:41234\nadb-OTHER-def\t_adb-tls-connect._tcp\t192.168.1.40:39999\n";
+        assert_eq!(connect_endpoint(out, "192.168.1.23"), Some(("192.168.1.23".to_string(), 41234)));
+        assert_eq!(connect_endpoint(out, " 192.168.1.40 "), Some(("192.168.1.40".to_string(), 39999)));
+        assert_eq!(connect_endpoint(out, "192.168.1.99"), None);
+        assert_eq!(connect_endpoint("adb-x\t_adb-tls-pairing._tcp\t10.0.0.2:37000\n", "10.0.0.2"), None, "the pairing port is not the connect port");
+        assert_eq!(connect_endpoint("", "10.0.0.2"), None);
     }
 }

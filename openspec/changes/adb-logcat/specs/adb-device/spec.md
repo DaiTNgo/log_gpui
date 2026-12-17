@@ -45,7 +45,19 @@ The Open picker SHALL have a part "Android devices", shown when the adb server a
 - **THEN** no new Device is saved, and "pixel-7" is connected and its Logcat followed
 
 ### Requirement: Devices adb sees, in Device Settings
-Device Settings of an ADB Device SHALL list, as they come and go, the devices the adb server sees, one row each with the model, the serial, how it is reached and its state in words (connected, waiting for you to allow USB debugging, offline, no permissions, recovery). A click on a row SHALL fill the Device's serial, and its name while the name is still the one a new Device gets.
+Device Settings of an ADB Device SHALL list, as they come and go, the devices the adb server sees, one row each with the model, the serial, how it is reached and its state in words (connected, waiting for you to allow USB debugging, offline, no permissions, recovery). A click on a row SHALL fill the Device's serial (and clear its Wi-Fi address, since a Device is reached by one of the two), and its name while the name is still the one a new Device gets. The list SHALL come first in the ADB form, under Name; the row the form points at SHALL be marked (a check and the accent), and a line under the list SHALL say what the form connects to ("Serial R58N123ABC", or "Address 192.168.1.20:5555", or that nothing is picked). "Enter by hand" SHALL reveal a two-way switch: USB shows only Serial, Wi-Fi shows only Address and Port, never both; changing the switch clears the side that is hidden. A Device saved with an address opens in Wi-Fi, one saved with a serial in USB. Port SHALL be asked only over Wi-Fi, and a USB Device SHALL NOT be refused for lacking one. When adb is missing or its server cannot be reached, the list SHALL show adb's words with how to fix it (install Platform-Tools or set Settings › Live & remote › ADB program; the Add Device dialog hides Settings, so it is named, not linked) and a "Try again" button.
+
+#### Scenario: Enter a Wi-Fi device by hand
+- **WHEN** the user opens "Enter by hand" on a new ADB Device and switches to Wi-Fi
+- **THEN** Address and Port (5555) are shown and Serial is not; typing an address and a port of 70000 is refused with "Port is a number from 1 to 65535"; switching to USB clears the address
+
+#### Scenario: Settings of a Device saved over Wi-Fi
+- **WHEN** the user opens Settings of an ADB Device saved with address 192.168.50.20 and port 5556
+- **THEN** Enter by hand shows Wi-Fi with that address and port, no Serial, and the line under the list says "Address 192.168.50.20:5556"
+
+#### Scenario: adb is not installed
+- **WHEN** adb cannot be found and the user opens the ADB form
+- **THEN** the list shows "adb was not found…", the fix naming Settings › Live & remote › ADB program, and "Try again"; once adb answers the list fills by itself
 
 #### Scenario: Pick the phone just plugged in
 - **WHEN** the user adds a Device, switches "Connect with" to ADB, and plugs in a Pixel 7
@@ -85,11 +97,15 @@ Until Device Files are built for ADB, the tab of a connected ADB Device SHALL sh
 - **THEN** its tab connects it and shows the Logcat with main, system and crash ticked, its App field, a command box and Follow
 
 ### Requirement: Pairing over Wi-Fi
-Device Settings of an ADB Device SHALL have "Pair with code…", which asks the pairing address and port and the six-digit code the device shows under Wireless debugging › Pair device with pairing code, runs `adb pair`, and shows its result in one sentence. The code SHALL NOT be stored. When the `adb` program's version differs from the running server's, the app SHALL first ask "Your adb (41) is not the running adb server (40): pairing restarts the server and drops Android Studio's devices. Pair anyway?" and run nothing until the user agrees. An `adb` program older than 30 SHALL be refused with that reason.
+Device Settings of an ADB Device SHALL have "Pair with code…", which asks the pairing address and port and the six-digit code the device shows under Wireless debugging › Pair device with pairing code, runs `adb pair`, and shows its result in one sentence. The button SHALL be of normal width. Once `adb pair` succeeds the app SHALL look the device up by mDNS (`adb mdns services`, its `_adb-tls-connect` service on the paired host, tried for a few seconds because the device advertises it a moment later) and fill Address and Port with that connect endpoint, show Enter by hand on Wi-Fi with them, and say so in the result; when mDNS finds nothing the result SHALL say so and ask for the address and port Wireless debugging shows, and fill nothing. The code SHALL NOT be stored. When the `adb` program's version differs from the running server's, the app SHALL first ask "Your adb (41) is not the running adb server (40): pairing restarts the server and drops Android Studio's devices. Pair anyway?" and run nothing until the user agrees. An `adb` program older than 30 SHALL be refused with that reason.
 
 #### Scenario: Pair a TV box
 - **WHEN** the user presses "Pair with code…" on "tv-box", types `192.168.1.40:41853` and `482913`
 - **THEN** the app shows "Paired with 192.168.1.40" and the code is not in `devices.json` nor in any log
+
+#### Scenario: Paired, and its connect port found
+- **WHEN** the user pairs `192.168.1.40:41853` and mDNS lists `_adb-tls-connect` for 192.168.1.40 at port 40123
+- **THEN** the result reads "Paired with 192.168.1.40. Address and Port are filled from what adb found: 192.168.1.40:40123", and Address 192.168.1.40, Port 40123 are in the form
 
 #### Scenario: Another adb runs
 - **WHEN** a server 1.0.40 runs, the app's `adb` is 1.0.41, and the user presses Pair
