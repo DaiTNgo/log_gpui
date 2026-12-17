@@ -47,8 +47,7 @@ fn seed(root: &PathBuf) {
     let agent = AuthMethod::Agent { socket: Default::default(), preferred_key: None };
     let mut servers = ServerStore::default();
     let bastion = Server::new("bastion", "bastion", "deploy", agent.clone());
-    let bastion_id = bastion.id.clone();
-    servers.save(bastion).unwrap();
+    let bastion_id = servers.save(bastion).unwrap();
     let mut inner = Server::new("inner", "10.1.0.2", "ops", agent.clone());
     inner.jump_server_id = Some(bastion_id);
     servers.save(inner).unwrap();
