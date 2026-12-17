@@ -30,9 +30,9 @@
 - [x] 6.1 New integration test `crates/log_nsh/tests/live_keep_place.rs`, with the fake source and two files. With Follow off, a merge above the view keeps the top line, the selection and the Line Selection on the same lines (spec scenarios "Dòng của file khác chen vào phía trên" and "Dòng đang chọn đứng yên").
 - [x] 6.2 Same file: a trim past the Live Window keeps the top line. A top line that left goes to the oldest line held. A selection that left moves to the oldest line held.
 - [x] 6.3 Same file: `unseen` grows by the rows below only, and Follow on still stays at the newest row.
-- [ ] 6.4 Same file: the File View keeps its top line across a trim. (So far only the unit test checks that a file's own space has the same keys.)
+- [x] 6.4 Same file: the File View keeps its top line across a trim. (So far only the unit test checks that a file's own space has the same keys.)
 - [x] 6.5 Run only `cargo test --test live_keep_place`, plus `--test live_bookmarks` and `--test live` (the neighbours touched). No `cargo build` and no full suite.
 
 ## 7. GUI check
 
-- [ ] 7.1 Run the app with a Live Log Space of several busy files on the local sshd. Scroll up, then watch for a minute through at least one trim: the line in view stays still, and nothing flashes. Also check a drag of the scroll bar while lines arrive, and answer the design's open question about it.
+- [x] 7.1 Run the app with a Live Log Space of several busy files on the local sshd. Scroll up, then watch for a minute through at least one trim: the line in view stays still, and nothing flashes. Also check a drag of the scroll bar while lines arrive, and answer the design's open question about it.

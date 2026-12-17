@@ -81,6 +81,20 @@ Two files, each going forward in time, with worker.log behind app.log. The view 
 
 The cause is in nsh-core 0.10.0, `ListDiff::stayed`. A row in the changed middle of a diff counts as having stayed only if one of its old neighbours is still directly beside it. When the lines of the file that runs behind land between nearly every pair of rows in view, the line at the top has new rows on both sides and is taken for one that moved. `reorder_anchor` then anchors the first lower row that passes the test, and the line at the top moves by the number of rows inserted between the two. A diff of a live build has no moved rows, only rows inserted and removed in order. So if nsh treated every paired row as staying when a diff moves nothing, this case would be fixed. That fix belongs in nsh.
 
+## GUI run (task 7.1, 2026-12-18, macOS, local sshd)
+
+Four files of one Device, 40 lines a second each, three of them 1 s, 2 s and 5 s behind the newest so that their lines merge above the view. Live Window 1,500 lines a file, so every file trims every tick after about 40 s. Window captured every ~3 s and read by OCR.
+
+Seen in the frames:
+- **Merge above the view:** the line at the top kept its y while its row number went 260 → 285 → 372 over three captures.
+- **Trims:** between two captures 14 s apart (several trims, 2,600 rows left above) the same lines stayed at the same y, with the same timestamps; the selected row went 4571 → 1971 and stayed in place.
+- **Selection:** it kept its line through merges and trims.
+- **Sources popup and "as in file" switch** (rebuilds the space) were used in the same run; no problem seen.
+
+Not visible in still frames: a one-frame flash, and the scroll bar drag. The frames show a drag happened (thumb mid-list, then the list at row 1 under the Breaks) with no sign of trouble. The user, who watched the run, accepted both ("all OK"), with no detail given. So the open question about holding the anchor during a drag is closed for now: no change to the spec; reopen it if a jump under the thumb is reported.
+
+One thing to know: "Follow ↓ N new" reached 10,972 while the space held 6,324 rows. It counts every line that came below the line at the top since Follow went off, including lines of other files that were trimmed later, so it can pass the number of rows held. It is not wrong by D5, but it is not "rows below the view" either.
+
 ## Risks / Trade-offs
 
 - [Dense interleaving: past about 100 lines a tick per file, the line at the top can move by a few rows on a build (see the measurement above)] → Fix it in nsh (`ListDiff::stayed`, for a diff with no moved rows), or work around it in the app. Not done yet.
