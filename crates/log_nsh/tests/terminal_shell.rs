@@ -194,7 +194,9 @@ fn bang_lines_run_in_a_shell_of_their_own() {
     // the Device's terminal, not kept in ↑↓.
     start(&mut app, &fake, "!read -r x; echo got:$x");
     assert!(feeding(&app), "the field says what Enter does now");
-    answer(&mut app, "hello");
+    assert!(has(&app, "read ›"), "the prompt names what runs: {:?}", texts(&app));
+    // A `!` typed out of habit is dropped: the command reads `hello`.
+    answer(&mut app, "!hello");
     until(&mut app, "the answer was read", |a| has(a, "got:hello") && !shows(a, "id:term-stop"));
     assert!(has(&app, "hello"), "the terminal echoed it: {:?}", texts(&app));
     assert!(!has(&app, "› hello"), "the Terminal did not say it as a line typed: {:?}", texts(&app));
@@ -217,41 +219,6 @@ fn bang_lines_run_in_a_shell_of_their_own() {
     // A failing command still says its status.
     run(&mut app, &fake, "!cd /var/log && false");
     assert!(has(&app, "exit 1"), "{:?}", texts(&app));
-
-    // ---- Several lines: Shift+Enter breaks the line, Enter runs the block.
-    app.clear("id:term-input").unwrap();
-    app.type_text("id:term-input", "!echo block-one").unwrap();
-    app.press_key("shift+enter").unwrap();
-    app.type_text("id:term-input", "echo block-two").unwrap();
-    settle(&mut app, 100);
-    assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("!echo block-one\necho block-two")));
-    assert!(!fake.ran.lock().unwrap().iter().any(|r| r.contains("block-one")), "nothing ran yet");
-    // In several lines ↑ is the caret's: the lines typed before stay where they are.
-    app.press_key("up").unwrap();
-    settle(&mut app, 100);
-    assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("!echo block-one\necho block-two")));
-    app.submit("id:term-input").unwrap();
-    until(&mut app, "the block ran", |a| has(a, "block-one") && has(a, "block-two") && !shows(a, "id:term-stop"));
-    assert!(fake.ran.lock().unwrap().iter().any(|r| r == "echo block-one\necho block-two"), "one command: {:?}", fake.ran.lock().unwrap());
-    let t = texts(&app);
-    assert!(t.windows(2).any(|w| w[0] == "!echo block-one" && w[1] == "echo block-two"), "the console says the block as typed, a line each: {t:?}");
-    // It is in ↑↓ whole.
-    app.clear("id:term-input").unwrap();
-    app.press_key("up").unwrap();
-    settle(&mut app, 100);
-    assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("!echo block-one\necho block-two")));
-    // A Terminal Command takes one line: it does not run, the field keeps it.
-    app.clear("id:term-input").unwrap();
-    app.type_text("id:term-input", "/where").unwrap();
-    app.press_key("shift+enter").unwrap();
-    app.type_text("id:term-input", "more").unwrap();
-    settle(&mut app, 100);
-    let ran_before = fake.ran.lock().unwrap().len();
-    app.submit("id:term-input").unwrap();
-    until(&mut app, "refused", |a| has(a, "A Terminal Command takes one line: put its values after its name, or run shell lines with !"));
-    assert_eq!(fake.ran.lock().unwrap().len(), ran_before);
-    assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("/where\nmore")));
-    app.clear("id:term-input").unwrap();
 
     // ---- Stop (a ⌃C): a program it ends leaves the shell as it was.
     app.clear("id:term-input").unwrap();

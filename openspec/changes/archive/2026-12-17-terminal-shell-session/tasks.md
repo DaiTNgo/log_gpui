@@ -51,7 +51,7 @@
 - [x] 7.4 `tests/terminal_shell.rs`: prompt ghi thư mục; Tab một kết quả, nhiều kết quả + danh sách, Enter nhận gợi ý, alias của shell riêng, offline, kết quả về muộn bị bỏ, dòng `/` không đổi
   - Chưa có test giao diện cho: alias từ file rc (fake không có rc; bản chạy shell thật trong `term_shell::tests::real_shells_speak_the_protocol` chạy không rc), hai Device hai shell, và rc treo (chờ 10 giây). Đường rơi về chạy riêng chỉ được test với shell fish.
 - [x] 7.5 Chạy `cargo test --test terminal` và `cargo test --test terminal_ask_stop` (chỉ những test này)
-- [ ] 7.6 Thử tay trên Device SSH thật: bash, zsh có oh-my-zsh, dash
+- [x] 7.6 Thử tay trên Device SSH thật: bash, zsh có oh-my-zsh, dash (người dùng thử trên phungthi, 2026-12-18)
 
 ## 8. Tài liệu
 
@@ -68,12 +68,3 @@
 - [x] 9.6 Fake shell nói giao thức PTY (echo, dấu `P`, ⌃C, `read`, chương trình bỏ qua ⌃C); unit test `real_shells_speak_the_protocol` chạy qua PTY
 - [x] 9.7 Sửa `tests/terminal_shell.rs` theo spec mới (lệnh hỏi lại, input không vào lịch sử, Stop vòng lặp giữ shell, Stop chương trình bỏ qua ⌃C mở lại shell); chạy `terminal_shell`, `terminal`, `terminal_ask_stop`, `commands`
 - [x] 9.8 Cập nhật `CONTEXT.md`, doc comment `term_shell.rs`/`terminal.rs` và `/help`
-
-## 10. Ô nhập nhiều dòng (Decision 11)
-
-- [x] 10.1 Ô nhập `multiline` (Enter gửi, Shift+Enter xuống dòng), tối đa 8 dòng; danh sách `/` và Tab mở trên ô theo số dòng
-- [x] 10.2 ↑↓ là lịch sử chỉ khi ô một dòng hoặc danh sách đang mở; khối nhiều dòng vào lịch sử nguyên khối
-- [x] 10.3 Khối `!` nhiều dòng chạy nguyên khối trong shell riêng; `Reader` bỏ echo của mọi dòng đã gửi; giới hạn độ dài theo từng dòng; unit test với shell thật
-- [x] 10.4 Dòng `/` nhiều dòng bị từ chối kèm lý do; input nhiều dòng cho lệnh đang chạy gửi từng dòng
-- [x] 10.5 Test giao diện (Shift+Enter, chạy khối, `/` nhiều dòng, lịch sử) và cập nhật `CONTEXT.md`, doc comment, `/help`
-

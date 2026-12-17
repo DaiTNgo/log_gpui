@@ -52,6 +52,10 @@ use tokio::sync::mpsc;
 
 /// How long a shell gets to say it is ready (its rc file included).
 const START_WAIT: Duration = Duration::from_secs(10);
+/// How long a shell that could not be started is not tried again.
+const RETRY: Duration = Duration::from_secs(60);
+/// How long a start goes on before the console says it is starting.
+const SAY_STARTING: Duration = Duration::from_secs(1);
 /// How long a command gets to end after a Stop interrupted its processes.
 const STOP_WAIT: Duration = Duration::from_secs(2);
 /// How long a Tab waits for the Device's answer.
@@ -129,20 +133,14 @@ pub(crate) fn init_block(n: &str, cwd: Option<&str>) -> String {
     s
 }
 
-/// The line that runs `cmd` in the shell: several lines when `cmd` has
-/// them (in its quotes the shell reads on to the closing one).
+/// The line that runs `cmd` in the shell.
 pub(crate) fn run_line(n: &str, cmd: &str) -> String {
     format!("__lns_{n} {}\n", quote(cmd))
 }
 
 /// The longest line the shell is sent: a terminal takes 4095 bytes on a line
-/// (Linux); a command with a longer one runs on its own.
+/// (Linux); a longer one runs on its own.
 pub(crate) const LONGEST: usize = 4000;
-
-/// `text` has a line too long for a terminal's line.
-fn too_long(text: &str) -> bool {
-    text.split('\n').any(|l| l.len() > LONGEST)
-}
 
 /// The line that asks the shell where a command a ⌃C cut short left it.
 fn end_line(n: &str) -> String {
@@ -193,8 +191,8 @@ pub(crate) struct Reader {
     g: String,
     p: String,
     buf: Vec<u8>,
-    /// The lines sent, whose echo comes first, in order.
-    sent: std::collections::VecDeque<String>,
+    /// The line sent, whose echo comes first.
+    sent: Option<String>,
     /// An empty line held back: it may be the one before a mark.
     held: bool,
     starting: bool,
@@ -218,7 +216,7 @@ impl Reader {
             g: m("G"),
             p: m("P"),
             buf: Vec::new(),
-            sent: sent.map(|l| l.trim_end_matches('\n').split('\n').map(str::to_string).collect()).unwrap_or_default(),
+            sent: sent.map(|l| l.trim_end_matches('\n').to_string()),
             held: false,
             starting: sent.is_none(),
             end: None,
@@ -253,26 +251,28 @@ impl Reader {
         if self.prompt {
             return;
         }
+        // While it starts, a mark may follow the rc file's own prompt on the
+        // same line: the start block came all at once (over a network), so
+        // the shell printed its prompt before each line's output.
         if self.starting {
-            if let Some(p) = line.strip_prefix(&self.r) {
-                self.ready = p.trim().parse().ok();
-            } else if line.starts_with(&self.g) {
+            if let Some(at) = line.find(&self.r) {
+                self.ready = line[at + self.r.len()..].trim().parse().ok();
+            } else if line.contains(&self.g) {
                 self.gone = true;
-            } else if line.starts_with(&self.p) {
+            } else if line.contains(&self.p) {
                 self.prompt = self.ready.is_some();
-            } else if let Some(name) = line.strip_prefix("LNS-UNSUPPORTED ") {
-                self.unsupported = Some(name.trim().to_string());
+            } else if let Some(at) = line.find("LNS-UNSUPPORTED ") {
+                self.unsupported = Some(line[at + 16..].trim().to_string());
             } else {
                 log::debug!("term shell start: {line}");
             }
             return;
         }
-        // The terminal's echo of the lines sent comes first, when it echoes.
-        if let Some(sent) = self.sent.pop_front() {
+        // The terminal's echo of the line sent comes first, when it echoes.
+        if let Some(sent) = self.sent.take() {
             if line == sent {
                 return;
             }
-            self.sent.clear();
         }
         if line.starts_with(&self.p) {
             self.held = false;
@@ -336,6 +336,9 @@ struct Slot {
     feeding: Option<mpsc::UnboundedSender<ShellIn>>,
     /// The folder and `$HOME` it was in last.
     cwd: Option<(String, String)>,
+    /// When it last could not be started: lines run on their own, with no
+    /// wait, for [`RETRY`] after.
+    failed: Option<Instant>,
 }
 
 thread_local! {
@@ -424,12 +427,12 @@ async fn start(sink: &Rc<dyn Sink>, key: &Key, d: &Device) -> Option<Live> {
         Some(Ok(p)) => p,
         Some(Err(e)) => {
             log::warn!("start terminal shell failed: no session (Device {}): {e}", d.name);
-            sink.say(Kind::Note, format!("Could not open a shell on {} ({e}); this command ran on its own", d.name));
+            sink.say(Kind::Note, format!("Could not open a shell on {} ({e}); commands run on their own for a minute", d.name));
             return None;
         }
         None => {
             log::warn!("start terminal shell failed: no session after {START_WAIT:?} (Device {})", d.name);
-            sink.say(Kind::Note, format!("The shell on {} did not start; this command ran on its own", d.name));
+            sink.say(Kind::Note, format!("The shell on {} did not start; commands run on their own for a minute", d.name));
             return None;
         }
     };
@@ -439,11 +442,16 @@ async fn start(sink: &Rc<dyn Sink>, key: &Key, d: &Device) -> Option<Live> {
     let mut output = pipe.output;
     let until = Instant::now() + START_WAIT;
     let t = Instant::now();
+    let mut said = false;
     while !rd.done() {
+        if !said && t.elapsed() >= SAY_STARTING {
+            said = true;
+            sink.say(Kind::Note, format!("Starting a shell on {}…", d.name));
+        }
         if Instant::now() >= until {
             let _ = pipe.input.send(ShellIn::Close);
             log::warn!("start terminal shell failed: not ready after {START_WAIT:?} (Device {})", d.name);
-            sink.say(Kind::Note, format!("The shell on {} did not start (its rc file may be waiting for input); this command ran on its own", d.name));
+            sink.say(Kind::Note, format!("The shell on {} did not start (its rc file may be waiting for input); commands run on their own for a minute", d.name));
             return None;
         }
         match next(&mut output, TICK).await {
@@ -455,7 +463,7 @@ async fn start(sink: &Rc<dyn Sink>, key: &Key, d: &Device) -> Option<Live> {
                     UNSUPPORTED.with(|u| u.borrow_mut().insert(d.name.clone(), name));
                 } else {
                     log::warn!("start terminal shell failed: it ended while starting (Device {})", d.name);
-                    sink.say(Kind::Note, format!("The shell on {} did not start; this command ran on its own", d.name));
+                    sink.say(Kind::Note, format!("The shell on {} did not start; commands run on their own for a minute", d.name));
                 }
                 return None;
             }
@@ -490,11 +498,14 @@ pub(crate) async fn run(sink: Rc<dyn Sink>, space: u64, d: Device, cmd: String) 
     }
     let n = nonce();
     let line = run_line(n, &cmd);
-    if too_long(&line) {
+    if line.len() > LONGEST {
         sink.say(Kind::Note, format!("This command is too long for a line of the shell on {}; it ran on its own", d.name));
         return engine::shell(sink, d, cmd).await;
     }
     let key: Key = (space, d.name.clone());
+    if with_slot(&key, |s| s.failed.is_some_and(|t| t.elapsed() < RETRY)) {
+        return engine::shell(sink, d, cmd).await;
+    }
     wait_free(&key).await;
     if !sink.live() {
         return false;
@@ -505,13 +516,17 @@ pub(crate) async fn run(sink: Rc<dyn Sink>, space: u64, d: Device, cmd: String) 
         None => start(&sink, &key, &d).await,
     };
     let Some(mut live) = live else {
-        with_slot(&key, |s| s.busy = false);
+        with_slot(&key, |s| {
+            s.busy = false;
+            s.failed = Some(Instant::now());
+        });
         return engine::shell(sink, d, cmd).await;
     };
+    with_slot(&key, |s| s.failed = None);
     let mut rd = Reader::new(n, Some(&line));
     live.send(&line);
     with_slot(&key, |s| s.feeding = Some(live.input.clone()));
-    sink.feeding(true);
+    sink.feeding(Some(&program(&cmd)));
     let t = Instant::now();
     let mut carry = crate::ansi::Carry::default();
     let say = |got: Vec<String>, carry: &mut crate::ansi::Carry| {
@@ -523,7 +538,7 @@ pub(crate) async fn run(sink: Rc<dyn Sink>, space: u64, d: Device, cmd: String) 
         let ev = next(&mut live.output, TICK).await;
         if !sink.live() {
             log::info!("terminal shell command on {}: stopped after {:.2?}", d.name, t.elapsed());
-            sink.feeding(false);
+            sink.feeding(None);
             stop(&sink, &d, live, rd, &key).await;
             return false;
         }
@@ -532,7 +547,7 @@ pub(crate) async fn run(sink: Rc<dyn Sink>, space: u64, d: Device, cmd: String) 
             Some(None) => {
                 say(rd.rest(), &mut carry);
                 died(&key);
-                sink.feeding(false);
+                sink.feeding(None);
                 // The command's text is not logged: it may hold a secret.
                 log::warn!("run terminal shell command failed: the shell ended (Device {}) after {:.2?}", d.name, t.elapsed());
                 sink.say(Kind::Err, "ended without an exit status".into());
@@ -541,7 +556,7 @@ pub(crate) async fn run(sink: Rc<dyn Sink>, space: u64, d: Device, cmd: String) 
             None => {}
         }
         if rd.done() {
-            sink.feeding(false);
+            sink.feeding(None);
             // Cut short with no end mark (a ⌃C typed for it): ask where it is.
             let Some(end) = rd.end.clone() else {
                 return ask_end(live, &key, &d, &sink).await == Some(0);
@@ -618,9 +633,18 @@ async fn stop(sink: &Rc<dyn Sink>, d: &Device, mut live: Live, mut rd: Reader, k
     died(key);
 }
 
-/// What is typed in the Terminal of Log Space `space` while a `!` line runs
-/// in one of its shells (one line or several): sent to that command as its
-/// input. `false`: no command of a shell of `space` runs.
+/// The program a command starts, for the prompt while it runs: its first
+/// word after `VAR=value`s and `sudo`, its folder left out ("docker").
+pub(crate) fn program(cmd: &str) -> String {
+    let word = cmd.split_whitespace().find(|w| !w.contains('=') && *w != "sudo" && *w != "exec").unwrap_or("");
+    let word = word.rsplit('/').next().unwrap_or(word);
+    let word: String = word.chars().take(24).collect();
+    if word.is_empty() { "input".to_string() } else { word }
+}
+
+/// A line typed in the Terminal of Log Space `space` while a `!` line runs
+/// in one of its shells: sent to that command as its input. `false`: no
+/// command of a shell of `space` runs.
 pub(crate) fn input(space: u64, line: &str) -> bool {
     let to = SLOTS.with(|s| s.borrow().iter().find(|((sp, _), slot)| *sp == space && slot.feeding.is_some()).and_then(|(_, slot)| slot.feeding.clone()));
     match to {
@@ -642,7 +666,7 @@ pub(crate) async fn complete(space: u64, d: Device, command: bool, word: String)
     let key: Key = (space, d.name.clone());
     let n = nonce();
     let line = complete_line(n, command, &word);
-    let free = with_slot(&key, |s| !s.busy && s.shell.is_some()) && !too_long(&line);
+    let free = with_slot(&key, |s| !s.busy && s.shell.is_some()) && line.len() <= LONGEST;
     let live = if free { take(&key) } else { None };
     let Some(mut live) = live else {
         return complete_alone_on(&key, d, command, word).await;
@@ -846,6 +870,20 @@ mod tests {
     }
 
     #[test]
+    fn the_marks_may_follow_the_rc_files_prompt() {
+        // The start block came at once: the rc file's prompt is printed
+        // before each line's output, on the same line.
+        let mut r = Reader::new("ab", None);
+        r.feed(b"deploy@phungthi:~$ deploy@phungthi:~$ \x1eLNSabG\r\n");
+        r.feed(b"deploy@phungthi:~$ \x1eLNSabR 4242\r\n\r\n\x1eLNSabP\r\n");
+        assert!(r.done() && r.gone);
+        assert_eq!(r.ready, Some(4242));
+        let mut r = Reader::new("ab", None);
+        r.feed(b"% LNS-UNSUPPORTED fish\r\n");
+        assert_eq!(r.unsupported.as_deref(), Some("fish"));
+    }
+
+    #[test]
     fn a_command_ends_at_the_prompt() {
         let sent = run_line("ab", "pwd");
         let mut r = Reader::new("ab", Some(&sent));
@@ -873,16 +911,6 @@ mod tests {
         assert_eq!(r.feed(b"x\r\nName? hello\r\ngot:hello\r\n"), vec!["Name? hello", "got:hello"]);
         // `\r` inside a line: what is after the last.
         assert_eq!(r.feed(b" 10%\r 50%\r100%\r\n"), vec!["100%"]);
-    }
-
-    #[test]
-    fn the_echo_of_several_lines() {
-        let sent = run_line("ab", "for i in 1 2; do\n  echo $i\ndone");
-        assert_eq!(sent, "__lns_ab 'for i in 1 2; do\n  echo $i\ndone'\n");
-        let mut r = Reader::new("ab", Some(&sent));
-        assert_eq!(r.feed(b"__lns_ab 'for i in 1 2; do\r\n  echo $i\r\ndone'\r\n1\r\n2\r\n"), vec!["1", "2"]);
-        assert!(too_long(&format!("a\n{}", "x".repeat(LONGEST + 1))));
-        assert!(!too_long(&format!("{}\n{}", "x".repeat(LONGEST), "y".repeat(LONGEST))));
     }
 
     #[test]
@@ -998,8 +1026,6 @@ mod tests {
             assert_eq!(end.unwrap().dir, logs, "{exe}: cd kept");
             let (_, got) = send(run_line(n, "read x; echo \"got:$x\""), Some("hello"));
             assert_eq!(got, vec!["hello", "got:hello"], "{exe}: the terminal echoes what is typed for it");
-            let (_, got) = send(run_line(n, "for i in 1 2; do\n  echo \"n$i\"\ndone"), None);
-            assert_eq!(got, vec!["n1", "n2"], "{exe}: a block of several lines");
             let (end, _) = send(run_line(n, "return 3"), None);
             assert_eq!(end.unwrap().code, 3, "{exe}: return");
             let (end, _) = send(end_line(n), None);
@@ -1015,6 +1041,14 @@ mod tests {
             let _ = c.wait();
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn names_the_program() {
+        assert_eq!(program("docker exec -it b7 sh"), "docker");
+        assert_eq!(program("LANG=C sudo /usr/bin/journalctl -f"), "journalctl");
+        assert_eq!(program("read -r x; echo got:$x"), "read");
+        assert_eq!(program("  "), "input");
     }
 
     #[test]
