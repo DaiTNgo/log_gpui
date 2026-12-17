@@ -154,6 +154,51 @@ fn add_device_dialog() {
     app.press("id:add-dialog-cancel").unwrap();
     until(&mut app, "closed", |a| !shows(a, "id:add-dialog-add"));
 
+    // ---- Nothing to reach, or a port that is not a port: the line says so, nothing is saved, and
+    // what was typed is not turned into another port.
+    let port_line = "Port is a number from 1 to 65535";
+    let before = Store::load().devices().len();
+    open_dialog(&mut app);
+    app.type_text("id:set-name", "bench-adb").unwrap();
+    app.press("id:set-kind-adb").unwrap();
+    until(&mut app, "the ADB form", |a| shows(a, "id:set-adb-serial"));
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "a serial or an address is asked", |a| has_part(a, "Enter a serial (USB) or an address (Wi-Fi)"));
+    assert_eq!(Store::load().devices().len(), before, "an ADB Device with nothing to reach is not saved");
+    app.type_text("id:set-adb-serial", "R58N").unwrap();
+    until(&mut app, "the line goes with the edit", |a| !has_part(a, "Enter a serial"));
+    app.clear("id:set-port").unwrap();
+    app.type_text("id:set-port", "70000").unwrap();
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "a port out of range is refused", |a| has_part(a, port_line));
+    app.clear("id:set-port").unwrap();
+    app.type_text("id:set-port", "22a").unwrap();
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "a port that is not digits is refused", |a| has_part(a, port_line));
+    assert_eq!(text_of(&app, "id:set-port"), "22a", "the field keeps what was typed");
+    assert!(saved("bench-adb").is_none());
+    app.press("id:set-kind-browser").unwrap();
+    until(&mut app, "the Browser form", |a| shows(a, "id:set-browser-test"));
+    app.clear("id:set-port").unwrap();
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "a Browser with no port is refused", |a| has_part(a, port_line));
+    assert!(saved("bench-adb").is_none());
+    app.press("id:add-dialog-cancel").unwrap();
+    until(&mut app, "closed", |a| !shows(a, "id:add-dialog-add"));
+    open_dialog(&mut app);
+    app.type_text("id:set-name", "lab-4").unwrap();
+    app.type_text("id:set-host", "10.0.0.9").unwrap();
+    app.type_text("id:set-user", "pi").unwrap();
+    app.clear("id:set-port").unwrap();
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "a cleared SSH port is refused", |a| has_part(a, port_line));
+    assert!(saved("lab-4").is_none(), "a cleared port is not saved as 22");
+    app.type_text("id:set-port", "2222").unwrap();
+    until(&mut app, "the line goes with the edit", |a| !has_part(a, port_line));
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "added with the port typed", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-lab-4"));
+    assert_eq!(saved("lab-4").map(|d| d.port), Some(2222));
+
     // ---- A kind change puts the usual port back, unless the user typed one.
     open_dialog(&mut app);
     assert_eq!(text_of(&app, "id:set-port"), "22");

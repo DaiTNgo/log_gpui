@@ -76,6 +76,9 @@ pub fn add_and_connect(w: Ws) {
 /// The save both buttons share: the saved Device's name, or `None` with the reason on the dialog's foot.
 fn save(w: Ws) -> Option<String> {
     let d = settings::draft(w, ADDING)?;
+    if !settings::check(w, ADDING, &d) {
+        return None;
+    }
     let from = w.dev.adding.with_untracked(|a| a.as_ref().and_then(|a| a.from.clone()));
     match super::cmds::save_device_from(w, ADDING, &d, false, from.as_deref()) {
         Ok(()) => {
@@ -100,7 +103,7 @@ fn save(w: Ws) -> Option<String> {
             Some(name)
         }
         Err(e) => {
-            w.dev.form_error.set(Some((ADDING.to_string(), e)));
+            w.dev.form_error.set(Some((ADDING.to_string(), e, None)));
             None
         }
     }
