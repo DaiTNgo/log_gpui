@@ -18,7 +18,7 @@ const SUGGESTED: usize = 8;
 
 /// The Host field of the SSH Device `name` was pasted into, left, or submitted with `text`: when
 /// it is `user@host[:port]` or an `ssh` command, the draft takes its user, host and port apart and
-/// says so once. Returns the host the field shows from now on; `None` when `text` is a plain host.
+/// says so once (what it took, and that a path after the host is not kept). Returns the host the field shows from now on; `None` when `text` is a plain host.
 pub(super) fn take_address(w: Ws, name: &str, text: &str) -> Option<String> {
     let a = quick::split_address(text)?;
     if a.user.is_none() && a.port.is_none() && a.host == text.trim() {
@@ -26,9 +26,11 @@ pub(super) fn take_address(w: Ws, name: &str, text: &str) -> Option<String> {
     }
     let mut filled = Vec::new();
     settings::edit(w, name, |d| filled = apply_address(d, &a));
-    if !filled.is_empty() {
-        w.say(format!("Filled {} from the address", filled.join(" and ")));
-    }
+    // The host is rewritten either way; the note says what else was taken and what was left out.
+    let typed = text.trim();
+    let path = !typed.starts_with("ssh ") && typed.strip_prefix("ssh://").unwrap_or(typed).contains('/');
+    let kept = if path { "; its path is not kept" } else { "" };
+    w.say(if filled.is_empty() { format!("Kept the host of the address{kept}") } else { format!("Filled {} from the address{kept}", filled.join(" and ")) });
     Some(a.host)
 }
 
@@ -47,8 +49,8 @@ fn apply_address(d: &mut Device, a: &quick::Address) -> Vec<&'static str> {
     filled
 }
 
-/// Picking a `Host` of the config: its address, user, port, key file and Jump Server go into the
-/// draft, its Source is that Host (as Import sets it), and an empty Name becomes the alias.
+/// Picking a `Host` of the config: its address, user, port, key file and Jump Server (kept when the
+/// Host names none) go into the draft, its Source is that Host (as Import sets it), and an empty Name becomes the alias.
 fn apply_fill(d: &mut Device, f: &ssh_config::HostFill) {
     d.host = f.host.clone();
     d.user = f.user.clone();
@@ -57,7 +59,10 @@ fn apply_fill(d: &mut Device, f: &ssh_config::HostFill) {
         d.sign_in = SignIn::Key;
         d.key_path = key.clone();
     }
-    d.jump = f.jump.clone();
+    // A Jump Server already chosen stays when the config names none.
+    if f.jump.is_some() {
+        d.jump = f.jump.clone();
+    }
     d.imported = Some(f.alias.clone());
     if d.name.trim().is_empty() {
         d.name = f.alias.clone();
