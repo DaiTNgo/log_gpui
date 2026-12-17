@@ -214,7 +214,7 @@ pub fn ago(at: u64, now: u64) -> String {
 /// The most Recent entries kept.
 pub const RECENT_MAX: usize = 8;
 
-/// The platform the app's folders are chosen for.
+/// The platform the app runs on: its folders, words and mouse conventions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     MacOs,
@@ -231,6 +231,22 @@ impl Platform {
         } else {
             Platform::Linux
         }
+    }
+
+    /// Whether a click with these modifiers adds a row to the selection (or
+    /// takes it out): ⌘ on macOS, Ctrl or Cmd elsewhere. On macOS ⌃-click is
+    /// the secondary click (a context menu), so it never adds.
+    pub fn adds_to_selection(self, cmd: bool, ctrl: bool) -> bool {
+        match self {
+            Platform::MacOs => cmd,
+            Platform::Windows | Platform::Linux => cmd || ctrl,
+        }
+    }
+
+    /// Whether a press with these modifiers is the platform's secondary
+    /// click: ⌃-click without ⌘ on macOS, never elsewhere.
+    pub fn is_secondary_click(self, cmd: bool, ctrl: bool) -> bool {
+        self == Platform::MacOs && ctrl && !cmd
     }
 }
 
@@ -354,6 +370,24 @@ pub fn remember(list: &mut Vec<Recent>, r: Recent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adds_to_selection_follows_each_platform() {
+        let mac = Platform::MacOs;
+        assert!(mac.adds_to_selection(true, false));
+        assert!(mac.adds_to_selection(true, true));
+        assert!(!mac.adds_to_selection(false, true), "⌃-click is the secondary click on a Mac");
+        assert!(!mac.adds_to_selection(false, false));
+        assert!(mac.is_secondary_click(false, true));
+        assert!(!mac.is_secondary_click(true, true));
+        assert!(!mac.is_secondary_click(false, false));
+        for p in [Platform::Windows, Platform::Linux] {
+            assert!(p.adds_to_selection(false, true));
+            assert!(p.adds_to_selection(true, false));
+            assert!(!p.adds_to_selection(false, false));
+            assert!(!p.is_secondary_click(false, true));
+        }
+    }
 
     fn env() -> DirEnv {
         DirEnv { home: "/home/u".into(), appdata: Some("/u/AppData/Roaming".into()), local_appdata: Some("/u/AppData/Local".into()), xdg_config_home: Some("/xdg".into()), ..Default::default() }

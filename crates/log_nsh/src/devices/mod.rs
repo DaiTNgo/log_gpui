@@ -1787,7 +1787,7 @@ pub fn row_pressed(w: Ws, name: &str, key: &str, e: &nsh_core::PressEvent) {
         edit_blur(w, name);
     }
     let mods = e.modifiers;
-    let add = if cfg!(target_os = "macos") { mods.cmd } else { mods.ctrl || mods.cmd };
+    let add = crate::picker::Platform::current().adds_to_selection(mods.cmd, mods.ctrl);
     if e.clicks >= 2 && !add && !mods.shift {
         activate(w, name, key);
         return;
