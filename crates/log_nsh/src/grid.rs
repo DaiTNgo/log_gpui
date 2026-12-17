@@ -1057,6 +1057,11 @@ pub fn grid(w: Ws) -> impl IntoElement {
         }))})
     })
     .estimated_item_size(px(row_h))
+    // Each row's line: in a Live Log Space, what stays the same while rows
+    // are merged in above it or older lines leave (`Space::row_key`), so the
+    // list keeps the line in view where it is (live-keep-place); elsewhere
+    // its place, as with no keys.
+    .key_at(move |n| file.with(|f| f.as_ref().and_then(|f| f.space.row_key(n))).map_or((0u64, n as i64), |(uid, seq)| (uid, seq)))
     // The bar beside the view (`bar`) shows instead of the platform's indicator.
     .scrollbar(false)
     // A Live Log Space: Breaks above and below the rows; the view stays at
@@ -1064,7 +1069,7 @@ pub fn grid(w: Ws) -> impl IntoElement {
     .header(crate::live::ui::top_break(w))
     .footer(view().flex_none().child(crate::live::ui::bottom_break(w)).child(hbar_room(w, w.hscroll_w)))
     .follow_end(px(row_h))
-    .on_viewable_items_change(move |e: &nsh_core::element::ViewableItems| crate::live::viewed(w, e.viewable.map(|(_, last)| last)))
+    .on_viewable_items_change(move |e: &nsh_core::element::ViewableItems| crate::live::viewed(w, e.viewable))
     .size_full()
     .element_ref(&list)
     .test_id("grid")

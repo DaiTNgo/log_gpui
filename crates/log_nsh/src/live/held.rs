@@ -154,6 +154,10 @@ pub struct LiveFile {
     /// Edit… made it another file (another path or Device) since the last
     /// build: the rows of that build at its place are the other file's lines.
     swapped: bool,
+    /// Who it is, for as long as it is followed here: never the same for two
+    /// files (a file Edit… swaps in gets its own). With [`Self::first`] it
+    /// makes each row's key in the Main View ([`crate::space::Space::row_key`]).
+    uid: u64,
     /// A Browser Console tab: where its source says the tab's latest URL, and
     /// the one the Log Space kept as `last_url` ([`BrowserLink`]).
     pub browser: Option<BrowserLink>,
@@ -177,6 +181,9 @@ fn joined(lines: &[String]) -> Vec<u8> {
     }
     b
 }
+
+/// The next [`LiveFile::uid`].
+static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl LiveFile {
     pub fn new(name: String, device: String, what: Follow, handle: SourceHandle, options: IndexOptions, window: usize) -> Self {
@@ -211,6 +218,7 @@ impl LiveFile {
             asks: 0,
             errors: 0,
             swapped: false,
+            uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             browser: None,
         }
     }
@@ -1226,7 +1234,7 @@ impl LiveSpace {
             (Some(b), false) if b.alone_formats_are(&alone) => Some((b.clone(), self.had.clone())),
             _ => None,
         };
-        let files = self.files.iter().enumerate().map(|(i, f)| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone()).with_clock_offset_ms(self.offset_for_row(i))).collect();
+        let files = self.files.iter().enumerate().map(|(i, f)| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone()).with_clock_offset_ms(self.offset_for_row(i)).with_row_key(f.uid, f.first)).collect();
         Some(Plan { base, name: self.name.clone(), files, reading: self.reading.clone(), alone, had: now, first: self.files.iter().map(|f| f.first).collect(), version: self.version })
     }
 
@@ -1391,6 +1399,64 @@ mod tests {
         s.pump();
         // The senders are dropped here: the files keep what they held.
         s
+    }
+
+    /// A line at second `sec` (and `ms`) of 10:00, saying `msg`.
+    fn at(sec: usize, ms: usize, msg: &str) -> String {
+        format!("2026-12-08 10:00:{sec:02}.{ms:03} INFO {msg}")
+    }
+
+    fn tail(tx: &async_channel::Sender<SourceEvent>, lines: Vec<String>) {
+        tx.try_send(SourceEvent::Tail { lines, generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+    }
+
+    /// The key of the row saying `msg` (live-keep-place: the Main View keys its rows by it).
+    fn key_of(sp: &Space, msg: &str) -> (usize, Option<(u64, i64)>) {
+        let n = msgs(sp).iter().position(|m| m == msg).unwrap_or_else(|| panic!("no {msg}: {:?}", msgs(sp)));
+        (n, sp.row_key(n))
+    }
+
+    #[test]
+    fn a_rows_key_stays_while_rows_move_under_it() {
+        let (app, tx_app, _rx1) = fake(10);
+        let (mut wrk, tx_wrk, _rx2) = fake(10);
+        wrk.name = "worker.log".into();
+        wrk.what = Follow::File("/var/log/worker.log".into());
+        let mut s = LiveSpace::new("api".into(), Limits { window: 10, step: 10, full: 100 });
+        // worker.log first: taking it out moves app.log to place 0.
+        s.add(wrk);
+        s.add(app);
+        tail(&tx_app, (1..11).map(|i| at(i, 0, &format!("app {i}"))).collect());
+        s.pump();
+        let first = s.build(8, 2).unwrap();
+        let (row, key) = key_of(&first, "app 8");
+        assert!(key.is_some(), "a Live row has a key");
+        assert_ne!(first.row_key(row), first.row_key(row + 1), "each line its own key");
+
+        // A line of the other file sorts above: the space is built again, the row moves down, its key stays.
+        tail(&tx_wrk, vec![at(5, 500, "wrk 1")]);
+        s.pump();
+        let merged = s.build(8, 2).unwrap();
+        assert_eq!(key_of(&merged, "app 8"), (row + 1, key));
+
+        // Past the Live Window: the oldest lines of app.log leave, the row moves up, its key stays.
+        tail(&tx_app, (11..15).map(|i| at(i, 0, &format!("app {i}"))).collect());
+        s.pump();
+        let trimmed = s.build(8, 2).unwrap();
+        assert!(!msgs(&trimmed).iter().any(|m| m == "app 1"), "the oldest left: {:?}", msgs(&trimmed));
+        let (moved, same) = key_of(&trimmed, "app 8");
+        assert!(moved < row + 1, "row {moved}, was {}", row + 1);
+        assert_eq!(same, key);
+
+        // An earlier file taken out: the keys of the other file's rows stay.
+        let wrk_row = key_of(&trimmed, "wrk 1").1;
+        assert_ne!(wrk_row.map(|k| k.0), key.map(|k| k.0), "a file of its own");
+        s.remove(0);
+        let alone = s.build(8, 2).unwrap();
+        assert_eq!(key_of(&alone, "app 8").1, key);
+        // The file shown alone keys its rows the same.
+        let part = trimmed.alone(1).unwrap();
+        assert_eq!(key_of(&part, "app 8").1, key);
     }
 
     #[test]

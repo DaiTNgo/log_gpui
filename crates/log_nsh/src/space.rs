@@ -37,6 +37,9 @@ pub struct SpaceFile {
     /// any other): added to the time of its lines when the rows are ordered
     /// and when Time Range, Go to Time and Time Delta read it.
     offset_us: i64,
+    /// A Live file's id and the place of its first line held among every
+    /// line it held ([`Space::row_key`]); None in a Static Log Space.
+    row_key: Option<(u64, i64)>,
 }
 
 /// The Log Format a Log Space reads its lines with (ADR-0022), and the
@@ -197,7 +200,7 @@ impl SpaceFile {
     /// A file already read (the lines a Live file holds), called `name`;
     /// `path` is what it is known by (`prod-2:/var/log/api/app.log`).
     pub fn read(name: String, path: PathBuf, parsed: ParsedFile) -> Self {
-        Self { source: Arc::from(name.as_str()), name, path, parsed, missing: false, mismatch: false, held: true, offset_us: 0 }
+        Self { source: Arc::from(name.as_str()), name, path, parsed, missing: false, mismatch: false, held: true, offset_us: 0, row_key: None }
     }
 
     /// It starts with a UTF-16 byte order mark: it has no lines, and the
@@ -212,9 +215,16 @@ impl SpaceFile {
         self
     }
 
+    /// The same Live file, its rows keyed by `uid` and their place among
+    /// every line it held, its first line held being `first`.
+    pub fn with_row_key(mut self, uid: u64, first: i64) -> Self {
+        self.row_key = Some((uid, first));
+        self
+    }
+
     /// The same file, for another Log Space made from it.
     fn again(&self) -> Self {
-        Self { name: self.name.clone(), source: self.source.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch, held: self.held, offset_us: self.offset_us }
+        Self { name: self.name.clone(), source: self.source.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch, held: self.held, offset_us: self.offset_us, row_key: self.row_key }
     }
 
     pub fn line_count(&self) -> usize {
@@ -391,7 +401,7 @@ impl Space {
         let mut given: Vec<String> = names.iter().take(paths.len()).cloned().collect();
         let rest = file_names(&paths[given.len()..], &given);
         given.extend(rest);
-        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { source: Arc::from(name.as_str()), name, path, parsed, missing, mismatch: false, held: false, offset_us: 0 }).collect();
+        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { source: Arc::from(name.as_str()), name, path, parsed, missing, mismatch: false, held: false, offset_us: 0, row_key: None }).collect();
         Ok(Self::of_with(name, files, reading, Some(alone_formats), buckets, labels))
     }
 
@@ -768,6 +778,17 @@ impl Space {
     /// Row `n`'s file (its place in `files`) and line in that file (0-based).
     pub fn place(&self, n: usize) -> Option<(usize, usize)> {
         self.at(n)
+    }
+
+    /// What stays the same for row `n`'s line from one build of a Live Log
+    /// Space to the next, while rows are merged in above it or older lines
+    /// leave: its file's id and its place among every line that file held.
+    /// The Main View keys its rows by it, so the line in view keeps its
+    /// place on screen. None in a Static Log Space.
+    pub fn row_key(&self, n: usize) -> Option<(u64, i64)> {
+        let (f, line) = self.at(n)?;
+        let (uid, first) = self.files.get(f)?.row_key?;
+        Some((uid, first + line as i64))
     }
 
     /// Rows `from..from + count`, parsed (time, level, tag, message, source).
