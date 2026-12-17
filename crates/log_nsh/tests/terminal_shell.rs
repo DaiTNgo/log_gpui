@@ -1,10 +1,12 @@
 //! The Terminal's own shell on a Device (headless, `nsh-testing`) over a
 //! `FakeRemote`, on a Live Log Space of prod-2 (change terminal-shell-session):
 //! - `!` lines run in one shell that keeps its folder, variables and aliases;
-//!   the prompt says its folder; what the rc file prints never shows; a
-//!   command's input is closed; a Terminal Command never runs in it;
-//! - Stop: a command whose process is interrupted leaves the shell as it
-//!   was; one that does not end gets the shell killed, and the next line
+//!   the prompt says its folder; what the rc file prints never shows; while
+//!   a command runs, Enter sends what is typed to it as its input (echoed by
+//!   the Device's terminal, a password not; never kept in ↑↓); a Terminal
+//!   Command never runs in it;
+//! - Stop is a ⌃C: a program or a loop of the shell it ends leaves the shell
+//!   as it was; one that ignores it gets the shell killed, and the next line
 //!   starts another in the old folder, saying the rest was lost (also after
 //!   `exit`, a lost connection, and with the old folder gone);
 //! - Tab completes a `!` line's last word from the Device: a file's or a
@@ -91,6 +93,29 @@ fn run(app: &mut Headless, fake: &FakeRemote, q: &str) {
     });
 }
 
+/// Starts `q` and waits until the Device runs it (the fake noted it).
+fn start(app: &mut Headless, fake: &FakeRemote, q: &str) {
+    app.clear("id:term-input").unwrap();
+    app.type_text("id:term-input", q).unwrap();
+    settle(app, 100);
+    let cmd = q.trim_start_matches('!').to_string();
+    app.submit("id:term-input").unwrap();
+    until(app, &format!("{q} running"), |a| shows(a, "id:term-stop") && fake.ran.lock().unwrap().iter().any(|r| r == &cmd));
+}
+
+/// The field's placeholder says Enter sends what is typed to the command running.
+fn feeding(app: &Headless) -> bool {
+    app.screen().count("text:input for the running command").unwrap_or(0) > 0
+}
+
+/// Types `line` for the command running and presses Enter.
+fn answer(app: &mut Headless, line: &str) {
+    app.clear("id:term-input").unwrap();
+    app.type_text("id:term-input", line).unwrap();
+    settle(app, 100);
+    app.submit("id:term-input").unwrap();
+}
+
 /// Types `q`, presses Tab, and waits for the field to say `want`.
 fn tab(app: &mut Headless, q: &str, want: &str) {
     app.clear("id:term-input").unwrap();
@@ -164,11 +189,26 @@ fn bang_lines_run_in_a_shell_of_their_own() {
     assert!(has(&app, "ALIAS_OK"), "{:?}", texts(&app));
     assert_eq!(fake.pipes_started.load(Ordering::SeqCst), 1, "one shell for all of them");
     // What the rc file printed while the shell started never shows.
-    assert!(!has(&app, "Welcome to prod-2") && !has(&app, "no job control in this shell"), "{:?}", texts(&app));
-    // A command's input is closed: `cat` ends at once.
-    run(&mut app, &fake, "!cat");
-    run(&mut app, &fake, "!echo ok");
-    assert!(has(&app, "ok"));
+    assert!(!has(&app, "Welcome to prod-2"), "{:?}", texts(&app));
+    // A command that asks: what is typed meanwhile is its input, echoed by
+    // the Device's terminal, not kept in ↑↓.
+    start(&mut app, &fake, "!read -r x; echo got:$x");
+    assert!(feeding(&app), "the field says what Enter does now");
+    answer(&mut app, "hello");
+    until(&mut app, "the answer was read", |a| has(a, "got:hello") && !shows(a, "id:term-stop"));
+    assert!(has(&app, "hello"), "the terminal echoed it: {:?}", texts(&app));
+    assert!(!has(&app, "› hello"), "the Terminal did not say it as a line typed: {:?}", texts(&app));
+    app.clear("id:term-input").unwrap();
+    app.press_key("up").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("!read -r x; echo got:$x")), "the answer is not in ↑↓");
+    // A password: asked, never shown.
+    start(&mut app, &fake, "!sudo systemctl restart api");
+    until(&mut app, "sudo asks", |a| feeding(a) && has(a, "running…"));
+    answer(&mut app, "s3cret-pw");
+    until(&mut app, "sudo ran it", |a| has(a, "ran: systemctl restart api") && !shows(a, "id:term-stop"));
+    assert!(has(&app, "[sudo] password for deploy: "), "{:?}", texts(&app));
+    assert!(!texts(&app).iter().any(|t| t.contains("s3cret-pw")), "{:?}", texts(&app));
     // A Terminal Command runs on its own, not in the shell.
     run(&mut app, &fake, "/where");
     assert!(has(&app, "ran: pwd; echo [$LEVEL]"), "it ran through exec: {:?}", texts(&app));
@@ -178,7 +218,42 @@ fn bang_lines_run_in_a_shell_of_their_own() {
     run(&mut app, &fake, "!cd /var/log && false");
     assert!(has(&app, "exit 1"), "{:?}", texts(&app));
 
-    // ---- Stop: an interrupted process leaves the shell as it was.
+    // ---- Several lines: Shift+Enter breaks the line, Enter runs the block.
+    app.clear("id:term-input").unwrap();
+    app.type_text("id:term-input", "!echo block-one").unwrap();
+    app.press_key("shift+enter").unwrap();
+    app.type_text("id:term-input", "echo block-two").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("!echo block-one\necho block-two")));
+    assert!(!fake.ran.lock().unwrap().iter().any(|r| r.contains("block-one")), "nothing ran yet");
+    // In several lines ↑ is the caret's: the lines typed before stay where they are.
+    app.press_key("up").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("!echo block-one\necho block-two")));
+    app.submit("id:term-input").unwrap();
+    until(&mut app, "the block ran", |a| has(a, "block-one") && has(a, "block-two") && !shows(a, "id:term-stop"));
+    assert!(fake.ran.lock().unwrap().iter().any(|r| r == "echo block-one\necho block-two"), "one command: {:?}", fake.ran.lock().unwrap());
+    let t = texts(&app);
+    assert!(t.windows(2).any(|w| w[0] == "!echo block-one" && w[1] == "echo block-two"), "the console says the block as typed, a line each: {t:?}");
+    // It is in ↑↓ whole.
+    app.clear("id:term-input").unwrap();
+    app.press_key("up").unwrap();
+    settle(&mut app, 100);
+    assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("!echo block-one\necho block-two")));
+    // A Terminal Command takes one line: it does not run, the field keeps it.
+    app.clear("id:term-input").unwrap();
+    app.type_text("id:term-input", "/where").unwrap();
+    app.press_key("shift+enter").unwrap();
+    app.type_text("id:term-input", "more").unwrap();
+    settle(&mut app, 100);
+    let ran_before = fake.ran.lock().unwrap().len();
+    app.submit("id:term-input").unwrap();
+    until(&mut app, "refused", |a| has(a, "A Terminal Command takes one line: put its values after its name, or run shell lines with !"));
+    assert_eq!(fake.ran.lock().unwrap().len(), ran_before);
+    assert_eq!(app.screen().input_text("id:term-input"), Ok(Some("/where\nmore")));
+    app.clear("id:term-input").unwrap();
+
+    // ---- Stop (a ⌃C): a program it ends leaves the shell as it was.
     app.clear("id:term-input").unwrap();
     app.type_text("id:term-input", &format!("!tail -f {API}")).unwrap();
     settle(&mut app, 100);
@@ -192,13 +267,16 @@ fn bang_lines_run_in_a_shell_of_their_own() {
     assert!(!has(&app, RESTARTED));
     assert_eq!(fake.pipes_started.load(Ordering::SeqCst), 1);
 
-    // ---- Stop of what the shell runs itself: the shell is killed, the next line starts another.
-    app.clear("id:term-input").unwrap();
-    app.type_text("id:term-input", "!while true; do :; done").unwrap();
-    settle(&mut app, 100);
-    app.submit("id:term-input").unwrap();
-    until(&mut app, "looping", |a| shows(a, "id:term-stop"));
-    settle(&mut app, 200);
+    // ---- A loop the shell runs itself ends at a ⌃C too: the shell stays.
+    start(&mut app, &fake, "!while true; do :; done");
+    app.press("id:term-stop").unwrap();
+    until(&mut app, "the prompt is back", |a| !shows(a, "id:term-stop") && !has(a, "running…"));
+    run(&mut app, &fake, "!echo [$LEVEL] kept");
+    assert!(has(&app, "[debug] kept") && !has(&app, RESTARTED), "{:?}", texts(&app));
+    assert_eq!(fake.pipes_started.load(Ordering::SeqCst), 1);
+
+    // ---- A program that ignores ⌃C: the shell is killed, the next line starts another.
+    start(&mut app, &fake, "!trap '' INT; sleep 600");
     app.press("id:term-stop").unwrap();
     until(&mut app, "the prompt is back", |a| !shows(a, "id:term-stop") && !has(a, "running…"));
     run(&mut app, &fake, "!pwd; echo [$LEVEL]");

@@ -295,7 +295,7 @@ fn devices(w: Ws) -> Value {
                     crate::devices::Conn::Lost => "lost",
                 };
                 let transfers: Vec<Value> = r
-                    .map(|r| r.transfers.iter().filter(|t| !t.finished || t.error.is_some()).map(|t| json!({ "what": t.what, "up": t.up, "done": t.done, "total": t.total, "finished": t.finished, "error": t.error })).collect())
+                    .map(|r| r.transfers.iter().filter(|t| !t.editing && (!t.finished || t.error.is_some())).map(|t| json!({ "what": t.what, "up": t.up, "done": t.done, "total": t.total, "finished": t.finished, "error": t.error })).collect())
                     .unwrap_or_default();
                 let mut out = json!({
                     "name": d.name,
@@ -401,7 +401,7 @@ fn settings(w: Ws) -> Value {
                     let value = match d.kind {
                         PrefKind::Switch(_) => json!(p.switch(d.key)),
                         PrefKind::Number { .. } => json!(p.number(d.key)),
-                        PrefKind::Choice { .. } | PrefKind::Theme | PrefKind::Folder { .. } | PrefKind::Path { .. } => json!(p.choice(d.key)),
+                        PrefKind::Choice { .. } | PrefKind::Theme | PrefKind::Folder { .. } | PrefKind::Path { .. } | PrefKind::Command { .. } => json!(p.choice(d.key)),
                     };
                     let mut o = json!({ "key": d.key, "label": d.label, "page": format!("{:?}", d.page).to_ascii_lowercase(), "value": value });
                     if crate::mcp::gate::blocked_pref(d.key) {

@@ -57,3 +57,23 @@
 
 - [x] 8.1 Cập nhật mục **Terminal** trong `CONTEXT.md`: mỗi Device một shell riêng của Terminal (nạp rc, stdin đóng, không PTY, sống tới khi đóng Log Space, khởi động lại giữ thư mục), Stop, Tab ở dòng `!`, Terminal Command không vào shell riêng; sửa câu _Avoid_ của **Device Shell** cho rõ khác biệt
 - [x] 8.2 Cập nhật doc comment đầu `terminal.rs` và `/help` (job nền và chương trình toàn màn hình: dùng Device Shell)
+
+## 9. Bản PTY (Decision 10)
+
+- [x] 9.1 Spike giao thức PTY trên bash, zsh có oh-my-zsh, dash (máy local): dấu `P`, echo, input khi chạy, ⌃C cả `sleep` lẫn vòng `while`
+- [x] 9.2 `SshRemote::pipe` mở `open_shell(200, 50, Some(LAUNCH))`; xoá `Session::open_pipe` và `PipeOutput`
+- [x] 9.3 `term_shell`: khối khởi tạo (pager, PS1 là dấu `P`, `__lnse_<n>`, bỏ `</dev/null` và dấu `X`); `Reader` một luồng (bỏ echo, `\r`, chờ `E` rồi `P`); dòng quá 4000 byte chạy riêng
+- [x] 9.4 Stop gửi `\x03`; có `P` mà thiếu `E` thì gửi `__lnse_<n>`; 2 giây chưa có `P` thì giết shell; xoá `stop_command`
+- [x] 9.5 `term_shell::input` và Terminal: Enter khi một dòng `!` đang chạy gửi dòng vào shell, không vào lịch sử ↑↓, không tự in lại; placeholder của ô nhập nói điều đó
+- [x] 9.6 Fake shell nói giao thức PTY (echo, dấu `P`, ⌃C, `read`, chương trình bỏ qua ⌃C); unit test `real_shells_speak_the_protocol` chạy qua PTY
+- [x] 9.7 Sửa `tests/terminal_shell.rs` theo spec mới (lệnh hỏi lại, input không vào lịch sử, Stop vòng lặp giữ shell, Stop chương trình bỏ qua ⌃C mở lại shell); chạy `terminal_shell`, `terminal`, `terminal_ask_stop`, `commands`
+- [x] 9.8 Cập nhật `CONTEXT.md`, doc comment `term_shell.rs`/`terminal.rs` và `/help`
+
+## 10. Ô nhập nhiều dòng (Decision 11)
+
+- [x] 10.1 Ô nhập `multiline` (Enter gửi, Shift+Enter xuống dòng), tối đa 8 dòng; danh sách `/` và Tab mở trên ô theo số dòng
+- [x] 10.2 ↑↓ là lịch sử chỉ khi ô một dòng hoặc danh sách đang mở; khối nhiều dòng vào lịch sử nguyên khối
+- [x] 10.3 Khối `!` nhiều dòng chạy nguyên khối trong shell riêng; `Reader` bỏ echo của mọi dòng đã gửi; giới hạn độ dài theo từng dòng; unit test với shell thật
+- [x] 10.4 Dòng `/` nhiều dòng bị từ chối kèm lý do; input nhiều dòng cho lệnh đang chạy gửi từng dòng
+- [x] 10.5 Test giao diện (Shift+Enter, chạy khối, `/` nhiều dòng, lịch sử) và cập nhật `CONTEXT.md`, doc comment, `/help`
+

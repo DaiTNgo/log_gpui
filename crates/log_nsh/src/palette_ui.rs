@@ -186,6 +186,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "fullRead", label: "Full Read Limit", page: "Live & remote" },
     Setting { key: "globFiles", label: "Files per Live Glob", page: "Live & remote" },
     Setting { key: "globScan", label: "Look for new files every", page: "Live & remote" },
+    Setting { key: "filesFollow", label: "Follow from Files", page: "Live & remote" },
+    Setting { key: "xferAtOnce", label: "Files copied at once", page: "Live & remote" },
     Setting { key: "warmBudget", label: "Warm Tab Budget", page: "Memory" },
     Setting { key: "indexCache", label: "Index Cache", page: "Memory" },
     Setting { key: "indexCacheLimit", label: "Index Cache Limit", page: "Memory" },

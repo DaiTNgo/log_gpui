@@ -186,6 +186,11 @@ fn vars_arg(text: &str) -> Result<Vec<(String, String)>, String> {
 /// first, and its tab (if open) follows the new name. An agent cannot
 /// change "Agents may use this Device" (`agent`: who asks).
 pub(crate) fn save_device(w: Ws, old_name: &str, d: &Device, agent: bool) -> Result<(), String> {
+    save_device_from(w, old_name, d, agent, None)
+}
+
+/// [`save_device`] for a Device made by Duplicate: `from` is the Device it copies (see `Store::put_from`).
+pub(crate) fn save_device_from(w: Ws, old_name: &str, d: &Device, agent: bool, from: Option<&str>) -> Result<(), String> {
     let old = w.dev.get(old_name);
     if agent {
         crate::mcp::gate::device_change_allowed(old.as_ref(), d)?;
@@ -195,7 +200,7 @@ pub(crate) fn save_device(w: Ws, old_name: &str, d: &Device, agent: bool) -> Res
         super::disconnect(w, old_name);
     }
     let mut store = Store::load();
-    store.put(old_name, d)?;
+    store.put_from(old_name, d, from)?;
     crate::commands::android::device_saved(d.kind);
     w.dev.reload();
     if renamed {

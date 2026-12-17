@@ -29,6 +29,32 @@ Tab Traces SHALL có ba cột từ trái sang phải: danh sách trace, waterfal
 - **WHEN** tab Traces đang mở, một trace và một span của nó đang được chọn
 - **THEN** danh sách trace, waterfall và chi tiết span hiện cạnh nhau
 
+### Requirement: Thanh kéo của tab Traces
+Tab Traces SHALL có ba thanh kéo: giữa danh sách trace và waterfall, ở mép trái chi tiết span, và giữa cột tên span và phần thanh thời gian của waterfall. Khi kéo, chỉ một đường dẫn kèm số px đi theo con trỏ; độ rộng SHALL đổi một lần, khi buông chuột, và Esc SHALL bỏ lần kéo đó. Double click lên thanh kéo SHALL trả phần đó về độ rộng mặc định (danh sách 300, chi tiết 320, tên span 240). Độ rộng SHALL được nhớ cho cả app trong `otel_tab.tsv`. Không phần nào hẹp hơn mức tối thiểu của nó (danh sách 200, chi tiết 240, tên span 120, phần thanh 120), và waterfall SHALL luôn giữ ít nhất 240: khi không đủ chỗ, danh sách co về mức tối thiểu trước, rồi chi tiết span đè lên mép phải của waterfall thay vì đẩy nó đi.
+
+#### Scenario: Kéo danh sách trace
+- **WHEN** người dùng kéo thanh giữa danh sách trace và waterfall sang phải 100 px rồi buông
+- **THEN** danh sách rộng 400 px và `otel_tab.tsv` ghi `list 400`
+
+#### Scenario: Kéo không lấn waterfall
+- **WHEN** người dùng kéo mép trái chi tiết span sang trái thật xa
+- **THEN** chi tiết span dừng ở chỗ waterfall còn đúng 240 px
+
+#### Scenario: Tab hẹp
+- **WHEN** nhóm OpenTelemetry ở một cột rộng 440 px (hẹp nhất của nhóm) và một span đang được chọn
+- **THEN** danh sách trace rộng 200 px, waterfall 240 px, và chi tiết span nằm đè lên mép phải của waterfall
+
+### Requirement: Nội dung vừa với độ rộng
+Danh sách trace hẹp hơn 300 px SHALL chỉ hiện cột Root span và Duration (span lỗi vẫn có chấm đỏ trước tên); từ 300 px trở lên SHALL hiện thêm Spans và Errors. Thang thời gian của waterfall SHALL có từ một đến bốn khoảng, mỗi nhãn có ít nhất 100 px, và không nhãn nào ra ngoài phần thanh. Tên span dài SHALL bị cắt trong cột tên, không đè lên thanh.
+
+#### Scenario: Danh sách hẹp
+- **WHEN** danh sách trace được kéo về 200 px
+- **THEN** mỗi hàng hiện tên root span và duration, không hiện số span và số lỗi, và tên không bị duration đè lên
+
+#### Scenario: Thang thời gian hẹp
+- **WHEN** phần thanh của waterfall rộng 250 px
+- **THEN** thang có ba nhãn: 0, giữa, và tổng thời gian ở cuối phần thanh
+
 ### Requirement: Danh sách trace
 Mỗi dòng của danh sách trace SHALL có: tên root span (hoặc "(thiếu span gốc)"), service của root, thời điểm bắt đầu, duration, số span và số span lỗi. Trace có span lỗi SHALL có dấu lỗi. Danh sách SHALL sắp mặc định theo thời điểm bắt đầu và SHALL sắp được theo duration hoặc số lỗi khi bấm tiêu đề cột. Ô lọc SHALL lọc theo trace id, tên span, service, hoặc theo điều kiện "chỉ trace có lỗi". Phím `j`/`k` SHALL chuyển dòng chọn khi danh sách đang có focus, và `Enter` SHALL mở trace đó trong waterfall.
 

@@ -351,7 +351,7 @@ fn run_done(w: Ws, s: &Result<Started, String>) -> Option<Result<Value, String>>
             }
         }
         Wait::Transfer { device, from } => {
-            let ts: Vec<crate::devices::Transfer> = w.dev.rt.with(|m| m.get(device).map(|r| r.transfers.iter().filter(|t| t.id >= *from).cloned().collect())).unwrap_or_default();
+            let ts: Vec<crate::devices::Transfer> = w.dev.rt.with(|m| m.get(device).map(|r| r.transfers.iter().filter(|t| t.id >= *from && !t.editing).cloned().collect())).unwrap_or_default();
             if ts.is_empty() || ts.iter().any(|t| !t.finished) {
                 return None;
             }

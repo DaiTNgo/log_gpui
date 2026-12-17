@@ -91,11 +91,14 @@ fn adb_devices_in_the_dock() {
     app.press("id:set-revert").unwrap();
     settle(&mut app, 150);
 
-    // ---- Add Device offers ADB: picked, the form asks for a serial.
+    // ---- Add Device offers ADB: the dialog opens over the Settings still shown, ADB is picked inside it, the form asks for a serial.
+    assert!(!shows(&app, "id:add-dialog-add"));
     app.press("id:open-files").unwrap();
-    until(&mut app, "the new Device's form", |a| shows(a, "id:set-kind-adb"));
-    app.press("id:set-kind-adb").unwrap();
-    until(&mut app, "the ADB form", |a| shows(a, "id:set-adb-serial") && shows(a, "id:set-adb-found"));
+    until(&mut app, "the Add Device dialog", |a| shows(a, "id:add-dialog-add"));
+    app.press("id:add-dialog >> id:set-kind-adb").unwrap();
+    until(&mut app, "the ADB form in the dialog", |a| shows(a, "id:add-dialog-add") && shows(a, "id:set-adb-serial") && shows(a, "id:set-adb-found"));
+    app.press("id:add-dialog-cancel").unwrap();
+    until(&mut app, "the dialog closed", |a| !shows(a, "id:add-dialog-add"));
 
     // ---- Asking "Allow USB debugging": the words, then connected with no press once allowed.
     app.press("id:dev-pixel").unwrap();

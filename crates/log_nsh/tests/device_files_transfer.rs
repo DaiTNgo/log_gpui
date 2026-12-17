@@ -1,8 +1,9 @@
 //! Device Files moving files (openspec files-panel-sftp-parity, B): the
-//! Transfer queue (4 at once, the others Waiting), Cancel, uploading and
+//! Transfer queue (Files copied at once, here 3; the others Waiting),
+//! Cancel and ×, uploading and
 //! downloading whole folders, a name taken asked about (Overwrite, Skip,
-//! Keep both), recursive Delete with its count, a file that will not go,
-//! and Permissions…. Headless (`nsh-testing`), over a `FakeRemote`.
+//! Keep both), recursive Delete with its count, a file that will not go.
+//! Headless (`nsh-testing`), over a `FakeRemote`.
 //! Its own test binary: the config folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
@@ -77,6 +78,8 @@ fn device_files_transfer() {
         std::env::set_var("LOG_NSH_DOWNLOAD_DIR", root.join("downloads"));
     }
     seed(&root);
+    // Files copied at once: 3, not the 4 of a new install.
+    std::fs::write(root.join("cfg/settings.tsv"), "xferAtOnce\t3\n").unwrap();
     std::fs::create_dir_all(root.join("downloads")).unwrap();
     let fake = FakeRemote::new();
     fake.put("/srv/app/config.yaml", "old: 1\n");
@@ -103,7 +106,7 @@ fn device_files_transfer() {
     until(&mut app, "connected", |a| has(a, "Connected · 38 ms"));
     until(&mut app, "listed", |a| shows(a, "id:dev-file-config.yaml"));
 
-    // ---- Six files dropped: four copy at once, two wait; a Cancel drops one that waits.
+    // ---- Six files dropped: three copy at once (the setting), three wait; a Cancel drops one that waits.
     let local = root.join("local");
     std::fs::create_dir_all(&local).unwrap();
     let mut uris = Vec::new();
@@ -115,14 +118,24 @@ fn device_files_transfer() {
     fake.set_upload_ms(1500);
     app.drop_files("id:dev-drop-target", uris).unwrap();
     app.press("id:dev-panel-transfers").unwrap();
-    until(&mut app, "two waiting", |a| count(a, "Waiting") == 2);
+    until(&mut app, "three waiting", |a| count(a, "Waiting") == 3);
     // The sixth row is the last added: cancel it while it waits.
     let ids: Vec<String> = (1..200).map(|i| format!("id:dev-x-cancel-{i}")).filter(|s| shows(&app, s)).collect();
     assert_eq!(ids.len(), 6, "every running or waiting row has Cancel: {ids:?}");
     app.press(ids.last().unwrap()).unwrap();
     until(&mut app, "cancelled", |a| has(a, "Cancelled"));
-    until(&mut app, "the others done", |a| count(a, "Uploaded") == 5);
-    assert!(fake.has("/srv/app/f5.bin") && !fake.has("/srv/app/f6.bin"), "the cancelled one never went");
+    // × on a waiting row: cancelled, and the row goes.
+    let waiting: Vec<String> = (1..200).map(|i| format!("id:dev-x-close-{i}")).filter(|s| shows(&app, s)).collect();
+    assert_eq!(waiting.len(), 6, "every row has ×: {waiting:?}");
+    let fifth = waiting[4].clone();
+    app.press(&fifth).unwrap();
+    until(&mut app, "the row went", |a| !shows(a, &fifth));
+    until(&mut app, "the others done", |a| count(a, "Uploaded") == 4);
+    assert!(fake.has("/srv/app/f4.bin") && !fake.has("/srv/app/f5.bin") && !fake.has("/srv/app/f6.bin"), "the cancelled ones never went");
+    // × on a finished row: only that row goes.
+    let first = waiting[0].clone();
+    app.press(&first).unwrap();
+    until(&mut app, "a done row went", |a| count(a, "Uploaded") == 3);
     app.press("id:dev-xclear").unwrap();
     fake.set_upload_ms(50);
     app.press("id:dev-panel-files").unwrap();
@@ -146,23 +159,32 @@ fn device_files_transfer() {
     app.drop_files("id:dev-drop-target", vec![uri(&cfg)]).unwrap();
     until(&mut app, "asked", |a| shows(a, "id:dev-clash"));
     assert!(has(&app, "config.yaml already exists in /srv/app/"), "{:?}", texts(&app));
+    // The dialog floats over Files and says the size and time of both copies.
+    assert!(shows(&app, "id:dev-dialog") && shows(&app, "id:dev-clash-there") && shows(&app, "id:dev-clash-new"), "{:?}", texts(&app));
+    assert!(texts(&app).iter().filter(|t| t.starts_with("7 B")).count() >= 2, "both 7 bytes: {:?}", texts(&app));
     app.press("id:dev-clash-both").unwrap();
     until(&mut app, "kept both", |_| fake.has("/srv/app/config (1).yaml"));
     assert_eq!(fake.content("/srv/app/config.yaml").as_deref(), Some("old: 1\n"));
     app.drop_files("id:dev-drop-target", vec![uri(&cfg)]).unwrap();
     until(&mut app, "asked again", |a| shows(a, "id:dev-clash"));
-    app.press("id:dev-clash-skip").unwrap();
+    // Esc is its Cancel (Skip); Enter its main button (Keep both); Overwrite takes a click.
+    app.press_key("escape").unwrap();
     settle(&mut app, 300);
     assert!(!shows(&app, "id:dev-clash") && !fake.has("/srv/app/config (2).yaml"), "skipped");
     app.drop_files("id:dev-drop-target", vec![uri(&cfg)]).unwrap();
     until(&mut app, "asked a third time", |a| shows(a, "id:dev-clash"));
+    app.press_key("enter").unwrap();
+    until(&mut app, "kept both again", |_| fake.has("/srv/app/config (2).yaml"));
+    assert_eq!(fake.content("/srv/app/config.yaml").as_deref(), Some("old: 1\n"));
+    app.drop_files("id:dev-drop-target", vec![uri(&cfg)]).unwrap();
+    until(&mut app, "asked a fourth time", |a| shows(a, "id:dev-clash"));
     app.press("id:dev-clash-over").unwrap();
     until(&mut app, "overwritten", |_| fake.content("/srv/app/config.yaml").as_deref() == Some("new: 2\n"));
 
     // ---- A folder downloads whole, its tree kept, under a name free in the Download folder.
     std::fs::create_dir_all(root.join("downloads/logs")).unwrap();
-    until(&mut app, "logs listed", |a| shows(a, "id:dev-tick-logs"));
-    app.press("id:dev-tick-logs").unwrap();
+    until(&mut app, "logs listed", |a| shows(a, "id:dev-file-logs"));
+    app.press("id:dev-file-logs").unwrap();
     app.press("id:dev-download").unwrap();
     until(&mut app, "folder downloaded", |_| root.join("downloads/logs (1)/deep/two.log").exists());
     assert_eq!(std::fs::read_to_string(root.join("downloads/logs (1)/one.log")).unwrap(), "1\n");
@@ -187,29 +209,6 @@ fn device_files_transfer() {
     until(&mut app, "reported", |a| has_part(a, "1 item not deleted: Permission denied"));
     assert!(fake.has("/srv/app/stuck/keep.log"));
 
-    // ---- Permissions…: Group › Write on app.log, 644 → 664.
-    app.press("id:dev-more-app.log").unwrap();
-    settle(&mut app, 150);
-    app.press("id:dev-m-perms").unwrap();
-    until(&mut app, "perms box", |a| shows(a, "id:dev-perms"));
-    app.press("id:dev-perm-group-write").unwrap();
-    until(&mut app, "octal follows", |a| has(a, "-rw-rw-r--"));
-    app.press("id:dev-perm-apply").unwrap();
-    until(&mut app, "set", |_| fake.perm_of("/srv/app/app.log") == 0o664);
-
-    // ---- Permissions… on a folder, everything inside too: the same mode on each.
-    until(&mut app, "logs listed", |a| shows(a, "id:dev-more-logs"));
-    app.press("id:dev-more-logs").unwrap();
-    settle(&mut app, 150);
-    app.press("id:dev-m-perms").unwrap();
-    until(&mut app, "perms box", |a| shows(a, "id:dev-perm-deep"));
-    app.press("id:dev-perm-others-execute").unwrap();
-    app.press("id:dev-perm-deep").unwrap();
-    app.press("id:dev-perm-apply").unwrap();
-    until(&mut app, "set inside", |_| fake.perm_of("/srv/app/logs/deep/two.log") == 0o754);
-    assert_eq!(fake.perm_of("/srv/app/logs/"), 0o754);
-    assert_eq!(fake.perm_of("/srv/app/logs/deep/"), 0o754);
-
     // ---- Two names taken, Apply to all: one answer for both.
     let (c1, c2) = (local.join("app.log"), local.join("config.yaml"));
     std::fs::write(&c1, "new app\n").unwrap();
@@ -233,6 +232,32 @@ fn device_files_transfer() {
     settle(&mut app, 300);
     assert_eq!(fake.content("/srv/app/conf/a.yaml").as_deref(), Some("a"), "skipped");
 
+    // ---- A file of a folder fails: the row says so; Retry copies only that file again, in the same row.
+    let again = local.join("again");
+    std::fs::create_dir_all(&again).unwrap();
+    for i in 1..=6 {
+        std::fs::write(again.join(format!("r{i}.bin")), vec![3u8; 40]).unwrap();
+    }
+    fake.set_upload_ms(600);
+    app.press("id:dev-panel-files").unwrap();
+    app.drop_files("id:dev-drop-target", vec![uri(&again)]).unwrap();
+    app.press("id:dev-panel-transfers").unwrap();
+    until(&mut app, "the folder runs", |a| has_part(a, "/6 files"));
+    // The sixth waits its turn: gone from this computer, it cannot go.
+    std::fs::remove_file(again.join("r6.bin")).unwrap();
+    until(&mut app, "failed", |a| has_part(a, "Failed: 1 of 6 files failed"));
+    assert!(!fake.has("/srv/app/again/r6.bin"));
+    std::fs::write(again.join("r6.bin"), vec![3u8; 40]).unwrap();
+    std::fs::write(again.join("r1.bin"), b"changed").unwrap();
+    fake.set_upload_ms(50);
+    let retry = (1..400).map(|i| format!("id:dev-x-retry-{i}")).find(|s| shows(&app, s)).expect("the failed row has Retry");
+    app.press(&retry).unwrap();
+    until(&mut app, "retried in the same row", |a| has_part(a, "Uploaded · 6/6 files") && !shows(a, &retry));
+    assert!(fake.has("/srv/app/again/r6.bin"), "the file that failed went");
+    assert_eq!(fake.content("/srv/app/again/r1.bin").map(|c| c.len()), Some(40), "the files copied before are not copied again");
+    app.press("id:dev-xclear").unwrap();
+    app.press("id:dev-panel-files").unwrap();
+
     // ---- Cancel a folder midway: what was copied stays, the rest never goes.
     let big = local.join("big");
     std::fs::create_dir_all(&big).unwrap();
@@ -242,13 +267,14 @@ fn device_files_transfer() {
     fake.set_upload_ms(800);
     app.drop_files("id:dev-drop-target", vec![uri(&big)]).unwrap();
     app.press("id:dev-panel-transfers").unwrap();
-    until(&mut app, "some copied", |a| has_part(a, "4/8 files"));
+    // Three at a time: the first three are copied, the next three run.
+    until(&mut app, "some copied", |a| has_part(a, "3/8 files"));
     let id = (1..400).map(|i| format!("id:dev-x-cancel-{i}")).find(|s| shows(&app, s)).expect("the folder's row has Cancel");
     app.press(&id).unwrap();
     until(&mut app, "folder cancelled", |a| has_part(a, "Cancelled · "));
     settle(&mut app, 1200);
     let sent = (1..=8).filter(|i| fake.has(&format!("/srv/app/big/p{i}.bin"))).count();
-    assert!((4..8).contains(&sent), "{sent} of 8 sent");
+    assert!((3..8).contains(&sent), "{sent} of 8 sent");
 
     let _ = std::fs::remove_dir_all(&root);
 }

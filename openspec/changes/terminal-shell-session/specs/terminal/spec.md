@@ -3,7 +3,9 @@
 ### Requirement: Mỗi Device một shell riêng của Terminal
 Dòng `!` đầu tiên chạy trên một Device trong Terminal của một Live Log Space SHALL mở một shell riêng của Terminal trên Device đó. Mọi dòng `!` sau trên Device đó, trong Terminal đó, SHALL chạy trong chính shell ấy. Vì vậy thư mục hiện tại, biến môi trường, `export`, `source`, alias, function và tuỳ chọn của shell SHALL còn ở các lệnh sau như trong một shell đang mở. Mỗi Device của một Log Space nhiều Device SHALL có shell riêng của nó.
 
-Shell riêng SHALL nạp file rc của user như một shell đăng nhập interactive. Những gì shell in ra lúc khởi động SHALL NOT hiện trong console. Dòng gõ trong Terminal SHALL NOT được ghi vào file history trên Device. Mỗi lệnh SHALL chạy với stdin đóng.
+Shell riêng SHALL nạp file rc của user như một shell đăng nhập interactive. Những gì shell in ra lúc khởi động SHALL NOT hiện trong console. Dòng gõ trong Terminal SHALL NOT được ghi vào file history trên Device. Shell riêng SHALL chạy trên một pseudo-terminal (PTY) như Device Shell, nên lệnh thấy stdin và stdout là terminal (màu, `[ -t 1 ]`, chương trình hỏi lại). Pager của shell riêng SHALL là `cat` (`PAGER`, `GIT_PAGER`, `SYSTEMD_PAGER`, `MANPAGER`), để lệnh như `git log` không dừng chờ phím.
+
+Trong khi một dòng `!` đang chạy trong shell riêng, dòng gõ vào ô nhập rồi Enter SHALL được gửi cho lệnh đó làm input (kèm xuống dòng), SHALL NOT chạy như lệnh mới, và SHALL NOT vào lịch sử ↑↓. Console SHALL chỉ hiện những gì terminal của Device in lại: dòng trả lời thường được in lại, còn mật khẩu (khi chương trình tắt echo, như `sudo`) SHALL NOT hiện. Output của lệnh SHALL NOT tách stdout và stderr.
 
 Shell riêng SHALL sống cho tới khi Log Space bị đóng hoặc app thoát, và hệ thống SHALL NOT ghi state của nó ra file. Khi shell riêng đã chết (mất kết nối, lệnh `exit`, bị giết khi Stop), dòng `!` kế tiếp trên Device đó SHALL mở shell mới ở thư mục cuối cùng của shell cũ, và console SHALL ghi "Shell restarted on `<device>`; variables and aliases were lost" trước output của lệnh. Khi thư mục đó không còn, shell mới SHALL bắt đầu ở thư mục đăng nhập và dòng ghi SHALL nói thêm điều đó. Hệ thống SHALL NOT chạy lại lệnh nào khi mở shell mới.
 
@@ -29,9 +31,21 @@ Terminal Command (kể cả bước shell trong script của nó) SHALL NOT ch�
 - **WHEN** `~/.bashrc` của user trên "prod-2" định nghĩa `alias logs='cd /srv/api/logs'` và người dùng chạy `!logs` rồi `!pwd`
 - **THEN** console ghi `/srv/api/logs`
 
-#### Scenario: Lệnh đọc stdin
-- **WHEN** người dùng chạy `!cat` rồi `!echo ok`
-- **THEN** `!cat` kết thúc ngay, và `!echo ok` ghi `ok`
+#### Scenario: Lệnh hỏi lại
+- **WHEN** người dùng chạy `!read -r x; echo "got:$x"`, rồi gõ `hello` và Enter trong lúc lệnh đang chạy
+- **THEN** console ghi `hello` rồi `got:hello`, lệnh kết thúc, và `hello` không có trong lịch sử ↑↓
+
+#### Scenario: Mật khẩu sudo
+- **WHEN** người dùng chạy `!sudo systemctl restart api`, `sudo` hỏi mật khẩu, và người dùng gõ mật khẩu rồi Enter
+- **THEN** console ghi câu hỏi của `sudo` nhưng không ghi mật khẩu, và mật khẩu không có trong lịch sử ↑↓
+
+#### Scenario: Lệnh thấy terminal
+- **WHEN** người dùng chạy `![ -t 1 ] && echo tty`
+- **THEN** console ghi `tty`
+
+#### Scenario: Pager
+- **WHEN** người dùng chạy `!git log -3` trong một repo trên Device
+- **THEN** console ghi ba commit và lệnh kết thúc mà không chờ phím
 
 #### Scenario: Hai Device trong một Log Space
 - **WHEN** Log Space theo dõi "prod-1" và "prod-2", người dùng chạy `!cd /srv` trên "prod-1", rồi chọn một dòng của "prod-2" và chạy `!pwd`
@@ -66,14 +80,18 @@ Terminal Command (kể cả bước shell trong script của nó) SHALL NOT ch�
 - **THEN** dòng kết quả báo lệnh thất bại, và shell riêng ở `/var/log`
 
 ### Requirement: Stop trong shell riêng
-Stop (nút Stop hoặc ⌃C) khi một dòng `!` đang chạy trong shell riêng SHALL ngắt các tiến trình con của shell. Khi lệnh dừng trong 2 giây, shell riêng SHALL còn nguyên cùng state của nó. Khi lệnh chưa dừng sau 2 giây, hệ thống SHALL giết shell riêng, prompt SHALL trở lại ngay, và dòng `!` kế tiếp SHALL mở shell mới như khi shell đã chết. Output về sau khi Stop SHALL NOT vào console.
+Stop (nút Stop hoặc ⌃C) khi một dòng `!` đang chạy trong shell riêng SHALL gửi ⌃C qua terminal của shell, như khi nhấn ⌃C trong Device Shell. Khi shell trở về chờ lệnh trong 2 giây, shell riêng SHALL còn nguyên cùng state của nó. Khi shell chưa trở về sau 2 giây (chương trình bỏ qua ⌃C), hệ thống SHALL giết shell riêng, prompt SHALL trở lại ngay, và dòng `!` kế tiếp SHALL mở shell mới như khi shell đã chết. Output về sau khi Stop SHALL NOT vào console.
 
 #### Scenario: Stop một chương trình
 - **WHEN** shell riêng có `LEVEL=debug`, người dùng chạy `!tail -f /var/log/syslog` rồi nhấn Stop, rồi chạy `!echo $LEVEL`
 - **THEN** `tail` dừng, và `!echo $LEVEL` ghi `debug` mà không có dòng báo khởi động lại
 
 #### Scenario: Stop một vòng lặp trong shell
-- **WHEN** người dùng chạy `!while true; do :; done` rồi nhấn Stop
+- **WHEN** shell riêng có `LEVEL=debug`, người dùng chạy `!while true; do :; done` rồi nhấn Stop, rồi chạy `!echo $LEVEL`
+- **THEN** vòng lặp dừng, và `!echo $LEVEL` ghi `debug` mà không có dòng báo khởi động lại
+
+#### Scenario: Stop một chương trình bỏ qua ⌃C
+- **WHEN** người dùng chạy `!trap '' INT; sleep 600` rồi nhấn Stop
 - **THEN** sau tối đa khoảng 2 giây prompt trở lại, và lệnh `!` kế tiếp có dòng "Shell restarted on prod-2; variables and aliases were lost"
 
 ### Requirement: Tab hoàn thành dòng shell
@@ -110,6 +128,29 @@ Một kết quả: hệ thống SHALL thay từ cuối bằng kết quả, kèm 
 #### Scenario: Dòng lệnh `/` không đổi
 - **WHEN** người dùng gõ `/res` rồi nhấn Tab
 - **THEN** Tab hoàn thành tên Terminal Command như trước, không hỏi Device
+
+### Requirement: Ô nhập nhiều dòng
+Ô nhập của Terminal SHALL nhận nhiều dòng. Enter SHALL gửi cả nội dung ô nhập; Shift+Enter SHALL xuống dòng trong ô mà không gửi. Ô nhập SHALL cao theo số dòng, tối đa 8 dòng, rồi cuộn.
+
+Dòng `!` nhiều dòng SHALL chạy nguyên khối trong shell riêng như một script gõ vào shell (vòng `for`, `if`, heredoc), và console SHALL ghi lại cả khối như người dùng đã gõ. Dòng `/` (Terminal Command) SHALL chỉ có một dòng; khối `/` nhiều dòng SHALL NOT chạy, và console SHALL ghi lý do. Khi một dòng `!` đang chạy, nội dung nhiều dòng gửi cho lệnh SHALL được gửi từng dòng theo thứ tự.
+
+Khi ô nhập chỉ có một dòng, ↑↓ SHALL đi qua lịch sử như trước. Khi ô nhập có nhiều dòng, ↑↓ SHALL di chuyển con trỏ trong ô, trừ khi danh sách `/` hoặc danh sách gợi ý Tab đang mở. Một khối nhiều dòng đã chạy SHALL vào lịch sử ↑↓ nguyên khối.
+
+#### Scenario: Shift+Enter xuống dòng
+- **WHEN** người dùng gõ `!for f in *.log; do`, nhấn Shift+Enter, gõ `  wc -l "$f"`, nhấn Shift+Enter, gõ `done`
+- **THEN** ô nhập có ba dòng và chưa lệnh nào chạy
+
+#### Scenario: Chạy khối nhiều dòng
+- **WHEN** ô nhập có ba dòng ở trên và người dùng nhấn Enter
+- **THEN** cả khối chạy một lần trong shell riêng, console ghi cả ba dòng đã gõ rồi output của vòng lặp
+
+#### Scenario: Terminal Command nhiều dòng
+- **WHEN** ô nhập có `/restart` rồi một dòng thứ hai và người dùng nhấn Enter
+- **THEN** không lệnh nào chạy, và console ghi rằng Terminal Command chỉ có một dòng
+
+#### Scenario: Lịch sử giữ nguyên khối
+- **WHEN** người dùng đã chạy khối ba dòng, ô nhập trống, và người dùng nhấn ↑
+- **THEN** ô nhập có lại cả ba dòng
 
 ## MODIFIED Requirements
 

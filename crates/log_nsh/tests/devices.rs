@@ -189,6 +189,9 @@ fn devices_dock_and_device_tab() {
     // ---- At the top folder, "Up one folder" stays (off): the path field does not move (ticket 23, row 8).
     let (path, list) = (bounds(&app, "dev-path"), bounds(&app, "dev-drop-target"));
     assert!(shows(&app, "id:dev-selection"), "the selection bar is there with nothing ticked (ticket 23, row 6)");
+    // The path is a breadcrumb: a click makes it a field.
+    app.press("id:dev-path").unwrap();
+    settle(&mut app, 200);
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/").unwrap();
     app.submit("id:dev-path").unwrap();
@@ -197,10 +200,15 @@ fn devices_dock_and_device_tab() {
 
     // ---- Glob guidance only while a glob is typed; it picks what matches. The list does not move (ticket 23, row 9).
     assert!(!shows(&app, "id:dev-glob-hint"));
+    app.press("id:dev-path").unwrap();
+    settle(&mut app, 200);
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/var/log/api/*.log").unwrap();
     settle(&mut app, 300);
     assert!(shows(&app, "id:dev-glob-hint"), "{:?}", texts(&app));
+    // Another folder's glob: Enter goes there.
+    app.submit("id:dev-path").unwrap();
+    settle(&mut app, 300);
     assert_eq!(bounds(&app, "dev-drop-target"), list, "the list does not move for the glob's line");
     until(&mut app, "glob picks", |a| has(a, "*.log in /var/log/api/ — 2 files now"));
 
@@ -227,14 +235,19 @@ fn devices_dock_and_device_tab() {
     app.press("id:dev-panel-files").unwrap();
     until(&mut app, "listed after upload", |a| has(a, "build.tar.gz"));
 
-    // ---- Tick then Follow: opens the files as a Live Log Space.
+    // ---- Select, then Follow: opens the files as a Live Log Space.
+    app.press("id:dev-path").unwrap();
+    settle(&mut app, 200);
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/var/log/api/").unwrap();
+    app.submit("id:dev-path").unwrap();
     settle(&mut app, 300);
     app.press("id:dev-file-app.log").unwrap();
+    app.hold_keys("mod", true).unwrap();
     app.press("id:dev-file-worker.log").unwrap();
+    app.hold_keys("mod", false).unwrap();
     settle(&mut app, 150);
-    assert!(has(&app, "2 to read: app.log, worker.log"), "{:?}", texts(&app));
+    assert!(has(&app, "2 selected: app.log, worker.log"), "{:?}", texts(&app));
     assert_eq!(bounds(&app, "dev-drop-target"), list, "the list does not shrink once something is ticked");
     app.press("id:dev-follow").unwrap();
     until(&mut app, "log space", |a| has(a, "3 lines"));

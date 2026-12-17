@@ -23,6 +23,11 @@ const STAT_MANY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The first line the shell prints is its process id, then it becomes the login shell.
 const PID_MARK: &str = "__LOG_NSH_PID=";
+/// The size of the Terminal's own shell's pseudo-terminal: wide, so a
+/// command's lines are not cut at 80 columns (the console wraps them).
+const PIPE_COLS: u32 = 200;
+const PIPE_ROWS: u32 = 50;
+
 const SHELL_COMMAND: &str = "echo __LOG_NSH_PID=$$; exec \"${SHELL:-/bin/sh}\" -l";
 
 /// Drops the pid line from the start of a shell's output and keeps the pid.
@@ -433,19 +438,13 @@ impl Remote for SshRemote {
     }
 
     fn pipe(&self, d: &Device, command: &str) -> Result<Pipe, String> {
-        use log_core::remote::ExecEvent;
         let s = self.session(d).map_err(|e| format!("{} is not connected: {e}", d.name))?;
-        let (mut out, input) = self.hub.handle().block_on(s.open_pipe(command))?;
+        let (mut out, input) = self.hub.handle().block_on(s.open_shell(PIPE_COLS, PIPE_ROWS, Some(command)))?;
         let (otx, orx) = mpsc::unbounded_channel();
         let (itx, mut irx) = mpsc::unbounded_channel::<ShellIn>();
         self.hub.spawn(async move {
-            while let Some(ev) = out.next().await {
-                let sent = match ev {
-                    ExecEvent::Stdout(b) => otx.send(ExecOut::Stdout(b)),
-                    ExecEvent::Stderr(b) => otx.send(ExecOut::Stderr(b)),
-                    ExecEvent::Exited(_) => break,
-                };
-                if sent.is_err() {
+            while let Some(b) = out.next().await {
+                if otx.send(ExecOut::Stdout(b)).is_err() {
                     break;
                 }
             }
@@ -458,7 +457,9 @@ impl Remote for SshRemote {
                             break;
                         }
                     }
-                    ShellIn::Resize(..) => {}
+                    ShellIn::Resize(c, r) => {
+                        let _ = input.resize(c, r).await;
+                    }
                     ShellIn::Close => {
                         input.close().await;
                         break;

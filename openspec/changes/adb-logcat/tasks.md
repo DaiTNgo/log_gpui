@@ -61,3 +61,22 @@
 - [ ] 8.3 Emulator next to a running Android Studio: the app uses its server, Android Studio keeps its devices; `adb kill-server` in a terminal, both come back
 - [ ] 8.4 Windows 11: `adb.exe` found under `%LOCALAPPDATA%`, no console window flashes; on the Cloud PC note what it can and cannot reach in design.md
 - [ ] 8.5 Linux if at hand: a phone with no udev rule shows the "no permissions" words
+
+## 9. The app finds an app's processes by itself (decision 15)
+
+- [ ] 9.1 Spike on the emulator: from which Android `-v uid` exists and how it writes the uid; the wording of `Start proc`, `has died`, `ANR in` on Android 8/10/14; whether a native crash's `DEBUG` lines carry the app's uid or its pid; `cmd package list packages -U --user all`. Note it in design.md decision 15
+- [ ] 9.2 `crates/log_core/src/adb/`: `AppSet { packages, uids, pids: pid → name }` with `keeps(uid, pid, message)`, `seen_start(line)`, `seen_death(line)`, seeded from `packages::uids_all_users` and `ps -A -o PID,UID,NAME`; unit tests for every rule (same uid, `pkg:` name with another uid, system line naming the package or a pid, other lines dropped)
+- [ ] 9.3 `crates/log_core/src/adb/live.rs` and the logcat preset: run with `-v uid` and no `--uid`; the source cuts the uid out of each line, asks the AppSet, drops what it does not keep, and feeds start and death lines back to it; Android 6 and older: `ps` every 2 s and pid only, with the Sources note
+- [ ] 9.4 Several packages: `LogcatSpec`/`SourceSpec::Logcat` and Device Settings hold a list (`serde` reads the old single package); the App field takes several; the name ` · <first> +<n>`; Edit… changes the list
+- [ ] 9.5 log_nsh: Sources lists the running processes under the Logcat ("3 processes: main 4127 · :remote 4190 · :sync 4201"); the `pid` cell's tooltip and the Inspector show the process name of a Logcat line
+- [ ] 9.6 Tests: `adb_fake_server` scripts a whole-device stream with `-v uid` (two processes of the app, another app, a `Start proc` then the new process's first line, an isolated `pkg:render` uid, `ANR in`, `has died`) and checks exactly the app's lines come, uid cut off; `tests/logcat.rs` checks Sources' process list and the pid tooltip with `FakeRemote`; the emulator test (`LOG_ADB_SERIAL`) starts a second process of a test app if one is at hand
+- [ ] 9.7 Manual on a phone: Google Maps or a known multi-process app; a crash and its ANR lines; measure lines per second over USB and the app's CPU while reading the whole device
+
+## 10. Kernel buffer, last boot's log and statistics (decision 16)
+
+- [ ] 10.1 Spike on the emulator and a phone sold to the public: what `logcat -b kernel` gives (lines, uid and pid on them with `-v uid`, the `-D` dividers) and how it fails without `ro.logd.kernel`; what `logcat -L -d` gives right after a restart and on a phone that keeps none (exit status, message); the layout of `logcat -S` on Android 8/10/14. Note it in design.md decision 16
+- [ ] 10.2 `crates/log_core/src/remote/command.rs` and the Logcat preset: `kernel` among the buffers; before the first Run the source checks the device has a kernel buffer and drops it with a Sources note when not; the AppSet keeps kernel lines whatever the apps
+- [ ] 10.3 log_nsh: the kernel tick in the Open picker row, Edit… and Device Settings › Logcat, off by default; the note "pixel-7 keeps no kernel log: …" in Sources
+- [ ] 10.4 "Open last boot's log" in a Logcat's menu in Sources and on the ADB Device tab: adds `<device>:logcat (last boot)[ · apps]`, a one-time Run of `logcat -L -d …` with the same buffers and apps, never resumed; "last boot's log read" or "pixel-7 kept no log of its last boot" when it ends
+- [ ] 10.5 `crates/log_nsh/src/commands/android.rs`: `/logcat-stats` (`logcat -S`, types: ADB, no ask)
+- [ ] 10.6 Tests: `adb_fake_server` scripts a kernel buffer present and missing, and an `-L` dump and an empty one; `tests/logcat.rs` checks the kernel note, the last-boot source's name, its end messages and that it is not run again on reconnect; the Android commands test lists `/logcat-stats`

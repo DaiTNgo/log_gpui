@@ -638,8 +638,15 @@ fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&
     let hits = hl.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
     let found = finds.find.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
     let id = (!(hits.is_empty() && found.is_empty()) && crate::probe::row_ids()).then(id);
+    let mut paint = painter(id, current, finds);
+    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[syn, &hits, &found, marks], &mut paint)
+}
+
+/// How each stretch of a cell is drawn from its layers (Syntax Color, a
+/// Match, a find, a Marker), numbering the Matches and finds for tests.
+fn painter(id: Option<String>, current: bool, finds: Finds) -> impl FnMut(&[Option<u32>]) -> Paint {
     let (mut kh, mut kf) = (0usize, 0usize);
-    render_layers(s, mono("").text_color(rgb(color)), 0..s.len(), &[syn, &hits, &found, marks], |on| {
+    move |on| {
         let (fg, hit, find, mark) = (on[0], on[1], on[2], on[3]);
         let (bg, name) = if let Some(c) = find {
             kf += 1;
@@ -652,7 +659,50 @@ fn painted_spans(s: &str, syn: &[Span], marks: &[Span], color: u32, hl: Option<&
         };
         let id = name.and_then(|(what, k)| id.as_ref().map(|id| if finds.named { format!("{id}-{what}-{k}") } else { format!("{id}-{k}") }));
         Paint { fg, bg, hit: name.is_some(), id }
-    })
+    }
+}
+
+/// Bytes of a MESSAGE longer than this are drawn in pieces (`painted_pieces`).
+pub const PIECES_AFTER: usize = 512;
+/// The bytes of one piece (cut at a character's start).
+pub const PIECE: usize = 512;
+
+/// `s` cut into stretches of about `piece` bytes, each starting and ending
+/// on a character's boundary.
+pub fn pieces_of(s: &str, piece: usize) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut a = 0;
+    while a < s.len() {
+        let mut b = (a + piece.max(1)).min(s.len());
+        while !s.is_char_boundary(b) {
+            b += 1;
+        }
+        out.push(a..b);
+        a = b;
+    }
+    out
+}
+
+/// A long MESSAGE as `painted_message` draws it, but as one text per
+/// stretch of `PIECE` bytes (each with its place in `s`), side by side.
+/// The renderer draws each text into a picture as wide as the text: one
+/// picture of a line 100,000 points wide costs tens of MB a row, while the
+/// pieces out of sight are not drawn at all. Matches and finds are looked
+/// for in the whole of `s`, so one across two pieces is painted in both;
+/// nothing of the text is left out.
+#[allow(clippy::too_many_arguments)]
+pub fn painted_pieces(s: &str, size: f32, syn: &[Span], hl: Option<&Compiled>, current: bool, id: impl FnOnce() -> String, marks: &[(Range<usize>, u32)], finds: Finds) -> Vec<(Range<usize>, Text)> {
+    let hits = hl.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
+    let found = finds.find.map(|c| hit_spans(&c.ranges(s), |i| c.color(i))).unwrap_or_default();
+    let id = (!(hits.is_empty() && found.is_empty()) && crate::probe::row_ids()).then(id);
+    let mut paint = painter(id, current, finds);
+    pieces_of(s, PIECE)
+        .into_iter()
+        .map(|r| {
+            let t = render_layers(s, mono("").text_color(rgb(pal::SYN_TEXT.get())), r.clone(), &[syn, &hits, &found, marks], &mut paint).text_size(px(size));
+            (r, t)
+        })
+        .collect()
 }
 
 /// The field's text as stretches: each Phrase on its color, the operators
@@ -692,6 +742,19 @@ pub fn field_segments(text: &str, regex: bool, bad: Option<&Bad>, compiled: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_message_is_cut_into_pieces_on_character_boundaries() {
+        assert!(pieces_of("", 4).is_empty());
+        assert_eq!(pieces_of("abcdefghij", 4), vec![0..4, 4..8, 8..10]);
+        // "é" is two bytes: no piece ends inside it, and together they are the whole text.
+        let s = "aaaé".repeat(3);
+        let p = pieces_of(&s, 4);
+        assert!(p.iter().all(|r| s.is_char_boundary(r.start) && s.is_char_boundary(r.end)));
+        assert_eq!(p.iter().map(|r| &s[r.clone()]).collect::<String>(), s);
+        assert_eq!(p.first().map(|r| r.start), Some(0));
+        assert_eq!(p.last().map(|r| r.end), Some(s.len()));
+    }
 
     #[test]
     fn compiles_expressions_and_regexes() {

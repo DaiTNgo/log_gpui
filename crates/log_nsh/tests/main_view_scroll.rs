@@ -49,7 +49,7 @@ fn header_and_rows_scroll_sideways_with_bars_to_drag() {
     let path = root.join("wide.log");
     let mut log = String::new();
     for i in 0..200 {
-        let tail = if i == 5 { "x".repeat(600) } else { String::new() };
+        let tail = if i == 5 { "x".repeat(3000) } else { String::new() };
         log.push_str(&format!("2026-12-08 10:{:02}:{:02}.000 INFO api line {i} {tail}\n", i / 60, i % 60));
     }
     std::fs::write(&path, log).unwrap();
@@ -85,11 +85,21 @@ fn header_and_rows_scroll_sideways_with_bars_to_drag() {
     assert!((width("columns-head-level") - fit(4.0)).abs() < 1.0, "LEVEL {}", width("columns-head-level"));
     assert!((width("columns-head-module") - (16.0 + 6.0 * 7.2_f32).ceil()).abs() < 1.0, "MODULE {}", width("columns-head-module"));
     assert!((width("cell-time-1") - width("columns-head-time")).abs() < 1.0 && (width("cell-level-1") - width("columns-head-level")).abs() < 1.0);
-    // MESSAGE as wide as the widest one ("api line 5 " and 600 x's, 611
+    // MESSAGE as wide as the widest one ("api line 5 " and 3000 x's, 3011
     // characters), not as the whole line with its time and level.
     let fixed = 80.0 + width("columns-head-time") + width("columns-head-level") + width("columns-head-module");
-    let tight = fixed + 16.0 + 612.0 * 7.3;
+    let tight = fixed + 16.0 + 3012.0 * 7.3;
     assert!(header_w > view_w + 3000.0 && (header_w - tight).abs() < 2.0, "header {header_w} (tight {tight}) in a view of {view_w}");
+
+    // That long MESSAGE is drawn in pieces of 512 bytes side by side, all of it: the
+    // renderer draws each text as a picture as wide as the text, and pieces out of sight not at all.
+    let msg: String = format!("api line 5 {}", "x".repeat(3000));
+    let pieces: Vec<String> = texts(&app).into_iter().filter(|t| t.starts_with("api line 5 ") || (t.len() <= 512 && !t.is_empty() && t.chars().all(|c| c == 'x'))).collect();
+    assert_eq!(pieces.len(), 6, "3011 bytes in pieces of 512: {:?}", pieces.iter().map(String::len).collect::<Vec<_>>());
+    assert_eq!(pieces.concat(), msg, "every character, in order");
+    assert!(!texts(&app).iter().any(|t| *t == msg), "never one text of the whole line");
+    // A short MESSAGE is one text, as before.
+    assert!(texts(&app).iter().any(|t| t == "api line 4"), "one text");
 
     // A sideways scroll moves the header and the rows together.
     let (head_x, _) = x_w(&app, "columns-head-time");

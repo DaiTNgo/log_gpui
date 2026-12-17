@@ -71,8 +71,11 @@ impl FilesView {
     }
 
     /// A press on the header `key`: that column ascending, or the other way when it is already the one.
+    /// A header pressed: the column it names, the other way when it is the
+    /// one used. A column starts as a file manager's does: Name A to Z,
+    /// Size largest first, Modified newest first.
     pub fn pressed(self, key: SortKey) -> Self {
-        if self.key == key { FilesView { desc: !self.desc, ..self } } else { FilesView { key, desc: false, ..self } }
+        if self.key == key { FilesView { desc: !self.desc, ..self } } else { FilesView { key, desc: key != SortKey::Name, ..self } }
     }
 }
 
@@ -119,15 +122,6 @@ pub fn perm_text(mode: u32, is_dir: bool, is_link: bool) -> String {
         });
     }
     s
-}
-
-/// An octal mode as typed (`640`, `0755`), when it is one.
-pub fn parse_octal(text: &str) -> Option<u32> {
-    let t = text.trim();
-    if t.is_empty() || t.len() > 4 || !t.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
-        return None;
-    }
-    u32::from_str_radix(t, 8).ok()
 }
 
 /// `name` with ` (1)` (or the next number free) before its extension:
@@ -179,9 +173,15 @@ mod tests {
         let list = [e("b.log", false, 5, 3), e("z", true, 0, 1), e("A.log", false, 9, 1), e("a", true, 0, 2)];
         let v = FilesView::default();
         assert_eq!(names(sorted(&list, v)), ["a", "z", "A.log", "b.log"]);
-        let v = v.pressed(SortKey::Modified).pressed(SortKey::Modified);
+        // Modified starts newest first; pressed again, oldest first.
+        let v = v.pressed(SortKey::Modified);
         assert!(v.desc && v.key == SortKey::Modified);
         assert_eq!(names(sorted(&list, v)), ["a", "z", "b.log", "A.log"]);
+        let v = v.pressed(SortKey::Modified);
+        assert!(!v.desc);
+        assert_eq!(names(sorted(&list, v)), ["z", "a", "A.log", "b.log"], "folders by their time too");
+        // Name starts A to Z.
+        assert!(!v.pressed(SortKey::Name).desc);
         let v = FilesView { key: SortKey::Size, desc: true, ..v };
         assert_eq!(names(sorted(&list, v)), ["a", "z", "A.log", "b.log"], "folders keep their name order by size");
     }
@@ -207,9 +207,6 @@ mod tests {
         assert_eq!(perm_text(0o4755, false, false), "-rwsr-xr-x");
         assert_eq!(perm_text(0o1777, true, false), "drwxrwxrwt");
         assert_eq!(perm_text(0o777, false, true), "lrwxrwxrwx");
-        assert_eq!(parse_octal("0640"), Some(0o640));
-        assert_eq!(parse_octal("648"), None);
-        assert_eq!(parse_octal(""), None);
     }
 
     #[test]

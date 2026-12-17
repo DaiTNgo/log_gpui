@@ -110,9 +110,9 @@ fn a_download_keeps_the_files_that_are_there() {
     app.press("id:dock-devices").unwrap();
     settle(&mut app, 200);
 
-    // ---- The folder has an `app.log`: it stays byte for byte, the new one gets the Device's name in front.
+    // ---- The folder has an `app.log`: it stays byte for byte, the new one gets a number, as a browser does.
     download(&mut app, "prod-2", "app.log");
-    let saved = downloads.join("prod-2-app.log");
+    let saved = downloads.join("app (1).log");
     until(&mut app, "saved under another name", |_| saved.exists());
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), on_device);
     assert_eq!(std::fs::read_to_string(downloads.join("app.log")).unwrap(), "mine, not the Device's\n", "the file that was there is untouched");
@@ -128,29 +128,29 @@ fn a_download_keeps_the_files_that_are_there() {
 
     // ---- The same file once more: a number, and the first two stay.
     download(&mut app, "prod-2", "app.log");
-    until(&mut app, "saved with a number", |_| downloads.join("prod-2-app.log-2").exists());
+    until(&mut app, "saved with the next number", |_| downloads.join("app (2).log").exists());
     assert_eq!(std::fs::read_to_string(downloads.join("app.log")).unwrap(), "mine, not the Device's\n");
 
     // ---- `worker.log` of two Devices, one after the other: two files.
     download(&mut app, "prod-2", "worker.log");
     until(&mut app, "worker.log of prod-2", |_| downloads.join("worker.log").exists());
     download(&mut app, "prod-3", "worker.log");
-    until(&mut app, "worker.log of prod-3", |_| downloads.join("prod-3-worker.log").exists());
+    until(&mut app, "worker.log of prod-3", |_| downloads.join("worker (1).log").exists());
     assert_eq!(std::fs::read_to_string(downloads.join("worker.log")).unwrap(), line(3));
     // And `app.log` of the other Device is its own file too.
     download(&mut app, "prod-3", "app.log");
-    until(&mut app, "app.log of prod-3", |_| downloads.join("prod-3-app.log").exists());
+    until(&mut app, "app.log of prod-3", |_| downloads.join("app (3).log").exists());
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), on_device, "prod-2's stays");
 
     // ---- A download whose connection drops halfway: no file, no `.part` file; its name is free for the next one.
     fake.cut_reads(true);
     download(&mut app, "prod-2", "worker.log");
     until(&mut app, "the failure is said", |a| has(a, "Could not download worker.log: Connection lost"));
-    let left = |d: &PathBuf| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("prod-2-worker") || n.ends_with(".part")).collect::<Vec<_>>();
+    let left = |d: &PathBuf| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("worker (2)") || n.ends_with(".part")).collect::<Vec<_>>();
     assert_eq!(left(&downloads), Vec::<String>::new(), "nothing of the failed download");
     fake.cut_reads(false);
     download(&mut app, "prod-2", "worker.log");
-    until(&mut app, "read again, whole", |_| std::fs::read_to_string(downloads.join("prod-2-worker.log")).is_ok_and(|t| t == line(3)));
+    until(&mut app, "read again, whole", |_| std::fs::read_to_string(downloads.join("worker (2).log")).is_ok_and(|t| t == line(3)));
 
     // ---- Open in full (Download on a Remote File of a Live Log Space) opens the file it just saved, not the older `big.log`.
     app.press_key("mod+o").unwrap();

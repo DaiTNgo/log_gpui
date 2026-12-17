@@ -17,7 +17,16 @@
 //! What it prints streams into the console. Tab on a `!` line completes its
 //! last word from the Device (a command's name where one goes, else a
 //! file's): one name is put whole, several put what they share and open a
-//! list (↑↓, Tab or Enter takes one, Esc closes it). After each command the console says how many new lines
+//! list (↑↓, Tab or Enter takes one, Esc closes it). The shell runs on a
+//! terminal of its own: while a `!` line runs, Enter sends what is typed to
+//! it as its input (not kept in ↑↓, not said here: the Device's terminal
+//! echoes it, unless it is a password), and Stop is a ⌃C.
+//!
+//! The field holds several lines: Enter runs what it holds, Shift+Enter
+//! breaks the line (taken from Search's binding of it while the field has
+//! the focus). A `!` block of several lines runs as one in the shell; a `/`
+//! line takes one line. ↑↓ go through the lines typed before only while the
+//! field holds one line (or a list shows); in several they move the caret. After each command the console says how many new lines
 //! it caused in the Log Space shown ("ran on prod-2 · 10:07:10 · 12 new
 //! lines in api-prod"); those lines are in the view and the Focus Pane like
 //! any other. ↑ / ↓ in an empty list go through the lines typed before.
@@ -244,6 +253,10 @@ const SAVE_NAME_W: f32 = 130.0;
 const SLASH_LIST_W: f32 = 560.0;
 const SLASH_LIST_BOTTOM: f32 = PROMPT_H + sp::XS;
 const SLASH_LIST_MAX_H: f32 = 300.0;
+/// A line of the field (its monospaced text), and the most lines it grows
+/// to before it scrolls: the field holds several lines (Shift+Enter).
+const FIELD_LINE_H: f32 = 17.0;
+const FIELD_MAX_LINES: usize = 8;
 
 // ----- the state ---------------------------------------------------------------
 
@@ -305,6 +318,9 @@ pub struct Term {
     pub hist_at: Signal<Option<usize>>,
     /// A command is running: what is typed waits.
     pub busy: Signal<bool>,
+    /// The command running is a `!` line in the Terminal's own shell: Enter
+    /// sends what is typed to it as its input ([`term_shell::input`]).
+    pub feeding: Signal<bool>,
     pub focused: Signal<bool>,
     /// The console's text selected now (empty: none).
     pub selected: Signal<String>,
@@ -355,6 +371,7 @@ impl Term {
             history: signal(Vec::new()),
             hist_at: signal(None),
             busy: signal(false),
+            feeding: signal(false),
             focused: signal(false),
             selected: signal(String::new()),
             field: element_ref(),
@@ -573,6 +590,18 @@ fn in_order(word: &str, name: &str) -> bool {
     word.chars().all(|ch| it.any(|n| n == ch))
 }
 
+/// How far above the bottom a list opens: over the field, as tall as its lines.
+fn list_bottom(w: Ws) -> f32 {
+    let lines = w.term.q.with_untracked(|q| q.split('\n').count()).clamp(1, FIELD_MAX_LINES);
+    SLASH_LIST_BOTTOM + (lines - 1) as f32 * FIELD_LINE_H
+}
+
+/// ↑↓ are the Terminal's (a list, or the lines typed before) while a list
+/// shows or the field holds one line; in several lines they move the caret.
+fn arrows_ours(w: Ws) -> bool {
+    shell_listed(w).is_some_and(|v| !v.is_empty()) || listed(w).is_some_and(|v| !v.is_empty()) || !w.term.q.with(|q| q.contains('\n'))
+}
+
 fn arrow(w: Ws, down: bool) {
     let t = w.term;
     if let Some(v) = shell_listed(w).filter(|v| !v.is_empty()) {
@@ -708,7 +737,7 @@ fn comp_list(w: Ws, v: Vec<String>) -> View {
     view()
         .absolute()
         .left(px(sp::MD))
-        .bottom(px(SLASH_LIST_BOTTOM))
+        .bottom(px(list_bottom(w)))
         .w(px(SLASH_LIST_W))
         .rounded(px(radius::XL))
         .border_1()
@@ -747,9 +776,26 @@ fn submit(w: Ws) {
         }
         t.q.set(format!("/{}", c.name));
     }
-    let line = t.q.get().trim().to_string();
-    if line.is_empty() || t.busy.get() {
+    // A `!` line runs in the shell: what is typed is its input (as is, not
+    // trimmed; an empty line too), never kept in ↑↓ nor said here: the
+    // Device's terminal echoes it, unless it is a password.
+    if t.busy.get() {
+        if t.feeding.get() {
+            let space = w.file.get_untracked().map(|f| f.id);
+            if space.is_some_and(|sp| term_shell::input(sp, &t.q.get_untracked())) {
+                t.q.set(String::new());
+            }
+        }
         return;
+    }
+    let line = t.q.get().trim().to_string();
+    if line.is_empty() {
+        return;
+    }
+    // A Terminal Command takes one line: the field keeps it, to be fixed.
+    if line.starts_with('/') && line.contains('\n') {
+        say(w, Kind::You, line);
+        return say(w, Kind::Err, "A Terminal Command takes one line: put its values after its name, or run shell lines with !");
     }
     t.q.set(String::new());
     t.sel.set(0);
@@ -883,6 +929,7 @@ pub(crate) fn stop(w: Ws) {
     }
     t.run_gen.update(|g| *g += 1);
     t.busy.set(false);
+    t.feeding.set(false);
     log::info!("terminal command stopped");
     say(w, Kind::Note, "Stopped");
     if t.confirm.with_untracked(Option::is_none) {
@@ -970,6 +1017,11 @@ impl Sink for TermSink {
         self.space
     }
     // The shell's folder is its state, not output: kept after a Stop too.
+    fn feeding(&self, on: bool) {
+        if self.live() || !on {
+            self.w.term.feeding.set(on);
+        }
+    }
     fn cwd(&self, device: &str, dir: &str, home: &str) {
         if let Some(space) = self.space {
             self.w.term.cwd.update(|m| {
@@ -1059,7 +1111,7 @@ fn builtin(w: Ws, name: &str, args: &str) {
                 say(w, Kind::Note, l);
             }
             say(w, Kind::Out, "!<command> — run a shell command on the Device of this Live Log Space");
-            say(w, Kind::Note, "! lines share one shell per Device: cd, export and aliases stay · Tab completes a file or a command");
+            say(w, Kind::Note, "! lines share one shell per Device: cd, export and aliases stay · Shift+Enter for a block of several lines · Tab completes a file or a command · while one runs, Enter sends what is typed to it");
             say(w, Kind::Note, "Terminal Commands run on their own, not in that shell · full-screen programs and jobs in the background: use the Device Shell");
         }
         "bookmark" => bookmark(w, args),
@@ -1178,6 +1230,14 @@ fn line_view(w: Ws, i: usize, l: &Line) -> View {
         row = row.child(mono(pre).text_color(rgb(if l.kind == Kind::You { pal::ACCENT.get() } else { pal::GHOST.get() })).font_weight(font::weight::semibold()));
     }
     let Some((r, c)) = l.link.clone() else {
+        // A block of several lines typed: a line of text each, as typed.
+        if l.text.contains('\n') {
+            let mut col = view().flex_col().flex_1().min_w(px(0.0));
+            for part in l.text.split('\n') {
+                col = col.child(ansi_text(part, color).whitespace_normal().font_weight(FontWeight(weight)));
+            }
+            return row.child(col);
+        }
         return row.child(ansi_text(&l.text, color).whitespace_normal().flex_1().min_w(px(0.0)).font_weight(FontWeight(weight)));
     };
     // "12 new lines in api-prod" is a link to the first of them.
@@ -1367,7 +1427,7 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
     view()
         .absolute()
         .left(px(sp::MD))
-        .bottom(px(SLASH_LIST_BOTTOM))
+        .bottom(px(list_bottom(w)))
         .w(px(SLASH_LIST_W))
         .rounded(px(radius::XL))
         .border_1()
@@ -1454,8 +1514,10 @@ fn pins_row(w: Ws) -> View {
 /// The prompt row: the Device `!` runs on, the field, what it is doing.
 fn prompt_row(w: Ws) -> View {
     let t = w.term;
+    // At least a row's height; more as the field takes several lines.
     view()
-        .h(px(PROMPT_H))
+        .min_h(px(PROMPT_H))
+        .py(px(sp::XS))
         .flex_row()
         .items_center()
         .gap(px(sp::MD))
@@ -1479,10 +1541,12 @@ fn prompt_row(w: Ws) -> View {
         )
         .child(
             input()
+                .multiline(true)
                 .flex_1()
+                .max_h(px(FIELD_LINE_H * FIELD_MAX_LINES as f32 + sp::MD))
                 .font_family(MONO)
                 .text_size(px(font::MD))
-                .placeholder("/ command · ! shell")
+                .placeholder(move || if t.feeding.get() { "input for the running command".to_string() } else { "/ command · ! shell".to_string() })
                 .label("Terminal")
                 .value(t.q)
                 .on_change(move |s: &str| {
@@ -1711,9 +1775,17 @@ pub fn body(w: Ws) -> View {
     // binding at a time: Search's ↑↓ come back on blur); Enter is the field's submit.
     let keys = when(move || t.focused.get(), move || {
         let keys = KeyOptions { when: When::Always, ..KeyOptions::default() };
+        on_key_with("tab", keys, move |_| complete(w));
+        // ⇧Enter breaks the field's line: taken from Search's binding of it
+        // (which keeps it from its own field) and let go on to the field.
+        on_key_with("shift+enter", KeyOptions { pass_through: true, ..keys }, |_| {});
+        view()
+    });
+    // In several lines ↑↓ are the field's (the caret), unless a list shows.
+    let arrow_keys = when(move || t.focused.get() && arrows_ours(w), move || {
+        let keys = KeyOptions { when: When::Always, ..KeyOptions::default() };
         on_key_with("down", keys, move |_| arrow(w, true));
         on_key_with("up", keys, move |_| arrow(w, false));
-        on_key_with("tab", keys, move |_| complete(w));
         view()
     });
     // Esc closes a Tab's list, only while it shows and the field has the focus.
@@ -1738,7 +1810,7 @@ pub fn body(w: Ws) -> View {
         on_key_with("escape", KeyOptions::default(), move |_| cancelled(w));
         view()
     });
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("terminal").child(keys).child(comp_keys).child(stop_keys).child(ask_keys).child(body).child(field)
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("terminal").child(keys).child(arrow_keys).child(comp_keys).child(stop_keys).child(ask_keys).child(body).child(field)
 }
 
 // ----- Settings › Terminal commands -----------------------------------------------
