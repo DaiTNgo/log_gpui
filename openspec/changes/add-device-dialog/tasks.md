@@ -50,6 +50,7 @@
 - [x] 7.6 Run `cargo test --test devices --test devices_adb --test add_device_dialog` and the `device::` unit tests; no full suite
 - [x] 7.7 Add and Connect (add-device-ux 12): foot button `add-dialog-add-connect` and ⌘/Ctrl+Shift+Enter save as Add then `devices::open`; `add_device_dialog.rs` covers a failed save, the button and the key
 - [x] 7.8 Name on its own row (add-device-ux 06): above the address fields, no required mark; an empty Name takes `Device::default_name` (host, `browser-<port>`, ADB serial or address) made free by `Store::default_name` in `add_dialog::save`, whose result is the final name Add and Connect opens; the placeholder follows the draft (`name_hint`); Settings still refuses an emptied Name; `add_device_dialog.rs` covers each
+- [x] 7.9 Section index (add-device-ux 05): `devices/form_index.rs` (`Nav`, `entries(kind)` is the one place that says which sections the index lists per kind; `settings::section` registers each section by title while `Nav::collect` runs the body); at the left of the card (`add-dialog-index-<label>`, the card is `DIALOG_W` + 140 and `max_w` 90% of the window) and of a Device's Settings (`set-index-<label>`); a click scrolls the body (`add-dialog-body`, `dev-settings-body`) with `ElementRef::scroll_to` from the section's `on_layout` frame, the section in view (the last whose top is at the top, the last one at the end) is `selected` in its accessibility state; `add_device_dialog.rs` covers the width, the entries per kind, the click and the scroll, `devices.rs` the Settings index
 
 ## 8. Wrap up
 

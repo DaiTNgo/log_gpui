@@ -102,11 +102,11 @@ fn add_device_dialog() {
     assert!(shows(&app, "id:set-kind-ssh") && shows(&app, "id:set-kind-adb") && shows(&app, "id:set-host"), "{:?}", texts(&app));
     assert!(!shows(&app, "id:set-delete") && !shows(&app, "id:set-refresh-config") && !shows(&app, "id:set-save"), "a new Device has no Remove, Source or Save");
     assert_eq!(text_of(&app, "id:set-name"), "", "Name starts empty");
-    // The card is the picker's width, below its top, inside the window, and its foot (Add) is in view
-    // however long the form: the body scrolls, not the card.
+    // The card is the picker's width and the section index's, below its top, inside the window, and its foot (Add)
+    // is in view however long the form: the body scrolls, not the card.
     let (cx, cy, cw, ch) = bounds(&app, "add-dialog");
     let (ax, ay, aw, ah) = bounds(&app, "add-dialog-add");
-    assert_eq!(cw.round() as i32, 680, "the card's width");
+    assert_eq!(cw.round() as i32, 680 + 140, "the card's width: the form's 680 and the section index's 140");
     // The form has room: it is not collapsed to nothing between the head and the foot.
     let (_, ny, _, nh) = bounds(&app, "set-name");
     assert!(ch > 250.0 && nh > 10.0 && ny >= cy && ny + nh <= cy + ch, "the form shows in the card: name {:?} in card {:?}", (ny, nh), (cy, ch));
@@ -118,6 +118,41 @@ fn add_device_dialog() {
     let (_, hy, hw, _) = bounds(&app, "set-host");
     assert!(ny2 < hy && nw > hw - 1.0, "Name is a full-width row above Host: name {:?} host {:?}", (ny2, nw), (hy, hw));
     assert!(has_part(&app, "A name for this Device"), "{:?}", texts(&app));
+
+    // ---- The section index at the left of the form lists what the kind shows; a click scrolls to it
+    // and marks it; scrolling the body moves the mark.
+    let entry = |name: &str| format!("id:add-dialog-index-{name}");
+    let marked = |app: &Headless, name: &str| app.screen().accessibility_state(&entry(name)).unwrap().selected;
+    let (ix, _, iw, _) = bounds(&app, "add-dialog-index");
+    let (bx, _, _, _) = bounds(&app, "add-dialog-body");
+    assert!(ix >= cx && ix + iw <= bx + 0.5 && (iw - 140.0).abs() < 1.0, "the index is a 140 pt column left of the body: index {:?} body x {bx}", (ix, iw));
+    for name in ["connection", "sign-in", "route", "default-logs", "variables", "tags", "agents"] {
+        assert!(shows(&app, &entry(name)), "SSH lists {name}: {:?}", texts(&app));
+    }
+    assert!(marked(&app, "connection") && !marked(&app, "agents"), "the top of the form is in view: Connection is marked");
+    app.press(&entry("sign-in")).unwrap();
+    assert!(marked(&app, "sign-in") && !marked(&app, "connection"), "a click marks its section");
+    settle(&mut app, 800);
+    app.scroll("id:add-dialog-body", Points(-5.0)).unwrap();
+    settle(&mut app, 100);
+    assert!(marked(&app, "sign-in") && !marked(&app, "route"), "the section in view stays marked as the body scrolls a little");
+    app.scroll("id:add-dialog-body", Points(5000.0)).unwrap();
+    settle(&mut app, 100);
+    assert!(marked(&app, "agents") && !marked(&app, "sign-in"), "the end of the form: Agents is marked");
+    app.press(&entry("connection")).unwrap();
+    settle(&mut app, 800);
+    app.scroll("id:add-dialog-body", Points(-5000.0)).ok();
+    settle(&mut app, 100);
+    assert!(marked(&app, "connection") && !marked(&app, "agents"), "back at the top: Connection is marked");
+    // Another kind, another set: a Browser has no Sign in, Route, Default Logs or Variables.
+    app.press("id:set-kind-browser").unwrap();
+    until(&mut app, "the Browser's index", |a| !shows(a, &entry("sign-in")) && shows(a, &entry("browser")));
+    for name in ["connection", "browser", "tags", "agents"] {
+        assert!(shows(&app, &entry(name)), "a Browser lists {name}");
+    }
+    assert!(!shows(&app, &entry("route")) && !shows(&app, &entry("default-logs")) && !shows(&app, &entry("variables")), "a Browser lists no Route, Default Logs or Variables");
+    app.press("id:set-kind-ssh").unwrap();
+    until(&mut app, "the SSH index again", |a| shows(a, &entry("sign-in")) && shows(a, &entry("route")));
 
     // ---- Add with nothing typed: the dialog stays, the reason is on its foot (an empty Name is not it).
     app.press("id:add-dialog-add").unwrap();

@@ -131,6 +131,18 @@ fn devices_dock_and_device_tab() {
     assert!(shows(&app, "id:dev-settings") && has(&app, "Not connected"), "{:?}", texts(&app));
     assert!(shows(&app, "id:statusbar-device") && !shows(&app, "id:statusbar"), "per-tab status bar");
     assert!(has(&app, "deploy@10.20.4.12"), "address: {:?}", texts(&app));
+    // The same section index as the Add Device dialog's, left of the form: the SSH sections, the top one marked, a click marks.
+    let marked = |app: &Headless, name: &str| app.screen().accessibility_state(&format!("id:set-index-{name}")).unwrap().selected;
+    for name in ["connection", "sign-in", "route", "default-logs", "variables", "tags", "agents"] {
+        assert!(shows(&app, &format!("id:set-index-{name}")), "Settings lists {name}: {:?}", texts(&app));
+    }
+    assert!(bounds(&app, "set-index").0 + bounds(&app, "set-index").2 <= bounds(&app, "dev-settings-body").0 + 0.5, "the index is left of the form");
+    assert!(marked(&app, "connection") && !marked(&app, "agents"));
+    app.press("id:set-index-agents").unwrap();
+    assert!(marked(&app, "agents") && !marked(&app, "connection"), "a click marks its section");
+    settle(&mut app, 800);
+    app.press("id:set-index-connection").unwrap();
+    settle(&mut app, 800);
     // What follows in the status bar holds still through the connection's states (ticket 23, rows 2 and 3).
     let addr = bounds(&app, "dev-addr");
     // Sign in: the notes of ssh-agent and Password are one line each, so Route stays where it is between them; Key file

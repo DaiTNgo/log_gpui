@@ -16,6 +16,7 @@ pub mod dock;
 pub mod edit;
 pub mod files;
 pub mod files_view;
+mod form_index;
 pub mod settings;
 mod ssh_fill;
 pub mod tab;

@@ -6,6 +6,7 @@
 //! the files. Duplicate opens it filled from a Device.
 
 use super::Adding;
+use super::form_index::{INDEX_W, Nav};
 use super::settings::{self, ADDING, Mode};
 use crate::device::{Device, Kind, Store};
 use crate::kit::*;
@@ -16,6 +17,8 @@ use nsh_core::prelude::*;
 
 /// The card keeps this share of the window's height (a long form scrolls inside it).
 const DIALOG_H: f32 = 0.85; // token-ok: the dialog's own share of the window's height
+/// The card is the picker's width for the form, and the section index's beside it.
+const CARD_W: f32 = DIALOG_W + INDEX_W;
 /// How long the new Device's row in the dock keeps its accent.
 const FLASH_MS: u64 = 1500; // token-ok: the new row's accent lasts a moment
 
@@ -156,23 +159,34 @@ const FADE_H: f32 = 20.0; // token-ok: the height of the body's edge fade
 /// `content` in a scroll view that fills the space left, with a fade over its top and bottom edge
 /// while there is more above or below: the foot's divider and the head's are not the only sign.
 /// The fades take no clicks and hold no room.
-fn faded_scroll(content: View) -> View {
+fn faded_scroll(nav: &Nav, content: View) -> View {
     let (view_h, content_h, at) = (signal(0.0f32), signal(0.0f32), signal(0.0f32));
+    let (seen, sized, filled) = (nav.clone(), nav.clone(), nav.clone());
     view()
         .flex_1()
+        .min_w(px(0.0))
         .min_h(px(0.0))
         .relative()
         .child(
             scroll()
                 .flex_1()
                 .min_h(px(0.0))
-                .on_layout(move |b: &Bounds<Points>| view_h.set(b.size.height.0))
+                .test_id("add-dialog-body")
+                .element_ref(&nav.scroller())
+                .on_layout(move |b: &Bounds<Points>| {
+                    view_h.set(b.size.height.0);
+                    sized.viewport(b.size.height.0);
+                })
                 .on_scroll(move |e: &ScrollEvent| {
+                    seen.scrolled(e);
                     at.set(e.offset.y.0);
                     view_h.set(e.size.height.0);
                     content_h.set(e.content_size.height.0);
                 })
-                .child(content.on_layout(move |b: &Bounds<Points>| content_h.set(b.size.height.0))),
+                .child(content.on_layout(move |b: &Bounds<Points>| {
+                    content_h.set(b.size.height.0);
+                    filled.content(b.size.height.0);
+                })),
         )
         .child(fade(true, move || at.get() > 1.0))
         .child(fade(false, move || content_h.get() - view_h.get() - at.get() > 1.0))
@@ -193,10 +207,13 @@ fn fade(top: bool, shown: impl Fn() -> bool + 'static) -> View {
     if top { v.top(px(0.0)).bg_linear_to_b() } else { v.bottom(px(0.0)).bg_linear_to_t() }
 }
 
-/// The card: head, the form (it scrolls), foot.
+/// The card: head, the section index at the left of the form (it scrolls), foot.
 fn card(w: Ws) -> View {
+    let nav = Nav::new(0.0);
     view()
-        .w(px(DIALOG_W))
+        .w(px(CARD_W))
+        // A window narrower than the card (the index makes it wider than the picker) shrinks it.
+        .max_w(percentage(0.9))
         // A height, not a max height: the form scrolls inside a card of known height, and its foot (Add)
         // stays in view. With only a max, the scroll's basis of 0 collapsed the form to nothing.
         .h(percentage(DIALOG_H))
@@ -215,7 +232,14 @@ fn card(w: Ws) -> View {
                 .border_color(rgb(pal::LINE.get()))
                 .child(ui("Add Device").text_size(px(font::TITLE)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get()))),
         )
-        .child(faded_scroll(view().px(px(sp::SECTION)).pb(px(sp::SECTION)).child(settings::sections(w, ADDING.to_string(), Mode::Create))))
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex_row()
+                .child(nav.index(w, ADDING))
+                .child(faded_scroll(&nav, view().px(px(sp::SECTION)).pb(px(sp::SECTION)).child(settings::sections(w, ADDING.to_string(), Mode::Create, &nav)))),
+        )
         .child(
             view()
                 .flex_none()
