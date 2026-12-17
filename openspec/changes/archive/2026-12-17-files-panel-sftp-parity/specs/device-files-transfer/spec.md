@@ -51,13 +51,6 @@ Dòng Transfer Failed SHALL có Retry: xếp lại chỉ những file lỗi củ
 - **WHEN** dòng "archive/" ghi "2 of 40 files failed" và người dùng bấm Retry
 - **THEN** chỉ 2 file đó chạy lại, và dòng ghi lại tiến độ
 
-### Requirement: Kéo ra Finder hoặc Explorer
-Kéo những dòng đã chọn (hoặc dòng đang kéo, nếu nó chưa được chọn) từ Device Files ra Finder, Explorer hay desktop SHALL tải chúng, kể cả thư mục, vào nơi được thả. Mỗi lần tải SHALL hiện trong Transfers như một download.
-
-#### Scenario: Kéo một file log ra desktop
-- **WHEN** người dùng kéo `app.log` ra desktop
-- **THEN** một Transfer tải `app.log` về desktop chạy, và file xuất hiện ở desktop khi xong
-
 ### Requirement: Xoá thư mục đệ quy
 Delete… trên một thư mục SHALL xoá thư mục cùng mọi thứ bên trong. Hộp xác nhận SHALL ghi số file và thư mục sẽ bị xoá, ví dụ "Delete api/ (128 files, 6 folders) from prod-2? It cannot be undone.". Khi đang xoá, panel SHALL hiện tiến độ và có Cancel. Một file không xoá được SHALL NOT làm dừng phần còn lại, và cuối cùng Files SHALL ghi số mục không xoá được kèm lý do đầu tiên.
 

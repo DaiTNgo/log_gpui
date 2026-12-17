@@ -22,7 +22,7 @@ Device Files (dock phải của tab Device SSH) hiện chỉ đủ để chọn 
 - **Hàng đợi Transfer.** Mỗi Device chạy cùng lúc nhiều nhất "Files copied at once" file (Settings, 1 tới 8, mặc định 4), phần còn lại ghi "Waiting". Mỗi dòng có nút ×. Hiện nay mọi file chạy cùng lúc.
 - **Chọn nơi lưu.** Có "Download to…" (spec đã có, code chưa làm) và setting "Download folder" (mặc định `~/Downloads`).
 - **Hỏi khi trùng tên** lúc upload hoặc "Download to…": Overwrite, Skip, Keep both, kèm ô "Apply to all". Download nhanh vào Download folder vẫn tự đặt tên khác như hiện nay.
-- **Kéo file và thư mục từ Files ra Finder hoặc Explorer** để tải về chỗ thả. Phần này cần nsh hỗ trợ kéo ra ngoài app (xem design).
+- **Kéo file và thư mục từ Files ra Finder hoặc Explorer**: tách sang change `files-drag-out`, vì cần nsh hỗ trợ kéo ra ngoài app.
 - **New file** trên thanh công cụ: tạo file trống, không ghi đè file đã có.
 
 **C. Hành vi quen thuộc (sau UX review, xem `ux-review.md`)**
@@ -48,7 +48,7 @@ Người dùng đến từ Explorer, Finder, WinSCP và MobaXterm. Những chỗ
 ### New Capabilities
 
 - `device-files-browse`: sắp xếp, lọc, Home, cột Permissions và Owner, symlink, chọn nhiều, bàn phím, Open in Shell, New file.
-- `device-files-transfer`: upload và download thư mục, hàng đợi Transfer, chọn nơi lưu, hỏi khi trùng tên, kéo ra ngoài app, xoá đệ quy.
+- `device-files-transfer`: upload và download thư mục, hàng đợi Transfer, chọn nơi lưu, hỏi khi trùng tên, xoá đệ quy.
 
 ### Modified Capabilities
 
@@ -56,7 +56,7 @@ Người dùng đến từ Explorer, Finder, WinSCP và MobaXterm. Những chỗ
 
 ## Impact
 
-- `crates/log_nsh/src/devices/files.rs`: header sắp xếp được, menu cột, ô Filter, chọn nhiều, phím tắt, hộp hỏi khi trùng tên, nguồn kéo ra ngoài.
+- `crates/log_nsh/src/devices/files.rs`: header sắp xếp được, menu cột, ô Filter, chọn nhiều, phím tắt, hộp hỏi khi trùng tên.
 - `crates/log_nsh/src/devices/mod.rs`: hàng đợi Transfer, transfer thư mục, xoá đệ quy, Open in Shell, Download to…, setting Download folder.
 - `crates/log_nsh/src/device/remote.rs`: `FileEntry` thêm `perm`, `owner`, `group`, `link_target`. Trait `Remote` thêm `chmod`, `create_file`, `walk`, `exists`, có cài mặc định trả về "not supported".
 - `crates/log_nsh/src/device/ssh.rs` và `crates/log_core/src/remote/session.rs`, `browse.rs`: SFTP session được giữ lại, `list_dir` trả thêm quyền, owner và đích của link.

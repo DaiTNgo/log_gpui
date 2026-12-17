@@ -136,7 +136,7 @@ Khi tick nhiều dòng, hộp mở với quyền của dòng đầu, và áp cho
 
 App ghi `cd '<path>'\n` vào Device Shell bằng `write_term`, trong đó dấu `'` được escape thành `'\''`. Shell được focus. Nếu "Follow the Shell’s folder" đang bật thì Files tự ở đúng thư mục đó. Khi Shell đang chạy một chương trình (không ở prompt), lệnh vẫn được gõ vào, giống MobaXterm. Tooltip ghi rõ điều này.
 
-### 11. Kéo ra Finder hoặc Explorer cần nsh
+### 11. Kéo ra Finder hoặc Explorer cần nsh (tách sang change `files-drag-out`)
 
 nsh 0.10.0 chưa có nguồn kéo ra ngoài app. Hướng làm: thêm vào nsh-core một API kiểu `drag_files_out(names, provider)`. Trên macOS dùng `NSFilePromiseProvider`, trên Windows dùng `IDataObject` với `CFSTR_FILEDESCRIPTOR`/`FILECONTENTS` hoặc CF_HDROP vào thư mục tạm rồi chép. Khi người dùng thả, app tải về đúng thư mục đích.
 
@@ -178,7 +178,7 @@ Nguyên tắc: khi Files khác Explorer, Finder, WinSCP hay MobaXterm mà không
 - [Thư mục hàng nghìn file làm `rt` cập nhật quá nhiều] → Tiến độ của Transfer thư mục được gộp, tối đa khoảng 10 lần mỗi giây như hiện nay. Từng file con không thành một dòng riêng.
 - [Xoá đệ quy qua SFTP chậm với cây lớn] → Có tiến độ và Cancel, và hộp xác nhận báo trước số lượng.
 - [Hai cột mới làm dock hẹp bị chật] → Ẩn mặc định. Bật lên thì cột Name co lại và tên bị cắt bằng `…`.
-- [Kéo ra ngoài app phụ thuộc nsh] → Tách thành nhóm task cuối. Phần còn lại vẫn ship được.
+- [Kéo ra ngoài app phụ thuộc nsh] → Tách sang change `files-drag-out`. Phần còn lại ship được.
 - [Đổi `FileEntry` làm hỏng Fake Remote và test] → Thêm các trường mới là `Option`, với `Default`.
 
 ## Implementation notes
@@ -217,4 +217,3 @@ What the code does where it differs from the decisions above:
 ## Open Questions
 
 - Có nên cho `rm -rf` qua exec như một lựa chọn khi cây quá lớn (ví dụ trên 10.000 entry) không?
-- nsh là repo người dùng tự sửa được, hay phải chờ upstream có API kéo ra ngoài?

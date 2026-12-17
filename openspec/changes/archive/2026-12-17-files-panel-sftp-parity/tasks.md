@@ -92,14 +92,11 @@
 - [x] 7d.9 Tests: chữ trên toolbar, ⌥Space, Follow vào Log Space đang mở, Enter = Keep both, × trên dòng chờ và dòng xong, 3 file cùng lúc
 - [x] 7d.10 Không layout shift: ô Filter mở trong dòng đường dẫn; Deleting… và Waiting for *.log nằm trong dòng gợi ý cao cố định; test đo vị trí danh sách
 
-## 8. Drag out to Finder/Explorer (depends on nsh)
+## 8. Drag out to Finder/Explorer
 
-- [ ] 8.1 Spike: confirm nsh-core can be a file-drag source to other apps (NSFilePromiseProvider on macOS, IDataObject on Windows); write down the result in design.md
-- [ ] 8.2 Add the API to nsh-core, or pick the fallback (download to a temp folder, then drag out as local files)
-- [ ] 8.3 Make ticked rows (or the dragged row) a drag source; on drop, queue downloads to the place dropped, folders included
-- [ ] 8.4 Check by hand on macOS and on the Windows Cloud PC
+Tách sang change `files-drag-out` (cần nsh hỗ trợ kéo ra ngoài app).
 
 ## 9. Wrap up
 
-- [ ] 9.1 Update `openspec/specs/device-connection` and add the two new specs when archiving
+- [x] 9.1 Update `openspec/specs/device-connection` and add the two new specs when archiving
 - [x] 9.2 Run the related tests only (`cargo test --test devices`, `device_downloads`, `device_rename`, `device_shell_folder` and the new test files)
