@@ -141,7 +141,10 @@ fn field_hint(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, placeho
     let creating = name == ADDING;
     // The field the form's error line is about is outlined in the error color.
     let (nk, fid) = (name.to_string(), id.to_string());
-    let outlined = move || w.dev.form_error.with(|e| e.as_ref().is_some_and(|(k, _, f)| *k == nk && *f == Some(fid.as_str())));
+    // An ADB Device with neither a serial nor an address is reported at the serial; over Wi-Fi the
+    // form shows the Address instead, and that is the field that takes it.
+    let adb_address = id == "set-host" && draft(w, name).is_some_and(|d| d.kind == Kind::Adb);
+    let outlined = move || w.dev.form_error.with(|e| e.as_ref().is_some_and(|e| e.key == nk && (e.field == Some(fid.as_str()) || (adb_address && e.field == Some("set-adb-serial")))));
     let ssh = draft(w, name).is_some_and(|d| d.kind == Kind::Ssh);
     // An SSH Host takes a pasted `user@host:port` or `ssh …` apart (on a paste, on leaving it, on Enter).
     let ssh_host = ssh && id == "set-host";
