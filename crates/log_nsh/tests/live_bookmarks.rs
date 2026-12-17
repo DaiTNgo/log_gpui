@@ -120,7 +120,8 @@ fn live_bookmarks_keep_lines_no_longer_held() {
     // 19 more lines: app holds 23, more than its Live Window (20) allows, so
     // its three oldest (api line 0, 1, 2) leave.
     fake.grow(APP, &lines(5, 24));
-    until(&mut app, "grown", |a| has(a, "4 of 21") && shows(a, "id:bm-1-gone-3"));
+    // The line selected last (the worker's api line 3, row 4) follows its line to row 1 (live-keep-place).
+    until(&mut app, "grown", |a| has(a, "1 of 21") && shows(a, "id:bm-1-gone-3"));
     settle(&mut app, 200);
     assert!(shows(&app, "id:bm-1-gone-3") && count(&app, "id:bm-card-1 >> text:no longer held") == 1, "api line 2 no longer held: {:?}", texts(&app));
     assert!(shows(&app, "id:bm-card-1 >> text:/api line 4$/"), "api line 4 still has its text: {:?}", texts(&app));

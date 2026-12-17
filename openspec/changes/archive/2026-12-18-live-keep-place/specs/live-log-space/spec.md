@@ -2,8 +2,8 @@
 
 ### Requirement: Giữ chỗ đang đọc khi không Follow
 Khi Follow đang tắt, mỗi build mới của một Live Log Space SHALL giữ nguyên trên màn hình dòng log ở đầu view, và SHALL giữ Line Selection trên đúng các dòng log đã chọn. Dòng log được nhận diện theo file và vị trí của dòng trong file đó, SHALL NOT theo số row. Điều này SHALL đúng khi dòng mới của một file khác được trộn theo thời gian vào phía trên view, khi dòng cũ rời Live Window, và khi Load more đọc thêm dòng ở phía trên.
-- Nếu dòng ở đầu view đã rời Live Window, view SHALL tới dòng cũ nhất còn giữ.
-- Nếu dòng đang chọn đã rời Live Window, Line Selection SHALL chuyển tới dòng cũ nhất còn giữ. Nếu mọi dòng của Line Selection đều đã rời, Line Selection SHALL bị xoá.
+- Nếu một dòng đang hiện trong view đã rời Live Window, view SHALL tới dòng cũ nhất còn giữ, dưới Break báo rằng dòng cũ hơn đã rời đi.
+- Nếu dòng đang chọn (dòng Inspector hiện) đã rời Live Window, nó SHALL chuyển tới dòng cũ nhất còn giữ. Những dòng của Line Selection đã rời SHALL bị bỏ khỏi Line Selection; nếu không còn dòng nào, Line Selection SHALL bị xoá.
 - Số dòng mới hiện cạnh nút Follow SHALL chỉ đếm những dòng tới ở phía dưới dòng ở đầu view.
 - Quy tắc này SHALL áp cho Log Space và cho File View của từng file. Khi Follow bật, view SHALL vẫn đứng ở dòng mới nhất như hiện nay.
 
@@ -19,8 +19,8 @@ Khi Follow đang tắt, mỗi build mới của một Live Log Space SHALL giữ
 - **WHEN** Follow tắt, `app.log` vượt Live Window, và 10.000 dòng cũ nhất của nó bị bỏ, nhưng dòng ở đầu view vẫn còn giữ
 - **THEN** view không nhảy: dòng ở đầu view vẫn là dòng đó
 
-#### Scenario: Dòng ở đầu view đã rời Live Window
-- **WHEN** Follow tắt, view đang ở những dòng cũ nhất, và những dòng đó rời Live Window
+#### Scenario: Dòng đang hiện đã rời Live Window
+- **WHEN** Follow tắt, view đang ở những dòng cũ nhất của `app.log`, và vài dòng trong số đó rời Live Window
 - **THEN** view tới dòng cũ nhất còn giữ, và Break ở đầu view báo rằng dòng cũ hơn đã rời đi
 
 #### Scenario: Follow bật

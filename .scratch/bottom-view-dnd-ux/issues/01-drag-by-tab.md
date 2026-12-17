@@ -1,6 +1,6 @@
 # 01: Kéo nhóm bằng chính tab của nó
 
-**Status:** needs-triage
+**Status:** resolved
 
 Parent: `.scratch/bottom-view-dnd-ux/PRD.md`
 
@@ -17,3 +17,9 @@ Parent: `.scratch/bottom-view-dnd-ux/PRD.md`
 - [ ] Quyết định với người dùng, sửa spec `bottom-view-layout`
 - [ ] `drag_value` + `drag_preview` trên tab (Focus Tab, danh sách Bookmarks, Terminal, Inspector) ở hàng tab và trên thanh island
 - [ ] Test: bấm nhanh chuyển tab, kéo tab thì vào chế độ kéo, × không kéo
+
+## Comments
+
+**2026-12-17, người dùng:** đồng ý kéo bằng tab, long press hiện proxy ngay. Làm trong change `bottom-view-drag-by-tab`.
+
+**2026-12-17:** đã làm trong change `bottom-view-drag-by-tab` (chưa thử tay).

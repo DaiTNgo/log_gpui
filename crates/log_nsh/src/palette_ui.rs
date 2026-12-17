@@ -916,7 +916,8 @@ fn dialog(w: Ws) -> View {
         .test_id("palette")
         .on_press(|| {})
         .child(field_bar(w))
-        .child(scroll().flex_1().min_h(px(0.0)).max_h(px(LIST_H)).child(list(w)))
+        // No flex_1: the box has a max height, not a height, so a basis of 0 would collapse the list.
+        .child(scroll().min_h(px(0.0)).max_h(px(LIST_H)).child(list(w)))
         .child(foot(w))
 }
 

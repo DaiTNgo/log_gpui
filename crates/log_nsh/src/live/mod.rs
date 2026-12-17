@@ -174,6 +174,9 @@ pub struct Live {
     pub at_end: Signal<bool>,
     /// Rows added while the view was scrolled up.
     pub unseen: Signal<usize>,
+    /// The first and last row the Main View shows (as it last said): what a
+    /// build keeps in place while Follow is off (live-keep-place). Read untracked.
+    pub view_rows: Signal<Option<(usize, usize)>>,
     pub pk: picker::PkState,
     /// "Android devices" in the Open picker.
     pub android: android::AndroidState,
@@ -203,7 +206,7 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Self {
-        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), pk: picker::PkState::new(), android: android::AndroidState::new(), logcat_edit: logcat_edit::LogcatEdit::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new() }
+        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), view_rows: signal(None), pk: picker::PkState::new(), android: android::AndroidState::new(), logcat_edit: logcat_edit::LogcatEdit::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new() }
     }
 }
 
@@ -973,34 +976,140 @@ fn take_in(w: Ws, id: u64, ls: &Shared, changed: bool, prepared: Option<Prepared
     batch(|| {
         if let Some(space) = built {
             let shared = SharedSpace { id, space: space.clone(), part: None };
-            let before = w.loaded_space_untracked(id).map(|s| s.space.len());
             w.put_loaded(id, SpaceKind::Live, space.clone());
-            // The tab shown takes the new build without moving: its selection and place stay.
+            // The tab shown takes the new build without moving: the list keeps the
+            // line in view where it is (its rows are keyed by line), and the
+            // selection follows its lines (live-keep-place).
+            let shown_before = w.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id).map(|f| f.space.clone()));
             let showing = w.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id).map(|f| f.part));
+            let mut shown_now = None;
             match showing {
                 Some(None) => {
                     w.stats.set(Some(space.stats.clone()));
+                    shown_now = Some(space.clone());
                     w.file.set(Some(shared));
                 }
                 Some(Some(i)) => {
                     if let Some(alone) = space.alone(i) {
                         w.stats.set(Some(alone.stats.clone()));
+                        shown_now = Some(alone.clone());
                         w.file.set(Some(SharedSpace { id, space: alone, part: Some(i) }));
                     }
                 }
                 None => {}
             }
-            if showing.is_some() {
-                let grew = space.len().saturating_sub(before.unwrap_or(0));
-                if !w.live.at_end.get_untracked() && grew > 0 {
-                    w.live.unseen.set(w.live.unseen.get_untracked() + grew);
-                }
+            if let (Some(before), Some(now)) = (shown_before, shown_now) {
+                keep_place(w, &before, &now);
             }
         }
         if !has_info || (!stale && (changed || waits || fresh)) {
             show_info(w, id);
         }
     });
+}
+
+/// The rows a new build of the Log Space shown moved (`before` was shown,
+/// `now` is): the selection, the Line Selection and where a Shift-click
+/// starts follow their lines by [`crate::space::Space::row_key`]. A selected
+/// line no longer held goes to the oldest line held; a Line Selection loses
+/// its lines that left, and is cleared when none is left. With Follow off, a line in view that left the Live Window takes
+/// the view to the oldest line held, and only the rows that came below the
+/// view count as new. (The list itself keeps the line in view where it is:
+/// its rows are keyed by the same key, `grid`.) A build that only added rows
+/// at the end (the same lineage) moves nothing.
+fn keep_place(w: Ws, before: &crate::space::Space, now: &crate::space::Space) {
+    let following = w.live.at_end.get_untracked();
+    if before.lineage() == now.lineage() {
+        let grew = now.len().saturating_sub(before.len());
+        if !following && grew > 0 {
+            w.live.unseen.set(w.live.unseen.get_untracked() + grew);
+        }
+        return;
+    }
+    let selected = w.selected.get_untracked();
+    let lines = w.marks.lines.get_untracked();
+    let anchor = w.marks.anchor.get_untracked();
+    let text_row = w.marks.text_sel.with_untracked(|t| t.as_ref().map(|t| t.row));
+    let view = w.live.view_rows.get_untracked().filter(|_| !following);
+    // The rows asked about, by their line.
+    let asked: Vec<usize> = selected.into_iter().chain(lines.iter().copied()).chain(anchor).chain(text_row).chain(view.into_iter().flat_map(|(a, b)| a..=b)).collect();
+    if asked.is_empty() {
+        return;
+    }
+    let keys: std::collections::HashMap<(u64, i64), usize> = asked.iter().filter_map(|&r| Some((before.row_key(r)?, usize::MAX))).collect();
+    let rows = rows_now(now, keys);
+    let to = |r: usize| before.row_key(r).and_then(|k| rows.get(&k).copied()).filter(|&n| n != usize::MAX);
+    // The oldest line held, for a line that left.
+    let oldest = (now.len() > 0).then_some(0);
+    if let Some(r) = selected {
+        let n = to(r).or(oldest);
+        if n != selected {
+            w.selected.set(n);
+        }
+    }
+    if !lines.is_empty() {
+        // Its lines that left go from it; none left, it is cleared.
+        let mut moved: Vec<usize> = lines.iter().filter_map(|&r| to(r)).collect();
+        moved.sort_unstable();
+        moved.dedup();
+        if moved != lines {
+            w.marks.lines.set(moved);
+        }
+    }
+    if let Some(r) = anchor {
+        let n = to(r).or(oldest);
+        if n != anchor {
+            w.marks.anchor.set(n);
+        }
+    }
+    if let Some(r) = text_row {
+        match to(r) {
+            Some(n) if n != r => w.marks.text_sel.update(|t| {
+                if let Some(t) = t {
+                    t.row = n;
+                }
+            }),
+            Some(_) => {}
+            None => w.marks.text_sel.set(None),
+        }
+    }
+    if let Some((top, last)) = view {
+        if (top..=last).any(|r| to(r).is_none() && before.row_key(r).is_some()) {
+            // A line in view left the Live Window (its file's oldest go first, so
+            // what was read is going): to the oldest line held, under the Break
+            // that says older lines left.
+            w.list.scroll_to_offset(px(0.0), false);
+        }
+        // New rows below the view only: those merged in above are not new to read.
+        let below = |len: usize, at: usize| len.saturating_sub(at + 1);
+        let grew = match to(last) {
+            Some(n) => below(now.len(), n).saturating_sub(below(before.len(), last)),
+            None => now.len().saturating_sub(before.len()),
+        };
+        if grew > 0 {
+            w.live.unseen.set(w.live.unseen.get_untracked() + grew);
+        }
+    }
+}
+
+/// The row of `now` of each line in `keys` (`usize::MAX` for one it no
+/// longer holds): one pass over its rows.
+fn rows_now(now: &crate::space::Space, mut keys: std::collections::HashMap<(u64, i64), usize>) -> std::collections::HashMap<(u64, i64), usize> {
+    let mut left = keys.len();
+    for n in 0..now.len() {
+        if left == 0 {
+            break;
+        }
+        if let Some(k) = now.row_key(n) {
+            if let Some(slot) = keys.get_mut(&k) {
+                if *slot == usize::MAX {
+                    *slot = n;
+                    left -= 1;
+                }
+            }
+        }
+    }
+    keys
 }
 
 /// What the top bar and status bar show of the Live Log Space `id`, against
@@ -1568,7 +1677,11 @@ fn downloads_dir() -> std::path::PathBuf {
 }
 
 /// The view moved: Follow is on while its newest row shows; back there, the count of new rows goes.
-pub fn viewed(w: Ws, last: Option<usize>) {
+pub fn viewed(w: Ws, rows: Option<(usize, usize)>) {
+    if w.live.view_rows.get_untracked() != rows {
+        w.live.view_rows.set(rows);
+    }
+    let last = rows.map(|(_, last)| last);
     let n = w.line_count();
     let at_end = n == 0 || last.is_some_and(|l| l + 1 >= n);
     if w.live.at_end.get_untracked() != at_end {

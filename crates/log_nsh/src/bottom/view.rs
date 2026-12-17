@@ -1,13 +1,14 @@
-//! What the Bottom View draws: the tab row, a part on a side with its bar,
-//! and a part's own window.
+//! What the Bottom View draws: each column's tab row (every tab a grip that
+//! drags its group), the open groups, the drag's preview layers and a
+//! group's own window.
 
-use super::dnd::{bottom_touch, drag_left, drag_over, drop_group, splitter};
+use super::dnd::{bottom_touch, drag_left, drag_over, drop_group, drop_lift, edge_bands, lift, splitter};
 use super::layout::*;
 use super::*;
 use crate::bookmarks::{LIST_NAME_MAX, cancel_rename, close_list, commit_rename, list_name, new_list, open_list, start_rename};
 use crate::kit::*;
 use nsh_core::element::desktop::{popup_menu_at, window as app_window};
-use nsh_core::TouchEvent;
+use nsh_core::{Cursor, TouchEvent};
 use std::rc::Rc;
 
 /// The name on list `n`'s tab: its name, or the field while it is renamed.
@@ -39,6 +40,7 @@ fn list_label(w: Ws, n: u32, open: bool, lit: impl Fn() -> bool + Copy + 'static
                 .border_color(rgb(pal::ACCENT_BORDER.get()))
                 .text_size(px(font::MONO))
                 .label("List name")
+                .drag_value(DragValue::new(NoDrag))
                 .value(t)
                 .on_change(move |s: &str| t.set(s.chars().take(LIST_NAME_MAX).collect()))
                 .on_submit(move |_: &str| commit_rename(w))
@@ -105,19 +107,14 @@ fn btn(w: Ws, path: &'static str, label: impl Into<SharedString>, id: String, pr
         .child(icon(path, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
 }
 
-/// The place icon of group `k` in the Bottom View: a quick click opens the
-/// places menu; dragging it carries its group through Native Shell's in-app
-/// drag and drop.
+/// The place icon of group `k` in the Bottom View: it opens the places
+/// menu. A group is dragged by its tabs (`grip`), not by this.
 fn place_btn(w: Ws, k: FpTab) -> View {
     let id = format!("{}-place", id_of(k));
     box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
         .flex_shrink_0()
-        .label(PLACE_DRAG_TIP)
+        .label(PLACE_TIP)
         .test_id(&id)
-        // Dimmed while it is dragged (its group stays where it is until the drop).
-        .opacity(move || if w.bottom.dragged.get() == Some(k) { alpha::DISABLED } else { 1.0 })
-        .drag_value(DragValue::new(k))
-        .drag_preview(drag_preview(k))
         .on_press(move |e: &PressEvent| place_menu(w, k, e.page_position))
         .child(icon(PLACE_ICON, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
 }
@@ -143,8 +140,31 @@ const SPLIT_ICON: &str = "M2 3h12v10H2z M8 3v10";
 const DOCK_ICON: &str = "M2.5 4.5h8v8h-8z M5.5 4.5V2.5h8v8h-3";
 /// The place icon: a maximize sign (it opens the places menu, it resizes nothing).
 const PLACE_ICON: &str = "M2.5 6V2.5H6 M10 2.5h3.5V6 M13.5 10v3.5H10 M6 13.5H2.5V10";
-const PLACE_TIP: &str = "Move: left, right, new window";
-const PLACE_DRAG_TIP: &str = "Move: click for places, hold to drag";
+const PLACE_TIP: &str = "Move: split, move to another column or a window (or drag a tab)";
+
+/// The value a drag from a tab's × or a name being edited carries: no
+/// place takes it, so pressing there and moving drags no group (and the
+/// press is no click on ×).
+pub(super) struct NoDrag;
+
+/// How long a press on a tab lasts before its group is held up.
+const LIFT_MS: f32 = 350.0;
+
+/// A tab of group `k` made a grip of the whole group: dragging it carries
+/// `k` (a quick press still opens it), and a long press holds the group up
+/// at once (`lift`), before the pointer moves.
+fn grip(w: Ws, k: FpTab, t: View) -> View {
+    t.drag_value(DragValue::new(k))
+        .drag_preview(drag_preview(k))
+        .long_press_delay(LIFT_MS)
+        .on_long_press(move |e: &PressEvent| lift(w, k, e.page_position.x.0, e.page_position.y.0))
+        .on_press_up(move || drop_lift(w))
+}
+
+/// Group `k` is held up or dragged (read where it is drawn, never by a tab row being built).
+fn held(w: Ws, k: FpTab) -> bool {
+    w.bottom.lifted.with(|l| l.map(|(g, _, _)| g)) == Some(k) || w.bottom.dragged.get() == Some(k)
+}
 /// A tray with an arrow going up out of it: Export…
 const EXPORT_ICON: &str = "M8 10V2.5 M5.2 5.2 8 2.5l2.8 2.7 M3 9.5v4h10v-4";
 
@@ -216,6 +236,8 @@ fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>
         .bg(rgb(pal::DOCK.get()))
         // Slid along the tab row while a drag there shows a new order (read here only: nothing is built again).
         .left(move || px(w.bottom.rail_dx.with(|a| a[idx(k)])))
+        // Dimmed while held up or dragged: it stays where it is until the drop.
+        .opacity(move || if held(w, k) { alpha::DISABLED } else { 1.0 })
         .test_id(&format!("bv-group-{id}"));
     b = if open { b.flex_shrink(1.0).min_w(px(0.0)) } else { b.flex_shrink_0() };
     let mut tab_row_inner = view().flex_row().items_stretch().h_full();
@@ -313,6 +335,7 @@ fn tab_of(label: impl IntoElement + 'static, id: String, open: bool, lit: impl F
                 .hover(move |s| s.bg(rgb(pal::blend(ground, pal::FG.get(), alpha::HOVER_STRONG))))
                 .label("Close tab")
                 .test_id(&cid)
+                .drag_value(DragValue::new(NoDrag))
                 .on_press(move || f())
                 .child(icon(ic::CLOSE, CLOSE_GLYPH).text_color(rgb(pal::MUTED.get())))
         })));
@@ -366,12 +389,12 @@ fn tab_row(w: Ws, c: usize, first: bool) -> View {
                     FpTab::Focus => {
                         for (i, t) in tabs.iter().enumerate() {
                             let is_open = in_group && i == active;
-                            group.push(
+                            group.push(grip(w, k,
                                 focus_tab(w, i, t.number, tabs.len(), is_open, lit)
                                     .label("Focus Tab — the lines passing Filter and Search, looked through with its own Find")
                                     .on_press(move || crate::focus_pane::open_tab(w, i))
                                     .on_context_menu(move |e: &ContextMenuEvent| crate::focus_pane::tab_menu(w, i, e.page_position)),
-                            );
+                            ));
                         }
                     }
                     FpTab::Bookmarks => {
@@ -380,12 +403,12 @@ fn tab_row(w: Ws, c: usize, first: bool) -> View {
                             let is_open = in_group && n == list;
                             let id = if n == 1 { "fp-bookmarks".to_string() } else { format!("fp-bookmarks-{n}") };
                             let close: Close = Some(many.then(|| (format!("bm-list-{n}-close"), Box::new(move || close_list(w, n)) as Box<dyn Fn()>)));
-                            group.push(
+                            group.push(grip(w, k,
                                 tab_of(list_label(w, n, is_open, lit), id, is_open, lit, close)
                                     .label("Bookmarks — lines kept by hand, with a note")
                                     .on_press(move |e: &PressEvent| press_list(w, n, e, || open_list(w, n)))
                                     .on_context_menu(move |e: &ContextMenuEvent| list_menu(w, n, e.page_position)),
-                            );
+                            ));
                         }
                     }
                     FpTab::Terminal | FpTab::Inspector | FpTab::Otel => {
@@ -394,12 +417,12 @@ fn tab_row(w: Ws, c: usize, first: bool) -> View {
                             FpTab::Otel => "OpenTelemetry — the traces of this Log Space, and their spans' lines".to_string(),
                             _ => format!("Inspector  {} — the current line exactly as stored", crate::palette_ui::key_label("mod+i")),
                         };
-                        group.push(
+                        group.push(grip(w, k,
                             tab(ui(name_of(k)), format!("bv-tab-{}", id_of(k)), in_group, lit, None)
                                 .label(tip)
                                 .on_press(move || open_on(w, k))
                                 .on_context_menu(move |e: &ContextMenuEvent| place_menu(w, k, e.page_position)),
-                        );
+                        ));
                     }
                 }
                 v = v.child(group_box(w, k, group, Some(Rc::new(move || actions(w, k))), in_group, move || lit_part.get() == Some(k)).element_ref(&w.bottom.group_refs[idx(k)]));
@@ -545,6 +568,7 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
         // one, on the window's own ground, a gap between them and around them.
         let split = computed(move || cols(w).len() > 1);
         let (frame, insert) = drop_zone(w);
+        let (proxy, bands, grabbing) = lift_layers(w);
         view()
             .flex_none()
             .relative()
@@ -581,8 +605,11 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
                     row
                 })
             })))
+            .child(bands)
             .child(frame)
             .child(insert)
+            .child(proxy)
+            .child(grabbing)
     })
 }
 
@@ -662,6 +689,58 @@ fn drop_zone(w: Ws) -> (impl IntoElement, impl IntoElement) {
                 .test_id("bv-drop-line")
     });
     (frame, insert)
+}
+
+/// What shows while a group is held up by a long press or dragged, outside
+/// the columns built from the layout (showing it builds no tab again, so
+/// the tab pressed stays the drag's source); none takes a touch's place in
+/// a drop. `proxy`: the group's name at the pointer while it is held and
+/// has not moved (the same view as Native Shell's preview, anchored the
+/// same way, so it takes over without a jump). `bands`: each column's edge
+/// bands, faint, where a drop makes a new column. `grabbing`: the closed
+/// hand over the Bottom View while the drag is on it.
+fn lift_layers(w: Ws) -> (impl IntoElement, impl IntoElement, impl IntoElement) {
+    let b = w.bottom;
+    let held = computed(move || b.lifted.with(|l| l.is_some()) || b.dragged.with(|d| d.is_some()));
+    let rel = move |r: Rect| b.shown_at.get().map(|s| Rect { x: r.x - s.x, y: r.y - s.y, ..r });
+    let proxy = dynamic(move || {
+        let Some((k, x, y)) = b.lifted.get() else { return view() };
+        let at = b.shown_at.get_untracked().map_or((x, y), |s| (x - s.x, y - s.y));
+        untracked(|| drag_preview(k).absolute().left(px(at.0)).top(px(at.1)).pointer_events(PointerEvents::None).test_id("bv-lift-proxy"))
+    });
+    let bands = dynamic(move || {
+        if !held.get() {
+            return view();
+        }
+        let rects: Vec<Rect> = edge_bands(&b.col_at.get(), &b.bar_at.get()).into_iter().filter_map(rel).collect();
+        untracked(|| {
+            let mut v = view().absolute().left(px(0.0)).top(px(0.0)).w(px(0.0)).h(px(0.0)).pointer_events(PointerEvents::None);
+            for (i, r) in rects.into_iter().enumerate() {
+                v = v.child(
+                    view()
+                        .absolute()
+                        .left(px(r.x + 2.0))
+                        .top(px(r.y + 2.0))
+                        .w(px((r.w - 4.0).max(0.0)))
+                        .h(px((r.h - 4.0).max(0.0)))
+                        .border(px(1.0))
+                        .border_dashed()
+                        .border_color(rgb(pal::LINE.get()))
+                        .rounded(px(radius::XL))
+                        .pointer_events(PointerEvents::None)
+                        .test_id(&format!("bv-edge-{}-{}", i / 2, if i % 2 == 0 { "left" } else { "right" })),
+                );
+            }
+            v
+        })
+    });
+    // The closed hand needs a view of its own over the Bottom View: a drop
+    // is found by the destinations' frames, not by what is under the
+    // pointer, so it takes nothing from the drag.
+    let grabbing = when(move || b.dragged.with(|d| d.is_some()), move || {
+        view().absolute().left(px(0.0)).right(px(0.0)).top(px(0.0)).bottom(px(0.0)).cursor(Cursor::Grabbing).test_id("bv-grabbing")
+    });
+    (proxy, bands, grabbing)
 }
 
 /// A window of its own for each part in that place (titled with its name

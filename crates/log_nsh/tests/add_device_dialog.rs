@@ -90,6 +90,9 @@ fn add_device_dialog() {
     let (cx, cy, cw, ch) = bounds(&app, "add-dialog");
     let (ax, ay, aw, ah) = bounds(&app, "add-dialog-add");
     assert_eq!(cw.round() as i32, 680, "the card's width");
+    // The form has room: it is not collapsed to nothing between the head and the foot.
+    let (_, ny, _, nh) = bounds(&app, "set-name");
+    assert!(ch > 250.0 && nh > 10.0 && ny >= cy && ny + nh <= cy + ch, "the form shows in the card: name {:?} in card {:?}", (ny, nh), (cy, ch));
     assert!(cy >= 71.0 && cy + ch <= 900.0, "the card is inside the window: {:?}", (cx, cy, cw, ch));
     assert!(ax >= cx && ax + aw <= cx + cw && ay >= cy && ay + ah <= cy + ch + 0.5, "Add is inside the card: {:?} in {:?}", (ax, ay, aw, ah), (cx, cy, cw, ch));
 

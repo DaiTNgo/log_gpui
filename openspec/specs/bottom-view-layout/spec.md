@@ -3,102 +3,108 @@
 ## Purpose
 TBD - created by archiving change bottom-view-placement. Update Purpose after archive.
 ## Requirements
-### Requirement: Ba chỗ đặt của một phần
-Mỗi phần của Bottom View (Focus Tab, Bookmarks, Terminal, Inspector) SHALL ở đúng một trong các chỗ: Tab (trong hàng tab của Bottom View), Left hoặc Right (cột bên trái hoặc bên phải của Bottom View, cao bằng Bottom View), hoặc Window (một cửa sổ riêng của hệ điều hành). Hệ thống SHALL NOT có chỗ đặt nổi trên cửa sổ. Bất kỳ số phần nào cũng có thể ở Left hoặc Right cùng lúc, xếp cạnh nhau từ trái sang phải theo thứ tự chung (`order`) của Bottom View. Phần ở Left hay Right SHALL NOT còn trong hàng tab. Chỗ đặt của mỗi phần và thứ tự chung (`order`) của bốn phần SHALL được nhớ cho toàn ứng dụng; lệnh "Reset Panel Layout" SHALL đưa mọi phần về Tab theo thứ tự mặc định `Focus, Bookmarks, Terminal, Inspector`.
-
-#### Scenario: Right
-- **WHEN** Bottom View đang ở Focus Tab và người dùng đưa Inspector sang Right
-- **THEN** Focus Tab ở bên trái, Inspector ở bên phải, và Inspector không còn trong hàng tab
-
-#### Scenario: Left
-- **WHEN** Bottom View đang ở Focus Tab và người dùng đưa Bookmarks sang Left
-- **THEN** Bookmarks ở bên trái, Focus Tab ở bên phải
-
-#### Scenario: Nhiều phần ở hai bên cùng lúc
-- **WHEN** Inspector đang ở Right và người dùng đưa Bookmarks sang Left
-- **THEN** Bookmarks ở Left, hàng tab còn lại ở giữa, và Inspector vẫn ở Right
-
-#### Scenario: Không có chỗ nổi
-- **WHEN** người dùng mở menu chỗ đặt của bất kỳ phần nào
-- **THEN** menu không có "Float" hay "Floating"
-
-#### Scenario: Chỗ đặt và thứ tự đã lưu
-- **WHEN** người dùng sắp thứ tự `Bookmarks, Focus, Inspector, Terminal`, đặt Bookmarks ở Left, thoát rồi mở lại ứng dụng
-- **THEN** Bookmarks vẫn ở Left và thứ tự các nhóm được giữ nguyên như trước khi thoát
-
 ### Requirement: Icon và menu chỗ đặt
-Khung của nhóm đang mở trong hàng tab của Bottom View, và hàng tab của phần đang ở Left hay Right, SHALL có đúng một icon chỗ đặt. Bấm icon SHALL mở menu gồm "Left", "Right", "Open in new window", và "Back to tab" khi phần đó không ở Tab; mục ứng với chỗ đang dùng SHALL có dấu tích. Bấm icon SHALL NOT tự đổi kích thước hay chỗ đặt của phần. Khung SHALL NOT có nút riêng "Split right" hay "Dock". Menu chuột phải trên một tab của Bottom View SHALL có cùng các mục chỗ đặt. Với nhóm có nhiều tab (Focus Tab, Bookmarks), menu SHALL tác động lên tab đang mở của nhóm.
+Nhóm đang mở của mỗi cột SHALL có đúng một icon chỗ đặt trong khung của nó trên hàng tab. Bấm icon SHALL mở menu gồm "Split Left", "Split Right", "Move to ▸" (mỗi cột khác một mục, gọi theo tên các nhóm trong cột đó) và "Open in new window". "Split Left" và "Split Right" SHALL đưa nhóm vào một cột mới ngay bên trái hoặc bên phải cột hiện tại của nó, và SHALL mờ đi khi nhóm đứng một mình trong cột. "Move to ▸" SHALL không có khi chỉ có một cột. Bấm icon SHALL NOT tự đổi kích thước hay chỗ của nhóm. Kéo trên icon chỗ đặt SHALL NOT kéo nhóm. Menu chuột phải trên một tab của Bottom View SHALL có cùng các mục. Với nhóm có nhiều tab (Focus Tab, Bookmarks), menu SHALL tác động lên cả nhóm. Nhóm ở Window SHALL để lại một chip ở cuối hàng tab của cột thứ nhất; bấm chip SHALL đưa nhóm về cuối cột thứ nhất.
 
-#### Scenario: Mở menu
-- **WHEN** Inspector đang là tab đang mở và người dùng bấm icon chỗ đặt
-- **THEN** menu có "Left", "Right" và "Open in new window", không có "Back to tab"
+#### Scenario: Mở menu trong một cột
+- **WHEN** chỉ có một cột, Inspector đang mở, người dùng bấm icon chỗ đặt
+- **THEN** menu có "Split Left", "Split Right" và "Open in new window", không có "Move to ▸"
 
-#### Scenario: Back to tab
-- **WHEN** Inspector đang ở Right và người dùng bấm icon chỗ đặt ở hàng tab của nó rồi chọn "Back to tab"
-- **THEN** Inspector trở lại hàng tab và Bottom View không còn chia đôi
+#### Scenario: Split Right
+- **WHEN** chỉ có một cột `[Focus, Bookmarks, Inspector]`, người dùng chọn "Split Right" cho Inspector
+- **THEN** Bottom View có hai cột `[Focus, Bookmarks] [Inspector]`
+
+#### Scenario: Move to một cột khác
+- **WHEN** các cột là `[Focus] [Bookmarks] [Inspector]`, người dùng chọn "Move to ▸ Bookmarks" cho Inspector
+- **THEN** các cột là `[Focus] [Bookmarks, Inspector]`
+
+#### Scenario: Split mờ khi đứng một mình
+- **WHEN** Inspector đứng một mình trong cột thứ hai và người dùng mở menu chỗ đặt của nó
+- **THEN** "Split Left" và "Split Right" mờ đi, "Move to ▸" có cột thứ nhất
 
 #### Scenario: Open in new window
 - **WHEN** người dùng chọn "Open in new window" cho Terminal
-- **THEN** Terminal mở trong một cửa sổ riêng, và hàng tab có chip để đưa nó về
+- **THEN** Terminal mở trong một cửa sổ riêng, và hàng tab của cột thứ nhất có chip để đưa nó về
 
 #### Scenario: Bấm icon không đổi gì
 - **WHEN** người dùng bấm icon chỗ đặt rồi nhấn Esc
-- **THEN** kích thước và chỗ đặt của mọi phần như trước
+- **THEN** kích thước và chỗ của mọi nhóm như trước
+
+#### Scenario: Icon chỗ đặt không kéo
+- **WHEN** người dùng nhấn trên icon chỗ đặt của Inspector rồi kéo tới dải mép phải và thả
+- **THEN** không có proxy, không có lớp phủ, và bố cục giữ nguyên
 
 ### Requirement: Kéo thả một phần
-Kéo trên icon chỗ đặt (`{id}-place`) của khung nhóm đang hoạt động (cả trong hàng tab lẫn ở cột Left/Right) SHALL đưa cả nhóm đó vào chế độ kéo mà không mở menu chỗ đặt và không cần tay nắm `⋮⋮` rời. Bấm thả nhanh trên icon chỗ đặt SHALL vẫn mở menu chỗ đặt như bình thường. Nhấn giữ hay kéo trên các tab, nút `+` hay các nút hành động khác của nhóm SHALL NOT kích hoạt kéo nhóm.
+Mỗi tab của một nhóm trên hàng tab của một cột (từng Focus Tab, từng danh sách Bookmarks, tab Terminal, tab Inspector) SHALL là tay nắm kéo của cả nhóm đó. Bấm thả nhanh trên tab SHALL vẫn mở tab đó; chuột phải SHALL vẫn mở menu; nhấp đúp SHALL vẫn đổi tên như bình thường. Kéo trên nút × của tab, nút `+` hay các nút hành động khác của nhóm SHALL NOT kéo nhóm. Với chuột và trackpad, nhấn rồi di chuyển SHALL bắt đầu kéo ngay, không cần giữ trước.
 
-Trong suốt khi ở chế độ kéo, Bottom View SHALL hiển thị nhãn tên nhóm đi theo con trỏ và SHALL báo trước chỗ nhóm sẽ rơi nếu thả tại vị trí hiện tại, nhưng SHALL NOT đổi chỗ đặt, thứ tự hay độ rộng thật của bất kỳ nhóm nào trước khi thả:
-- Khi nhóm Tab được kéo dọc đường ray hàng tab và con trỏ vượt qua tâm (50% độ rộng) của một khung nhóm khác trên hàng tab, các khung nhóm SHALL trượt ngay sang vị trí sẽ có sau khi đổi thứ tự (khung đang kéo vào chỗ đích, các khung bị vượt qua dịch sang nhường chỗ), không có lớp phủ.
-- Khi con trỏ ở một vùng mà thả xuống sẽ đổi bố cục (tách sang Left/Right, gộp về hàng tab, đổi chỗ hai cột bên, chuyển cột bên sang vế đối diện quanh nhóm Tab duy nhất), Bottom View SHALL hiển thị một lớp phủ viền màu accent trùm đúng vùng nhóm sẽ chiếm, kèm nhãn "Move here". Lớp phủ SHALL chỉ hiện theo con trỏ trong lúc kéo, SHALL đổi ngay khi con trỏ sang vùng khác và SHALL tắt khi con trỏ ở chỗ thả xuống không đổi gì hoặc rời Bottom View.
+Nhấn giữ một tab khoảng 350ms mà chưa di chuyển SHALL cầm nhóm lên: Bottom View SHALL hiện ngay nhãn tên nhóm (proxy) với góc trên trái tại con trỏ, SHALL làm mờ các tab của nhóm, và SHALL hiện mờ hai dải mép (viền đứt, không nhãn) của mọi cột. Khi con trỏ bắt đầu di chuyển, nhãn SHALL tiếp tục đi theo con trỏ mà không nhảy chỗ. Nhả chuột khi chưa di chuyển SHALL tắt nhãn và các dải mép, SHALL NOT mở tab và SHALL NOT đổi bố cục.
 
-Các vùng thả trong Bottom View:
-- Thả trên đường ray hàng tab SHALL đổi thứ tự nhóm trong `order` đúng như các khung đang trượt báo trước.
-- Khi nhóm đang kéo ở Tab (và hàng tab còn ít nhất một nhóm có mặt khác) được thả ở dải mép Trái / Phải của cột hàng tab hoặc ngoài cột đó về phía Trái / Phải, nhóm đó SHALL tách thành cột Left / Right và các cột chia lại độ rộng. Thả ở phần giữa thân cột hàng tab (ngoài hai dải mép) SHALL NOT đổi bố cục.
-- Khi nhóm Tab được thả trên thanh tab của một cột ở Left hay Right, cột đó SHALL gộp về hàng tab cạnh nhóm đang kéo.
-- Khi thả một cột qua tâm (50% độ rộng) của một cột bên khác, hai cột SHALL đổi chỗ. Khi nhóm đang kéo là nhóm duy nhất có mặt trong Tab và được thả qua tâm một cột ở Left hay Right, cột bên đó SHALL chuyển sang vế đối diện để hai cột đổi chỗ trên màn hình mà nhóm đang kéo vẫn giữ chỗ đặt Tab (luôn duy trì cột hàng tab làm điểm neo).
-- Khi thả một cột ở Left hay Right vào đường ray hàng tab (hoặc qua vùng đệm vào thân cột Tab), nhóm đó SHALL gộp về lại thành khung nhóm trên hàng tab tại vị trí tương ứng.
+Trong suốt khi cầm hoặc kéo, con trỏ trên Bottom View SHALL có dạng bàn tay nắm, các dải mép mờ SHALL vẫn hiện, Bottom View SHALL hiển thị nhãn tên nhóm đi theo con trỏ, và SHALL báo trước chỗ nhóm sẽ rơi nếu thả tại vị trí hiện tại. Bottom View SHALL NOT đổi cột, thứ tự hay độ rộng thật của bất kỳ nhóm nào trước khi thả. Các vùng thả:
+- Trên hàng tab của cột đang chứa nhóm: khi con trỏ vượt qua tâm (50% độ rộng) của một khung nhóm khác, các khung SHALL trượt ngay sang vị trí sẽ có sau khi đổi thứ tự, không có lớp phủ; thả SHALL đổi thứ tự như thế.
+- Trên hàng tab của một cột khác: Bottom View SHALL hiển thị lớp phủ viền accent trùm cột đó với nhãn "Join tabs", cùng một vạch chèn trên hàng tab ở chỗ nhóm sẽ vào (trước khung đầu tiên có tâm nằm bên phải con trỏ). Thả SHALL đưa nhóm vào cột đó ở chỗ ấy.
+- Ở dải mép trái hoặc phải trong thân của bất kỳ cột nào: Bottom View SHALL hiển thị lớp phủ trùm nửa cột phía đó với nhãn "Split left" hoặc "Split right", vẽ đè lên dải mờ. Thả SHALL tạo một cột mới chứa nhóm, ngay bên trái hoặc bên phải cột đó, và các cột SHALL chia lại độ rộng.
+- Ở phần giữa thân cột, hoặc khi thả xuống không đổi gì (ví dụ nhóm đứng một mình được thả vào mép giáp với chính cột của nó): SHALL NOT có lớp phủ, và thả SHALL NOT đổi bố cục.
 
-Thả chuột SHALL chốt đúng bố cục mà lớp phủ hoặc các khung đang trượt báo trước, và lưu xuống cấu hình. Thả ở chỗ không có báo trước SHALL giữ nguyên bố cục. Nhấn `Esc` (hoặc khi hệ thống hủy thao tác chạm) trong lúc đang kéo SHALL tắt lớp phủ, trả các khung trên hàng tab về chỗ cũ và giữ nguyên bố cục như trước lúc bắt đầu kéo.
+Lớp phủ SHALL chỉ hiện theo con trỏ trong lúc kéo, SHALL đổi ngay khi con trỏ sang vùng khác, và SHALL tắt khi con trỏ rời Bottom View. Thả chuột SHALL chốt đúng điều đang được báo trước và lưu xuống cấu hình. Nhấn `Esc` (hoặc khi hệ thống hủy thao tác chạm) trong lúc đang cầm hoặc kéo SHALL tắt nhãn, lớp phủ và các dải mép, trả các khung về chỗ cũ, và giữ nguyên bố cục như trước lúc bắt đầu.
 
-#### Scenario: Chỉ icon chỗ đặt mới kích hoạt kéo nhóm
-- **WHEN** người dùng kéo trên tab "Bookmarks" hay nút `+` tạo danh sách mới
-- **THEN** nhóm Bookmarks không vào chế độ kéo và không đổi vị trí; còn khi kéo trên icon chỗ đặt của nhóm Bookmarks thì nhóm vào chế độ kéo và không mở menu chỗ đặt khi nhả chuột
+#### Scenario: Kéo trên tab dời cả nhóm
+- **WHEN** chỉ có một cột `[Focus, Bookmarks, Inspector]` với hai Focus Tab, người dùng kéo tab "Focus 2" tới dải mép phải rồi thả
+- **THEN** các cột là `[Bookmarks, Inspector] [Focus]`, và cả hai Focus Tab ở cột mới
 
-#### Scenario: Các khung trượt báo trước thứ tự mới trên hàng tab
-- **WHEN** hàng tab đang có `[Focus] [Bookmarks] [Inspector]` và người dùng kéo icon chỗ đặt của Bookmarks sang trái vượt qua tâm khung Focus (chưa thả chuột)
-- **THEN** khung Bookmarks hiện ở chỗ của Focus và khung Focus trượt sang phải, nhưng `order` vẫn là `[Focus, Bookmarks, Inspector]`; sau khi thả, `order` thành `[Bookmarks, Focus, Inspector]` và các khung đứng đúng chỗ đó
+#### Scenario: Bấm nhanh trên tab vẫn mở tab
+- **WHEN** Inspector đang mở, người dùng bấm nhanh tab "Bookmarks" mà không di chuyển
+- **THEN** Bookmarks mở, không có proxy, không có lớp phủ, bố cục không đổi
 
-#### Scenario: Lớp phủ báo trước tách sang Right
-- **WHEN** mọi nhóm đang ở hàng tab và người dùng kéo icon chỗ đặt của Inspector tới dải mép phải của Bottom View (đang giữ chuột)
-- **THEN** một lớp phủ viền accent kèm "Move here" trùm nửa phải của cột hàng tab trong khi Inspector vẫn ở hàng tab; sau khi thả, Inspector tách thành island ở Right và chia sẻ độ rộng với cột hàng tab
+#### Scenario: Nút × không kéo
+- **WHEN** người dùng nhấn trên nút × của một Focus Tab rồi kéo tới dải mép phải và thả
+- **THEN** không có lớp phủ, Focus Tab không bị đóng, và bố cục giữ nguyên
 
-#### Scenario: Giữa thân cột hàng tab không đổi gì
-- **WHEN** hàng tab có `[Focus] [Bookmarks] [Inspector]` và người dùng kéo icon chỗ đặt của Inspector vào giữa thân cột hàng tab rồi thả
-- **THEN** không có lớp phủ trong lúc con trỏ ở đó, và sau khi thả bố cục, thứ tự cùng độ rộng giữ nguyên như trước
+#### Scenario: Long press hiện proxy ngay
+- **WHEN** người dùng nhấn giữ tab "Inspector" khoảng 350ms mà không di chuyển
+- **THEN** nhãn "Inspector" hiện tại con trỏ, tab Inspector mờ đi, hai dải mép của mọi cột hiện mờ, và bố cục chưa đổi
 
-#### Scenario: Gộp cột bên về lại hàng tab
-- **WHEN** Inspector đang ở Right và người dùng kéo icon chỗ đặt của Inspector lướt vào đường ray hàng tab giữa Focus và Bookmarks
-- **THEN** trong lúc kéo, cột Right vẫn còn; sau khi thả, Inspector gộp về hàng tab ở giữa Focus và Bookmarks, và Bottom View không còn cột Right
+#### Scenario: Long press rồi nhả không đổi gì
+- **WHEN** người dùng nhấn giữ tab "Bookmarks" cho tới khi nhãn hiện, rồi nhả chuột mà không di chuyển
+- **THEN** nhãn và các dải mép tắt, tab Bookmarks không mở, và bố cục giữ nguyên
 
-#### Scenario: Đổi chỗ cột Tab duy nhất với cột bên mà không mất hàng tab
-- **WHEN** hàng tab chỉ còn Focus và Inspector đang ở Right (`[Focus] | [Inspector]`), người dùng kéo icon chỗ đặt của Focus sang phải vượt qua tâm cột Inspector
-- **THEN** lớp phủ trùm vùng Focus sẽ chiếm; sau khi thả, Inspector chuyển sang Left để trên màn hình thành `[Inspector] | [Focus]`, và Focus vẫn ở chỗ đặt Tab để người dùng có thể kéo Inspector gộp lại vào hàng tab sau đó
+#### Scenario: Các khung trượt báo trước thứ tự mới trong cột
+- **WHEN** một cột có `[Focus] [Bookmarks] [Inspector]` và người dùng kéo tab "Bookmarks" sang trái vượt qua tâm khung Focus (chưa thả chuột)
+- **THEN** khung Bookmarks hiện ở chỗ của Focus, khung Focus trượt sang phải, và thứ tự lưu chưa đổi; sau khi thả, thứ tự thành `[Bookmarks] [Focus] [Inspector]`
+
+#### Scenario: Tách thành cột mới ở mép phải
+- **WHEN** chỉ có một cột `[Focus, Bookmarks, Inspector]`, người dùng kéo tab "Inspector" tới dải mép phải trong thân (đang giữ chuột)
+- **THEN** lớp phủ "Split right" trùm nửa phải của cột trong khi Inspector vẫn ở cột cũ; sau khi thả, các cột là `[Focus, Bookmarks] [Inspector]` với độ rộng chia đều
+
+#### Scenario: Thả vào hàng tab của cột khác thì nằm ở cột đó
+- **WHEN** các cột là `[Focus] [Bookmarks, Inspector]`, người dùng kéo tab "Bookmarks" lên hàng tab của cột thứ nhất, bên phải khung Focus
+- **THEN** lớp phủ "Join tabs" trùm cột thứ nhất và có vạch chèn sau khung Focus; sau khi thả, các cột là `[Focus, Bookmarks] [Inspector]`
+
+#### Scenario: Tách cạnh một cột ở giữa
+- **WHEN** các cột là `[Focus] [Bookmarks] [Inspector]` và người dùng thả Focus ở dải mép phải của cột Bookmarks
+- **THEN** các cột là `[Bookmarks] [Focus] [Inspector]`
+
+#### Scenario: Giữa thân cột không đổi gì
+- **WHEN** người dùng kéo tab "Inspector" vào giữa thân một cột rồi thả
+- **THEN** không có lớp phủ trong lúc con trỏ ở đó (chỉ có các dải mép mờ), và sau khi thả bố cục giữ nguyên
 
 #### Scenario: Nhấn Esc hủy khi đang kéo
-- **WHEN** người dùng kéo icon chỗ đặt của Inspector từ hàng tab tới dải mép phải (lớp phủ đang hiện) rồi nhấn `Esc` trước khi thả chuột
-- **THEN** lớp phủ tắt, cú kéo kết thúc, và Inspector vẫn ở chỗ cũ trên hàng tab, bố cục không đổi
+- **WHEN** người dùng kéo tab "Inspector" tới dải mép phải (lớp phủ đang hiện) rồi nhấn `Esc` trước khi thả chuột
+- **THEN** nhãn, lớp phủ và các dải mép tắt, cú kéo kết thúc, và Inspector vẫn ở cột cũ, bố cục không đổi
 
 #### Scenario: Cú kéo không bị ngắt khi báo trước
-- **WHEN** người dùng kéo một nhóm lần lượt qua đường ray hàng tab, dải mép trái, giữa thân và dải mép phải mà không nhả chuột
-- **THEN** cú kéo vẫn tiếp tục suốt quá trình (nhãn tên nhóm vẫn theo con trỏ), và khi thả ở dải mép phải thì bố cục đổi đúng như lớp phủ cuối cùng báo trước
+- **WHEN** người dùng kéo tab của một nhóm lần lượt qua hàng tab, dải mép trái, giữa thân và dải mép phải mà không nhả chuột
+- **THEN** cú kéo vẫn tiếp tục suốt quá trình (nhãn tên nhóm vẫn theo con trỏ), và khi thả thì bố cục đổi đúng như lớp phủ cuối cùng báo trước
 
 ### Requirement: Lệnh dời Inspector và Terminal
-Command Palette và trang Keymap SHALL có, cho Inspector và cho Terminal, các lệnh dời tới Tab, Left, Right và New Window. Hệ thống SHALL NOT có lệnh dời tới Floating. Shortcut người dùng đã gán cho lệnh "Split Right" SHALL áp dụng cho lệnh Right.
+Command Palette và trang Keymap SHALL có, cho Inspector và cho Terminal, các lệnh: Split Left, Split Right, Move to the First Column và Move to a New Window. Hệ thống SHALL NOT có lệnh dời tới Floating. Shortcut người dùng đã gán cho lệnh "Split Right" hay "Move … to the Right" trước đây SHALL áp dụng cho lệnh Split Right; lệnh "to the Left" cũ ứng với Split Left; lệnh "to a Tab" cũ ứng với Move to the First Column.
 
 #### Scenario: Danh sách lệnh
-- **WHEN** người dùng mở Command Palette và gõ "move inspector"
-- **THEN** danh sách có bốn lệnh: to a Tab, to the Left, to the Right, to a New Window
+- **WHEN** người dùng mở Command Palette và gõ "inspector"
+- **THEN** danh sách có Split Left, Split Right, Move to the First Column và Move to a New Window cho Inspector
+
+#### Scenario: Shortcut cũ vẫn chạy
+- **WHEN** người dùng đã gán một shortcut cho "Move Inspector to the Right" ở bản trước, rồi nhấn shortcut đó khi chỉ có một cột
+- **THEN** Inspector tách thành cột mới bên phải
 
 ### Requirement: Bottom View mặc định ẩn
 Khi một Log Space được mở (lần đầu, mở lại sau khi đóng, hay sau khi app khởi động), Bottom View của nó SHALL ẩn và SHALL NOT chiếm chỗ. ⌘J và nút Bottom View ở status bar SHALL bật tắt Bottom View bất cứ lúc nào, kể cả khi Search rỗng và Filter không có điều kiện. Hàng tab của Bottom View SHALL NOT có nút ẩn Bottom View. Trạng thái hiện/ẩn SHALL được giữ khi người dùng chuyển sang tab Log Space khác rồi quay lại trong cùng một lần chạy app. Lệnh mở một phần cụ thể (⌘I cho Inspector, ⌃` cho Terminal, New Focus Tab) SHALL mở Bottom View ở phần đó. Phần đang ở Window SHALL NOT bị ẩn theo.
@@ -145,4 +151,31 @@ Trong mỗi lần mở một Log Space, Bottom View SHALL tự hiện đúng m�
 #### Scenario: Filter khôi phục
 - **WHEN** "Payment" được mở lại với Filter `level = ERROR` giữ từ lần trước
 - **THEN** Bottom View ẩn cho tới khi người dùng gõ Search, thêm điều kiện Filter, hoặc nhấn ⌘J
+
+### Requirement: Cột của Bottom View
+Bottom View SHALL là một dãy từ một đến bốn cột ngang nhau, xếp từ trái sang phải. Mỗi cột SHALL có hàng tab riêng chứa một hoặc nhiều nhóm (Focus Tabs, Bookmarks, Terminal, Inspector), và SHALL hiện bên dưới tab đang mở của nhóm đang mở trong cột đó. Mỗi nhóm SHALL ở đúng một cột, hoặc ở một cửa sổ riêng của hệ điều hành (Window). Hệ thống SHALL NOT có chỗ đặt nổi trên cửa sổ, và SHALL NOT có cột nào đặc biệt hơn cột khác. Một cột không còn nhóm nào SHALL biến mất. Khi có từ hai cột trở lên, mỗi cột SHALL là một island riêng. Mỗi cột trừ cột cuối SHALL có độ rộng riêng đổi được bằng splitter ở mép phải; cột cuối lấp phần còn lại; không cột nào hẹp hơn mức cần nhất của các nhóm trong nó. Khi một cột mới được tạo, mọi cột SHALL chia đều độ rộng. Cột của mỗi nhóm, thứ tự các nhóm trong cột, nhóm đang mở và độ rộng của mỗi cột SHALL được nhớ cho toàn ứng dụng. Lệnh "Reset Panel Layout" SHALL đưa mọi nhóm về một cột theo thứ tự `Focus, Bookmarks, Terminal, Inspector`. Cấu hình ghi theo cách cũ (Tab/Left/Right) SHALL được đọc thành cột: mỗi phần ở Left một cột riêng, đứng trước một cột chứa các phần ở Tab, rồi đến mỗi phần ở Right một cột riêng.
+
+#### Scenario: Mặc định một cột
+- **WHEN** người dùng mở Bottom View lần đầu, hoặc sau "Reset Panel Layout"
+- **THEN** có đúng một cột, hàng tab của nó có Focus Tab, Bookmarks và Inspector (cộng Terminal trên Log Space có Device)
+
+#### Scenario: Hai cột, mỗi cột nhiều nhóm
+- **WHEN** Inspector và Bookmarks ở cột thứ hai, Focus ở cột thứ nhất
+- **THEN** cột thứ nhất có hàng tab với Focus Tab; cột thứ hai có hàng tab với Bookmarks và Inspector, và hiện nhóm đang mở của nó
+
+#### Scenario: Cột rỗng biến mất
+- **WHEN** Focus ở cột thứ nhất, Inspector ở cột thứ hai, và người dùng chuyển Inspector vào cột thứ nhất
+- **THEN** Bottom View chỉ còn một cột chứa Focus Tab và Inspector
+
+#### Scenario: Không có chỗ nổi
+- **WHEN** người dùng mở menu chỗ đặt của bất kỳ nhóm nào
+- **THEN** menu không có "Float" hay "Floating"
+
+#### Scenario: Đã lưu qua lần mở lại
+- **WHEN** người dùng xếp `[Focus] [Bookmarks, Inspector]` với Inspector đang mở ở cột thứ hai, thoát rồi mở lại ứng dụng
+- **THEN** Bottom View vẫn có hai cột như thế và Inspector vẫn là nhóm đang mở của cột thứ hai
+
+#### Scenario: Đọc cấu hình cũ
+- **WHEN** cấu hình cũ có Bookmarks ở Left, Focus và Inspector ở Tab, Terminal ở Right
+- **THEN** Bottom View có các cột `[Bookmarks] [Focus, Inspector] [Terminal]`
 

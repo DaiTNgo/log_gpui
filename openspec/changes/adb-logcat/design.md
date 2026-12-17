@@ -211,6 +211,19 @@ logcat (whole device, -v uid) ──▶ AppSet filter in the source ──▶ ke
   - A crash (`am crash`) writes `FATAL EXCEPTION` / `Process: <name>, PID: N` under the app's uid in the crash buffer; the app's other processes keep logging. A native crash's `DEBUG` lines and `ANR in` could not be provoked (no root, no debuggable app): still to see on a phone (9.7).
   - Android 8, 10 and 14 not checked (no images here); `-v uid` on older versions is taken from the AOSP source (added in Android 7, API 24); the Android 6 path stays as designed.
 
+### 16. Kernel buffer, last boot's log and statistics (2026-12-17)
+
+From the OpenLog description (3.3, 3.5) and the logcat options not used so far.
+
+- **Kernel buffer (`-b kernel`).** A sixth buffer to tick, off by default. logd fills it only when the build lets it (`ro.logd.kernel`, on by default for eng and userdebug builds and emulators, mostly off on phones sold to the public); otherwise logcat fails on that buffer or gives nothing. Before the first Run the source checks whether the device has the buffer (perhaps `logcat -g -b kernel`; spike 10.1 says how a missing buffer shows), drops `kernel` when it has none and says so in Sources.
+  - Kernel lines belong to no app, so the AppSet (decision 15) keeps them whatever apps are set: the user ticked the buffer to see them. How the source tells a kernel line from others is fixed by spike 10.1: logcat's `--------- switch to kernel` dividers (`-D`), or the uid and pid logd writes on them (0 or the reading thread).
+- **Last boot's log (`-L`).** A second source beside the followed Logcat, made by "Open last boot's log": `logcat -L -d -v threadtime -v year -v zone [-v uid] -b <buffers>`, read once and ended, never resumed. It is a Run like any other, so its lines go to the Remote Cache and join the timeline; its times are before every line of the followed Logcat.
+  - The AppSet starts from the package uids only (they hold across a restart; the pids do not) and learns pids from the `Start proc` lines in that log.
+  - The log comes from pstore (pmsg ramoops). Many phones keep none, and those that do keep a few hundred KB at most: "kept no log" is a normal answer, not an error.
+- **Statistics (`-S`).** `/logcat-stats` (`logcat -S`) joins `/app-restart`, `/app-stop` and `/logcat-clear` in the Android commands, its output in the Device's Terminal. It answers "who fills the buffers" for the whole device, including apps the Logcat does not read; Distinct Count already answers it for the lines read.
+  - The Android commands are written once (the mark file of the notes below): a user who already has them does not get `/logcat-stats`. None is released yet, so this is accepted.
+  - *Not done:* a Statistics panel that parses `-S` into a table with Hide buttons. The output's layout changes between Android versions; a table can come after quick-hide-and-saved-filters, as its own change.
+
 ## Open Questions
 
 - Should "Android devices" also list devices adb sees in the Devices dock itself (unsaved, greyed), or is the picker enough?
