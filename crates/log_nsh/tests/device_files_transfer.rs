@@ -125,6 +125,8 @@ fn device_files_transfer() {
     assert!(fake.has("/srv/app/f5.bin") && !fake.has("/srv/app/f6.bin"), "the cancelled one never went");
     app.press("id:dev-xclear").unwrap();
     fake.set_upload_ms(50);
+    app.press("id:dev-panel-files").unwrap();
+    settle(&mut app, 150);
 
     // ---- A folder uploads whole, as one row; a folder already there is merged.
     let tree = local.join("conf");
@@ -132,8 +134,9 @@ fn device_files_transfer() {
     std::fs::write(tree.join("a.yaml"), "a").unwrap();
     std::fs::write(tree.join("sub/b.yaml"), "b").unwrap();
     app.drop_files("id:dev-drop-target", vec![uri(&tree)]).unwrap();
+    until(&mut app, "folder sent", |_| fake.content("/srv/app/conf/sub/b.yaml").as_deref() == Some("b"));
+    app.press("id:dev-panel-transfers").unwrap();
     until(&mut app, "folder uploaded", |a| has_part(a, "Uploaded · 2/2 files"));
-    assert_eq!(fake.content("/srv/app/conf/sub/b.yaml").as_deref(), Some("b"));
     app.press("id:dev-xclear").unwrap();
 
     // ---- A name already there: asked; Keep both, Skip, Overwrite.
@@ -193,6 +196,59 @@ fn device_files_transfer() {
     until(&mut app, "octal follows", |a| has(a, "-rw-rw-r--"));
     app.press("id:dev-perm-apply").unwrap();
     until(&mut app, "set", |_| fake.perm_of("/srv/app/app.log") == 0o664);
+
+    // ---- Permissions… on a folder, everything inside too: the same mode on each.
+    until(&mut app, "logs listed", |a| shows(a, "id:dev-more-logs"));
+    app.press("id:dev-more-logs").unwrap();
+    settle(&mut app, 150);
+    app.press("id:dev-m-perms").unwrap();
+    until(&mut app, "perms box", |a| shows(a, "id:dev-perm-deep"));
+    app.press("id:dev-perm-others-execute").unwrap();
+    app.press("id:dev-perm-deep").unwrap();
+    app.press("id:dev-perm-apply").unwrap();
+    until(&mut app, "set inside", |_| fake.perm_of("/srv/app/logs/deep/two.log") == 0o754);
+    assert_eq!(fake.perm_of("/srv/app/logs/"), 0o754);
+    assert_eq!(fake.perm_of("/srv/app/logs/deep/"), 0o754);
+
+    // ---- Two names taken, Apply to all: one answer for both.
+    let (c1, c2) = (local.join("app.log"), local.join("config.yaml"));
+    std::fs::write(&c1, "new app\n").unwrap();
+    std::fs::write(&c2, "new: 3\n").unwrap();
+    app.drop_files("id:dev-drop-target", vec![uri(&c1), uri(&c2)]).unwrap();
+    until(&mut app, "asked once", |a| shows(a, "id:dev-clash-all"));
+    app.press("id:dev-clash-all").unwrap();
+    app.press("id:dev-clash-over").unwrap();
+    until(&mut app, "both overwritten", |_| {
+        fake.content("/srv/app/app.log").as_deref() == Some("new app\n") && fake.content("/srv/app/config.yaml").as_deref() == Some("new: 3\n")
+    });
+    assert!(!shows(&app, "id:dev-clash"), "asked once only");
+
+    // ---- A folder dropped on one already there is merged: what is new goes, what clashes is asked.
+    std::fs::write(tree.join("a.yaml"), "a2").unwrap();
+    std::fs::write(tree.join("c.yaml"), "c").unwrap();
+    app.drop_files("id:dev-drop-target", vec![uri(&tree)]).unwrap();
+    until(&mut app, "a.yaml asked", |a| has(a, "a.yaml already exists in /srv/app/conf/"));
+    until(&mut app, "c.yaml sent meanwhile", |_| fake.content("/srv/app/conf/c.yaml").as_deref() == Some("c"));
+    app.press("id:dev-clash-skip").unwrap();
+    settle(&mut app, 300);
+    assert_eq!(fake.content("/srv/app/conf/a.yaml").as_deref(), Some("a"), "skipped");
+
+    // ---- Cancel a folder midway: what was copied stays, the rest never goes.
+    let big = local.join("big");
+    std::fs::create_dir_all(&big).unwrap();
+    for i in 1..=8 {
+        std::fs::write(big.join(format!("p{i}.bin")), vec![2u8; 50]).unwrap();
+    }
+    fake.set_upload_ms(800);
+    app.drop_files("id:dev-drop-target", vec![uri(&big)]).unwrap();
+    app.press("id:dev-panel-transfers").unwrap();
+    until(&mut app, "some copied", |a| has_part(a, "4/8 files"));
+    let id = (1..400).map(|i| format!("id:dev-x-cancel-{i}")).find(|s| shows(&app, s)).expect("the folder's row has Cancel");
+    app.press(&id).unwrap();
+    until(&mut app, "folder cancelled", |a| has_part(a, "Cancelled · "));
+    settle(&mut app, 1200);
+    let sent = (1..=8).filter(|i| fake.has(&format!("/srv/app/big/p{i}.bin"))).count();
+    assert!((4..8).contains(&sent), "{sent} of 8 sent");
 
     let _ = std::fs::remove_dir_all(&root);
 }

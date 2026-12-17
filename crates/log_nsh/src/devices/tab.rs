@@ -246,6 +246,9 @@ fn reads(w: Ws, name: String) -> View {
     if kind == Kind::Browser {
         return super::browser::tab(w, name);
     }
+    if kind == Kind::Adb {
+        return super::adb_tab::tab(w, name);
+    }
     let n = name.clone();
     centered(
         card()

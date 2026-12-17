@@ -57,25 +57,39 @@ Phương án đã loại: chỉ nhớ cwd bằng cách gói mỗi lệnh (không
 
 ### 2. Khởi động: shell interactive, nạp rc, rồi im lặng
 
-Trước tiên một exec ngắn đọc `$SHELL` để biết loại shell. Rồi `pipe` chạy:
+`pipe` chạy một lệnh duy nhất, viết sao cho login shell nào cũng chạy được (kể cả fish và csh: chỉ có `exec`, một chuỗi trong nháy đơn, không có `!`):
+
+```sh
+exec /bin/sh -c 'S=${SHELL:-/bin/sh}; case "${S##*/}" in bash) exec "$S" --noediting -il;; zsh|sh|dash|ksh|mksh|ash) exec "$S" -il;; *) echo "LNS-UNSUPPORTED ${S##*/}"; exit 97;; esac'
+```
 
 | `$SHELL` | lệnh mở | rc được nạp |
 |---|---|---|
-| bash | `exec bash -il` | `.bash_profile`/`.profile`, và `.bashrc` (interactive) |
-| zsh | `exec zsh -il` | `.zprofile`, `.zshrc`, `.zlogin` |
-| sh, dash, ksh, mksh | `exec $SHELL -il` | `.profile`, `$ENV` |
-| fish, csh, tcsh, khác | không mở shell riêng | (xem Decision 8) |
+| bash | `bash --noediting -il` | `.bash_profile`/`.profile`, và `.bashrc` (interactive) |
+| zsh | `zsh -il` | `.zprofile`, `.zshrc`, `.zlogin` |
+| sh, dash, ksh, mksh, ash | `$SHELL -il` | `.profile`, `$ENV` |
+| fish, csh, tcsh, khác | in `LNS-UNSUPPORTED <tên>`, exit 97 | (xem Decision 8) |
 
-`-i` không có tty sẽ in prompt và vài cảnh báo ("no job control in this shell") ra stderr. Ngay sau khi mở, app ghi vào stdin một khối khởi tạo:
+`-i` không có tty sẽ in prompt và vài cảnh báo ("can't access tty; job control turned off") ra stderr. Ngay sau khi mở, app ghi vào stdin một khối khởi tạo:
 
 ```sh
-unset HISTFILE; HISTSIZE=0; SAVEHIST=0          # không ghi history trên Device
-PS1=; PS2=; PS4=; PROMPT_COMMAND=; RPROMPT=     # zsh: thêm precmd_functions=() preexec_functions=()
+set +m 2>/dev/null; unset HISTFILE; HISTSIZE=0; SAVEHIST=0     # không job control, không ghi history trên Device
+PS1=; PS2=; PS4=; PROMPT_COMMAND=; RPROMPT=
+# chỉ zsh: precmd_functions=(); preexec_functions=(); unsetopt zle prompt_sp prompt_cr; PROMPT_EOL_MARK=
 __lnsb_<n>() { eval "$1"; }
 __lns_<n>() { __lnsb_<n> "$1" </dev/null; __s=$?; printf '\n\036LNS<n>E %s %s\t%s\n' "$__s" "$PWD" "$HOME"; printf '\036LNS<n>X\n' >&2; return $__s; }
 cd -- '<cwd>' 2>/dev/null                        # chỉ khi khởi động lại
 printf '\036LNS<n>R %s\n' "$$"; printf '\036LNS<n>X\n' >&2
 ```
+
+Kết quả spike (2026-12-17, chạy local qua pipe không tty, tương đương `ssh -T`; bash 3.2, zsh 5.9 có oh-my-zsh, dash 0.5):
+- `cd`, `export`, alias và function gõ ở lệnh trước đều có ở lệnh sau qua `eval`, trên cả ba shell. `return 3` vẫn in dòng `E` với status 3. `cat` nhận EOF ngay. Quote nháy đơn đúng với `'` và `"` lồng nhau.
+- bash `-i` không tty vẫn dùng readline và **echo lại dòng nhận được ra stderr**: phải mở bằng `--noediting`.
+- zsh in dấu PROMPT_SP (`%  \r \r`) ra stderr trước mỗi lệnh, lọt vào cửa sổ lệnh: phải `unsetopt prompt_sp prompt_cr` và `PROMPT_EOL_MARK=`.
+- Sau các chỉnh đó, stderr trong cửa sổ lệnh chỉ còn stderr thật của lệnh, trên cả ba shell. Banner và prompt của rc (Apple notice, theme oh-my-zsh) đều nằm trước dòng `R`.
+- `printf abc` cho `abc\n\036…E`: đúng một `\n` trước dòng `E` là của giao thức và phải bỏ.
+- Stop: `pkill -INT -P <pid>` dừng `tail -f /dev/null | cat` với status 130 trên cả ba shell, và state còn nguyên. bash 3.2 in thêm `tcsetattr: Inappropriate ioctl for device` ra stderr, nhưng output sau Stop không vào console nên không thấy. Vòng `while true; do :; done` không dừng sau 2 giây trên cả ba: đúng là phải rơi vào nhánh giết shell.
+- Chưa thử trên Device SSH thật (task 7.6).
 
 - Mọi thứ trước dòng `R` (output của rc, banner, cảnh báo) bị bỏ. Riêng nó ghi vào log của app ở mức debug, để còn tìm lỗi.
 - `$$` là pid của shell, dùng cho Stop.
@@ -165,6 +179,5 @@ Nếu `$SHELL` là fish, csh, tcsh hoặc không nhận ra, hoặc khối khởi
 
 ## Open Questions
 
-- Có nên cho người dùng tự khởi động lại shell (ví dụ `/reset-shell`) để bỏ state hiện tại không?
 - Dòng kết quả có ghi thư mục ("ran on prod-2 in /var/log · …") không, hay chỉ prompt là đủ?
 - Decision 3: kiểm thử function con `__lnsb_<n>` (cho `return`) và việc alias được mở rộng trong `eval` trên bash, zsh và dash trước khi chốt.

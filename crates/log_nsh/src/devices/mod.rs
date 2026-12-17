@@ -8,6 +8,7 @@
 //! in a signal (reply channels, the Shell's input, its output so far, the
 //! Terminal) is in a thread-local [`Side`] per Device.
 
+pub mod adb_tab;
 pub mod browser;
 pub mod cmds;
 pub mod dock;
@@ -171,6 +172,8 @@ pub struct Rt {
     pub shell_cwd: Option<String>,
     /// A Device Browser: the tabs its hub lists, what is ticked and typed.
     pub browser: browser::BrowserRt,
+    /// An ADB Device: its Logcat and command as chosen in its tab.
+    pub adb: adb_tab::AdbRt,
 }
 
 impl Rt {

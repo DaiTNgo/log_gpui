@@ -36,15 +36,15 @@
 
 ## 6. Model and UI
 
-- [ ] 6.1 `crates/log_nsh/src/device/mod.rs`, `store.rs`: `logcat_buffers` on `Device` and `Extra` (`serde(default)`); the default app read from and written to the Device Variable `package`; test that an older `devices.json` reads
+- [x] 6.1 `crates/log_nsh/src/device/mod.rs`, `store.rs`: `logcat_buffers` on `Device` and `Extra` (`serde(default)`); the default app read from and written to the Device Variable `package`; test that an older `devices.json` reads
 - [ ] 6.2 `crates/log_nsh/src/devices/settings.rs` ADB: the live list of devices adb sees (click fills serial and the new-device name), the port note, "Pair with code…" (address and port, code, result, the version question), the Logcat section (default buffers, at least one; default app)
-- [ ] 6.3 `crates/log_nsh/src/devices/tab.rs`: for ADB the what-to-read panel (decision 11): Logcat with buffers, App field and last lines; command box with recent commands and last lines; target and Follow; Connect's steps above it; status bar "Connected · USB · 4 ms"
-- [ ] 6.4 The App field (one widget for the picker row, the tab and Edit…): suggestions from `packages`, third-party first, empty = every app
+- [x] 6.3 `crates/log_nsh/src/devices/tab.rs`: for ADB the what-to-read panel (decision 11): Logcat with buffers, App field and last lines; command box with recent commands and last lines; target and Follow; Connect's steps above it; status bar "Connected · USB · 4 ms"
+- [x] 6.4 The App field (one widget for the picker row, the tab and Edit…): suggestions from `packages`, third-party first, empty = every app
 - [ ] 6.5 `crates/log_nsh/src/live/picker.rs`: the "Android devices" part (decision 9): live rows, greyed saved Devices not seen, the not-found and sees-nothing lines, "Follow logcat" doing reuse-or-save, connect with steps on the row, follow into the target; `pixel-7:logcat` in the list of a saved ADB Device; the Command Palette item "Follow Android logcat…"
 - [ ] 6.6 `crates/log_nsh/src/saved.rs`: `SourceSpec::Logcat { device, buffers, package }`, saved and followed again on open; the Logcat's Log Format set to the built-in "logcat"; Edit… of a Logcat in Sources (buffers, App) in place with its Break
 - [ ] 6.7 Sources: the device's clock difference over 1 s next to its Clock Offset, "Logcat times have no year on this device"; the Terminal's "gives no exit status" once
-- [ ] 6.8 `crates/log_nsh/src/commands/`: the Command Set "Android" (decision 12) written when the first ADB Device is saved and none exists, never again once deleted (a flag in the app's state); the "has no package" words
-- [ ] 6.9 `crates/log_nsh/src/prefs.rs`, `settings.rs`: `Kind::Path` and ADB program (Live & remote, group "ADB") with "Choose…" and the "Found … · server … running" line; `adb::program` reads it
+- [x] 6.8 `crates/log_nsh/src/commands/`: the Command Set "Android" (decision 12) written when the first ADB Device is saved and none exists, never again once deleted (a flag in the app's state); the "has no package" words
+- [x] 6.9 `crates/log_nsh/src/prefs.rs`, `settings.rs`: `Kind::Path` and ADB program (Live & remote, group "ADB") with "Choose…" and the "Found … · server … running" line; `adb::program` reads it
 
 ## 7. Tests with FakeRemote
 

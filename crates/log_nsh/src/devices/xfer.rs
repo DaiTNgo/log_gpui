@@ -44,7 +44,12 @@ struct RowSide {
     done: Option<Done>,
     /// Where a download of a folder goes; for a file, the file.
     root: PathBuf,
+    /// When the row's bytes were last shown (a folder's row: about 10 a second).
+    shown_ms: u64,
 }
+
+/// A folder's row shows its bytes at most this often.
+const SHOW_EVERY_MS: u64 = 100;
 
 thread_local! {
     static QUEUES: RefCell<HashMap<String, Queue>> = RefCell::new(HashMap::new());
@@ -171,9 +176,19 @@ fn progressed(w: Ws, name: &str, tid: u64, seq: u64, done: u64, total: u64) {
     let sum = folder.then(|| {
         row(tid, |r| {
             r.parts.insert(seq, done);
-            r.base + r.parts.values().sum::<u64>()
+            let now = now_ms();
+            if now.saturating_sub(r.shown_ms) < SHOW_EVERY_MS {
+                return None;
+            }
+            r.shown_ms = now;
+            Some(r.base + r.parts.values().sum::<u64>())
         })
     });
+    // A folder's row between two shows: nothing to show yet.
+    if folder && sum.flatten().is_none() {
+        return;
+    }
+    let sum = sum.flatten();
     w.dev.update(name, |rt| {
         if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == tid && !t.finished) {
             match sum {
@@ -203,7 +218,7 @@ fn file_ended(w: Ws, name: &str, tid: u64, seq: u64, size: u64, r: Result<(), St
         if let Err(e) = &r {
             rs.first_error.get_or_insert(e.clone());
         }
-        rs.base
+        rs.base + rs.parts.values().sum::<u64>()
     });
     let failed = t.failed + usize::from(r.is_err());
     w.dev.update(name, |rt| {

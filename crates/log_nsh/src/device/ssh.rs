@@ -432,6 +432,43 @@ impl Remote for SshRemote {
         Ok(Shell { output: orx, input: itx, pid })
     }
 
+    fn pipe(&self, d: &Device, command: &str) -> Result<Pipe, String> {
+        use log_core::remote::ExecEvent;
+        let s = self.session(d).map_err(|e| format!("{} is not connected: {e}", d.name))?;
+        let (mut out, input) = self.hub.handle().block_on(s.open_pipe(command))?;
+        let (otx, orx) = mpsc::unbounded_channel();
+        let (itx, mut irx) = mpsc::unbounded_channel::<ShellIn>();
+        self.hub.spawn(async move {
+            while let Some(ev) = out.next().await {
+                let sent = match ev {
+                    ExecEvent::Stdout(b) => otx.send(ExecOut::Stdout(b)),
+                    ExecEvent::Stderr(b) => otx.send(ExecOut::Stderr(b)),
+                    ExecEvent::Exited(_) => break,
+                };
+                if sent.is_err() {
+                    break;
+                }
+            }
+        });
+        self.hub.spawn(async move {
+            while let Some(m) = irx.recv().await {
+                match m {
+                    ShellIn::Data(b) => {
+                        if input.write(&b).await.is_err() {
+                            break;
+                        }
+                    }
+                    ShellIn::Resize(..) => {}
+                    ShellIn::Close => {
+                        input.close().await;
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Pipe { output: orx, input: itx })
+    }
+
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
         self.follow_from(d, what, window, None)
     }

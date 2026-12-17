@@ -60,6 +60,15 @@ pub struct Shell {
     pub pid: Arc<AtomicU32>,
 }
 
+/// A command that keeps reading what it is sent, with no terminal: the
+/// Terminal's own shell on a Device ([`Remote::pipe`]). What it prints comes
+/// on `output`, stdout and stderr apart; the channel closing (the command
+/// ended, the connection dropped) ends `output`. `ShellIn::Close` ends it.
+pub struct Pipe {
+    pub output: mpsc::UnboundedReceiver<ExecOut>,
+    pub input: mpsc::UnboundedSender<ShellIn>,
+}
+
 /// Everything the Device tab does over the network. The calls other than
 /// `connect` block: call them from `blocking`.
 pub trait Remote: Send + Sync {
@@ -108,6 +117,15 @@ pub trait Remote: Send + Sync {
     /// while the command prints nothing too.
     fn exec(&self, d: &Device, command: &str, stop: &AtomicBool, out: &mut dyn FnMut(ExecOut)) -> Result<Option<u32>, String> {
         let _ = (command, stop, out);
+        Err(format!("{} cannot run commands", d.name))
+    }
+
+    /// Starts `command` on the Device with no terminal, its input left open:
+    /// what is sent on [`Pipe::input`] it reads, what it prints comes on
+    /// [`Pipe::output`] until it ends. The Terminal's own shell
+    /// (`term_shell`).
+    fn pipe(&self, d: &Device, command: &str) -> Result<Pipe, String> {
+        let _ = command;
         Err(format!("{} cannot run commands", d.name))
     }
 
