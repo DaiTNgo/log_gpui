@@ -1,5 +1,7 @@
 //! Building what a Log Space or a File View shows: each file is parsed on its
-//! own, then the rows of a Log Space are merged by timestamp.
+//! own, then the rows of a Log Space are put in the order of its Row Order
+//! (merged by timestamp, one file after another, or Rotation Chains in file
+//! order merged by timestamp with the other files).
 
 use crate::archive::{FileSource, read_source};
 use crate::column::FieldMaxChars;
@@ -9,8 +11,11 @@ use crate::model::LogEntry;
 use crate::text_metrics::text_cells;
 use crate::view_data::{ViewData, ViewFile};
 use crate::marker::TextMarker;
-use crate::workspace::log_space::LogFile;
+use crate::workspace::log_space::{FileOrigin, LogFile};
 use crate::live::BreakMark;
+use crate::index::meta::{LineMeta, NO_TIME};
+use crate::index::view_rows::{pack, unpack};
+use crate::row_order::{RotationNumbering, RowOrder};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
@@ -252,7 +257,7 @@ impl BuiltView {
 /// Markers and detect the Filter columns on the merged rows. No line is
 /// copied: the rows point into the files' `ParsedFile`s.
 pub fn build_space_view(files: &[(&LogFile, &ParsedFile)]) -> BuiltView {
-    build_space_view_with_offsets(files, &[])
+    build_space_view_ordered(files, &[], RowOrder::Time, RotationNumbering::default())
 }
 
 /// [`build_space_view`] with a Clock Offset per file (`offsets_us[i]` µs for
@@ -261,9 +266,49 @@ pub fn build_space_view(files: &[(&LogFile, &ParsedFile)]) -> BuiltView {
 /// view's times (`ViewIndex::ts`, Time Range) are those adjusted times. The
 /// lines' own timestamps are not changed.
 pub fn build_space_view_with_offsets(files: &[(&LogFile, &ParsedFile)], offsets_us: &[i64]) -> BuiltView {
+    build_space_view_ordered(files, offsets_us, RowOrder::Time, RotationNumbering::default())
+}
+
+/// The rows of a Log Space in the order `order` gives. `files` are in the
+/// Log Space's file order (a custom order included), which this does not
+/// change:
+/// - [`RowOrder::Time`]: merged by timestamp plus the file's Clock Offset
+///   (`offsets_us`, as [`build_space_view_with_offsets`]); ties go to the
+///   file placed first, then to the line;
+/// - [`RowOrder::File`]: one file after another, each in its line order;
+///   `offsets_us` is ignored;
+/// - [`RowOrder::Auto`]: each Rotation Chain (`rotation_chains`, ordered by
+///   `numbering`) is one file after another, and the chains and the other
+///   files are merged by timestamp; ties go to the lane placed first;
+///   `offsets_us` is ignored;
+/// - [`RowOrder::Received`] is not built here (a Live Log Space builds it
+///   from the order its lines came in): it is read as Time.
+///
+/// The Filter columns are those of the rows as they come, in time order or
+/// not.
+pub fn build_space_view_ordered(
+    files: &[(&LogFile, &ParsedFile)],
+    offsets_us: &[i64],
+    order: RowOrder,
+    numbering: RotationNumbering,
+) -> BuiltView {
     let (logs, parsed_of): (Vec<&LogFile>, Vec<&ParsedFile>) = files.iter().copied().unzip();
-    let offsets_us: Vec<i64> = (0..logs.len()).map(|i| offsets_us.get(i).copied().unwrap_or(0)).collect();
-    let (rows, no_timestamp) = merge_by_meta(&parsed_of, &offsets_us);
+    let (rows, no_timestamp, offsets_us) = match order {
+        RowOrder::Time | RowOrder::Received => {
+            let offsets_us: Vec<i64> = (0..logs.len()).map(|i| offsets_us.get(i).copied().unwrap_or(0)).collect();
+            let (rows, no_timestamp) = merge_by_meta(&parsed_of, &offsets_us);
+            (rows, no_timestamp, offsets_us)
+        }
+        RowOrder::File => {
+            let (rows, no_timestamp) = merge_in_file_order(&parsed_of);
+            (rows, no_timestamp, Vec::new())
+        }
+        RowOrder::Auto => {
+            let lanes = file_lanes(&logs, numbering);
+            let (rows, no_timestamp) = merge_auto(&parsed_of, &lanes);
+            (rows, no_timestamp, Vec::new())
+        }
+    };
     let mut view = ViewData { rows, files: logs.iter().map(|f| ViewFile::new(&f.file_id, Some(&f.display_name))).collect() };
     view.set_markers(logs.iter().copied());
 
@@ -276,6 +321,32 @@ pub fn build_space_view_with_offsets(files: &[(&LogFile, &ParsedFile)], offsets_
         max_chars,
         no_timestamp_files: no_timestamp.iter().map(|i| logs[*i].file_id.clone()).collect(),
     }
+}
+
+/// The name of a Source File that tells which log it is a rotation of: its
+/// path for a file on disk (so two folders' `app.log` are two logs), else
+/// its display name (`<server>:<path>`, `<archive> › <entry>`).
+pub fn rotation_name_of(file: &LogFile) -> &str {
+    match &file.origin {
+        FileOrigin::Disk { path } => path,
+        _ => &file.display_name,
+    }
+}
+
+/// The Rotation Chains among `files` (see
+/// [`rotation_name::rotation_chains`](crate::rotation_name::rotation_chains)),
+/// by place in `files`: each chain has two files or more, the oldest first.
+pub fn file_rotation_chains(files: &[&LogFile], numbering: RotationNumbering) -> Vec<Vec<usize>> {
+    let names: Vec<&str> = files.iter().map(|f| rotation_name_of(f)).collect();
+    crate::rotation_name::rotation_chains(&names, numbering)
+}
+
+/// Every file of `files` in one lane: a Rotation Chain together, the oldest
+/// first, and any other file alone; the lanes in the order of their first
+/// file (`rotation_name::rotation_lanes`).
+fn file_lanes(files: &[&LogFile], numbering: RotationNumbering) -> Vec<Vec<usize>> {
+    let names: Vec<&str> = files.iter().map(|f| rotation_name_of(f)).collect();
+    crate::rotation_name::rotation_lanes(&names, numbering)
 }
 
 /// The Filter columns of a Log Space's `files` (in its display order, each
@@ -397,6 +468,135 @@ fn merge_by_meta(files: &[&ParsedFile], offsets_us: &[i64]) -> (ViewRows, Vec<us
     merger.advance(&lanes, &mut rows);
     let untimed: Vec<usize> = (0..files.len()).filter(|&f| merger.is_untimed(f)).collect();
     (ViewRows::merged(rows), untimed)
+}
+
+/// The `LineMeta` of each file's lines (an empty list for a file not read),
+/// read while the files' data is locked.
+fn with_metas<R>(files: &[&ParsedFile], read: impl FnOnce(&[&[LineMeta]]) -> R) -> R {
+    let guards: Vec<_> = files.iter().map(|p| p.indexed.as_ref().map(|f| f.indexed.data.read())).collect();
+    let metas: Vec<&[LineMeta]> =
+        guards.iter().map(|g| g.as_ref().map_or(&[][..], |data| data.file.meta.as_slice())).collect();
+    read(&metas)
+}
+
+/// The files (by place) with no timestamp at all: their first line has none.
+fn untimed_files(metas: &[&[LineMeta]]) -> Vec<usize> {
+    (0..metas.len()).filter(|&f| metas[f].first().is_some_and(|m| m.ts_us == NO_TIME)).collect()
+}
+
+/// The rows of the files `order` (by place in `metas`), one after another,
+/// each in its line order. The lines of file 0 alone are its File rows.
+fn concatenated(metas: &[&[LineMeta]], order: &[usize]) -> ViewRows {
+    if order == [0] && !metas.is_empty() {
+        return ViewRows::File { lines: metas[0].len() };
+    }
+    let total = order.iter().map(|&f| metas[f].len()).sum();
+    let mut rows = Vec::with_capacity(total);
+    for &f in order {
+        rows.extend((0..metas[f].len()).map(|line| pack(f, line)));
+    }
+    ViewRows::merged(rows)
+}
+
+/// The rows of a Log Space's files (in the Log Space's file order) one file
+/// after another, each in its line order, and the files with no timestamp at
+/// all. A file not read has no lines.
+pub(crate) fn merge_in_file_order(files: &[&ParsedFile]) -> (ViewRows, Vec<usize>) {
+    with_metas(files, |metas| {
+        let order: Vec<usize> = (0..metas.len()).collect();
+        (concatenated(metas, &order), untimed_files(metas))
+    })
+}
+
+/// The rows of a Log Space's files (in the Log Space's file order) in
+/// `Auto` order: `lanes` are lists of files (by place), a Rotation Chain
+/// being one lane with its files oldest first and any other file a lane of
+/// its own. Each lane is its files one after another, and the lanes are
+/// merged by timestamp with `Merger`: ties go to the lane placed first, then
+/// to the line. A Clock Offset is not applied. A file in no lane is a lane
+/// of its own, placed last. Also the files with no timestamp at all.
+pub(crate) fn merge_auto(files: &[&ParsedFile], lanes: &[Vec<usize>]) -> (ViewRows, Vec<usize>) {
+    use crate::index::view_rows::{Lane, Merger};
+    let mut lanes: Vec<Vec<usize>> =
+        lanes.iter().map(|l| l.iter().copied().filter(|&f| f < files.len()).collect::<Vec<_>>()).filter(|l| !l.is_empty()).collect();
+    let mut placed = vec![false; files.len()];
+    for &f in lanes.iter().flatten() {
+        placed[f] = true;
+    }
+    lanes.extend((0..files.len()).filter(|&f| !placed[f]).map(|f| vec![f]));
+
+    with_metas(files, |metas| {
+        let untimed = untimed_files(metas);
+        // One lane is its files in order: nothing to merge.
+        if let [one] = lanes.as_slice() {
+            return (concatenated(metas, one), untimed);
+        }
+        // A chain's lines are read as one file's: a file with no timestamp
+        // takes the time of the line before it.
+        let lane_metas: Vec<std::borrow::Cow<[LineMeta]>> = lanes
+            .iter()
+            .map(|lane| match lane.as_slice() {
+                [file] => std::borrow::Cow::Borrowed(metas[*file]),
+                chain => std::borrow::Cow::Owned(chain_meta(chain, metas)),
+            })
+            .collect();
+        let merge_lanes: Vec<Lane> = lane_metas.iter().map(|m| Lane { meta: &m[..], done: true }).collect();
+        let mut merger = Merger::new(lanes.len());
+        let mut rows = Vec::new();
+        merger.advance(&merge_lanes, &mut rows);
+
+        // The rows name a lane and a line of its concatenation: back to the file.
+        let starts: Vec<Vec<usize>> = lanes
+            .iter()
+            .map(|lane| {
+                let mut at = 0;
+                lane.iter()
+                    .map(|&f| {
+                        let start = at;
+                        at += metas[f].len();
+                        start
+                    })
+                    .collect()
+            })
+            .collect();
+        for row in &mut rows {
+            let (lane, at) = unpack(*row);
+            *row = match lanes[lane].as_slice() {
+                [file] => pack(*file, at),
+                chain => {
+                    let k = starts[lane].partition_point(|&start| start <= at) - 1;
+                    pack(chain[k], at - starts[lane][k])
+                }
+            };
+        }
+        (ViewRows::merged(rows), untimed)
+    })
+}
+
+/// The `LineMeta` of the files `chain` (by place in `metas`) one after
+/// another, as one file's. A line with no timestamp takes the one of the
+/// line before it, so a file with none does not send the rest of the chain
+/// to the end; lines before the first timestamp take that one.
+fn chain_meta(chain: &[usize], metas: &[&[LineMeta]]) -> Vec<LineMeta> {
+    let mut all: Vec<LineMeta> = Vec::with_capacity(chain.iter().map(|&f| metas[f].len()).sum());
+    let mut last = NO_TIME;
+    for &f in chain {
+        for meta in metas[f] {
+            let mut meta = *meta;
+            if meta.ts_us == NO_TIME {
+                meta.ts_us = last;
+            } else {
+                last = meta.ts_us;
+            }
+            all.push(meta);
+        }
+    }
+    if let Some(first) = all.iter().find(|m| m.ts_us != NO_TIME).map(|m| m.ts_us) {
+        for meta in all.iter_mut().take_while(|m| m.ts_us == NO_TIME) {
+            meta.ts_us = first;
+        }
+    }
+    all
 }
 
 /// The rows of a single file (a File View): no Source Column.
