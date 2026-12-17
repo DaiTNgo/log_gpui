@@ -380,6 +380,11 @@ impl Remote for AdbRemote {
         let s = self.session(d)?;
         self.rt.block_on(adb::packages::installed(&s.server, &s.serial, s.v2)).map_err(|e| e.to_string())
     }
+
+    fn draft_packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        let place = self.place(d);
+        self.rt.block_on(adb::live::installed_apps(&self.server, &place))
+    }
 }
 
 /// The Replace that tells a followed Logcat of `d` to read `spec` (its apps)

@@ -1233,9 +1233,178 @@ fn logcat_defaults(v: View, w: Ws, n: &str) -> View {
         }
         row
     });
-    v.child(section("Logcat", "What its Logcat reads unless chosen there. The apps (several: separated by commas) are the Device Variable package: the Android commands use the first one."))
-        .child(ticks)
-        .child(view().pt(px(sp::MD)).child(field(w, n, "Default app", "set-adb-app", true, |d| d.app().to_string(), |d, s| d.set_app(s))))
+    v.child(section("Logcat", "Logcat shows only these apps' lines when opened. Leave empty for every app.")).child(ticks).child(view().pt(px(sp::MD)).child(default_app(w, n)))
+}
+
+/// How many of the device's apps the Default app field offers at once.
+const APPS_SUGGESTED: usize = 8;
+
+/// What the Default app field knows of the apps on the device the form points at.
+#[derive(Clone, PartialEq)]
+enum Apps {
+    /// Not asked yet: the field asks when it is focused or typed in.
+    Idle,
+    Asking,
+    Found(Vec<String>),
+    Failed(String),
+}
+
+/// The Default app field: the apps chosen as chips (stored as the Device Variable `package`,
+/// comma-separated, the first one used by the Android commands), a field to type one more (a
+/// comma, a space or Enter takes it), and the device's apps, third-party first, filtered as typed.
+/// The apps are read from the device the form points at (its serial or address), once per
+/// target: an unreachable device says so quietly and typing still works.
+fn default_app(w: Ws, n: &str) -> View {
+    use crate::device::adb::parse_packages;
+    let name = n.to_string();
+    let typed = signal(String::new());
+    let lookup: Signal<(String, Apps)> = signal((String::new(), Apps::Idle));
+    let add = {
+        let name = name.clone();
+        move |apps: Vec<String>| {
+            edit(w, &name, move |d| {
+                let mut all = d.apps();
+                for a in apps {
+                    if !all.contains(&a) {
+                        all.push(a);
+                    }
+                }
+                d.set_app(&all.join(", "));
+            })
+        }
+    };
+    let ask = {
+        let name = name.clone();
+        move |retry: bool| {
+            let Some(d) = draft(w, &name) else { return };
+            let at = format!("{}|{}|{}", d.adb_serial.trim(), d.host.trim(), d.port);
+            let (was, state) = lookup.get_untracked();
+            if was == at && state != Apps::Idle && (!retry || !matches!(state, Apps::Failed(_))) {
+                return;
+            }
+            lookup.set((at.clone(), Apps::Asking));
+            let name = name.clone();
+            w.root.run(|| {
+                spawn(async move {
+                    let r = blocking(move || crate::device::remote().draft_packages(&d)).await.unwrap_or_else(|e| Err(e.to_string()));
+                    if !form_shown(w, &name) || lookup.with_untracked(|l| l.0 != at) {
+                        return;
+                    }
+                    lookup.set((at, match r {
+                        Ok(apps) => Apps::Found(apps),
+                        Err(e) => Apps::Failed(e),
+                    }));
+                })
+            });
+        }
+    };
+    let chips = {
+        let name = name.clone();
+        dynamic(move || {
+            let d = draft(w, &name).unwrap_or_else(|| Device::new(&name, Kind::Adb));
+            let mut row = view().flex_row().flex_wrap().gap(px(sp::SM)).items_center().test_id("set-adb-apps");
+            for a in d.apps() {
+                let (n, gone) = (name.clone(), a.clone());
+                row = row.child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(sp::XS))
+                        .h(px(size::BTN_SM))
+                        .px(px(sp::MD))
+                        .rounded(px(radius::FULL))
+                        .bg(rgb(pal::CHROME.get()))
+                        .test_id(&format!("set-adb-app-chip-{a}"))
+                        .child(mono(a.clone()).text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())))
+                        .child(
+                            view()
+                                .cursor_pointer()
+                                .label(format!("Remove {a}"))
+                                .test_id(&format!("set-adb-app-x-{a}"))
+                                .on_press(move || {
+                                    edit(w, &n, |d| {
+                                        let rest: Vec<String> = d.apps().into_iter().filter(|x| x != &gone).collect();
+                                        d.set_app(&rest.join(", "));
+                                    })
+                                })
+                                .child(icon(ic::CLOSE, TAG_X).text_color(rgb(pal::MUTED.get()))),
+                        ),
+                );
+            }
+            row
+        })
+    };
+    let (add_typed, add_submit, add_pick) = (add.clone(), add.clone(), add);
+    let (ask_focus, ask_typed) = (ask.clone(), ask);
+    let field = input()
+        .flex_1()
+        .h(px(size::SMALL_BAR_H))
+        .px(px(sp::MD))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
+        .font_family(MONO)
+        .text_size(px(font::MD))
+        .placeholder("Add an app")
+        .label("Default app")
+        .value(typed)
+        .on_focus(move || ask_focus(true))
+        .on_change(move |s: &str| {
+            if s.ends_with(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+                let apps = parse_packages(s);
+                if !apps.is_empty() {
+                    add_typed(apps);
+                    typed.set(String::new());
+                    return;
+                }
+            }
+            typed.set(s.to_string());
+            ask_typed(false);
+        })
+        .on_submit(move |s: &str| {
+            let apps = parse_packages(s);
+            if !apps.is_empty() {
+                add_submit(apps);
+            }
+            typed.set(String::new());
+        })
+        .test_id("set-adb-app");
+    let hints = {
+        let name = name.clone();
+        dynamic(move || {
+            let note = |t: String| text(t).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get()));
+            match lookup.get().1 {
+                Apps::Idle => view(),
+                Apps::Asking => view().child(note("Looking for its apps…".to_string())),
+                Apps::Failed(e) => view().test_id("set-adb-app-unreachable").child(note(format!("Its apps could not be listed: {e}. Type a package name."))),
+                Apps::Found(all) => {
+                    let have = draft(w, &name).map(|d| d.apps()).unwrap_or_default();
+                    let rest: Vec<String> = all.into_iter().filter(|a| !have.contains(a)).collect();
+                    let mut found = view().flex_row().flex_wrap().gap(px(sp::XS)).test_id("set-adb-app-found");
+                    for app in crate::devices::adb_tab::suggestions(&rest, &typed.get(), APPS_SUGGESTED) {
+                        let (add, a) = (add_pick.clone(), app.clone());
+                        found = found.child(
+                            row_btn()
+                                .h(px(size::BTN_SM))
+                                .px(px(sp::MD))
+                                .rounded(px(radius::MD))
+                                .bg(soft_ground(false))
+                                .label(format!("Add {app}"))
+                                .test_id(&format!("set-adb-app-pick-{app}"))
+                                .on_press(move || {
+                                    add(vec![a.clone()]);
+                                    typed.set(String::new());
+                                })
+                                .child(mono(app).text_size(px(font::CAP)).text_color(rgb(pal::FG2.get()))),
+                        );
+                    }
+                    found
+                }
+            }
+        })
+    };
+    view().gap(px(sp::XS)).child(ui("Default app").text_size(px(font::SM)).text_color(rgb(pal::MUTED.get()))).child(chips).child(field).child(hints)
 }
 
 #[cfg(test)]

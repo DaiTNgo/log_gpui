@@ -97,6 +97,35 @@ fn adb_devices_in_the_dock() {
     until(&mut app, "the Add Device dialog", |a| shows(a, "id:add-dialog-add"));
     app.press("id:add-dialog >> id:set-kind-adb").unwrap();
     until(&mut app, "the ADB form in the dialog", |a| shows(a, "id:add-dialog-add") && shows(a, "id:set-adb-serial") && shows(a, "id:set-adb-found"));
+    // ---- Default app, in the same form: the device picked offers its apps as typed (nothing is connected or saved), a press makes a chip, a comma makes one of free text, the cross takes one away.
+    assert!(has_part(&app, "Logcat shows only these apps' lines when opened. Leave empty for every app."), "{:?}", texts(&app));
+    app.press("id:add-dialog >> id:set-adb-found-emulator-5554").unwrap();
+    until(&mut app, "the serial filled", |a| a.screen().input_text("id:set-adb-serial") == Ok(Some("emulator-5554")));
+    app.type_text("id:set-adb-app", "mai").unwrap();
+    until(&mut app, "only the apps that match", |a| shows(a, "id:set-adb-app-pick-com.example.mail") && !shows(a, "id:set-adb-app-pick-com.example.maps"));
+    assert_eq!(fake.listed.lock().unwrap().iter().map(|d| d.adb_serial.clone()).collect::<Vec<_>>(), vec!["emulator-5554".to_string()], "asked once, of the device picked");
+    app.press("id:set-adb-app-pick-com.example.mail").unwrap();
+    until(&mut app, "the app is a chip", |a| shows(a, "id:set-adb-app-chip-com.example.mail") && !shows(a, "id:set-adb-app-pick-com.example.mail"));
+    assert!(shows(&app, "id:set-adb-app-pick-com.example.maps"), "the others are still offered: {:?}", texts(&app));
+    app.type_text("id:set-adb-app", "com.free,").unwrap();
+    until(&mut app, "free text is a chip", |a| shows(a, "id:set-adb-app-chip-com.free"));
+    app.press("id:set-adb-app-x-com.example.mail").unwrap();
+    until(&mut app, "the chip is gone", |a| !shows(a, "id:set-adb-app-chip-com.example.mail") && shows(a, "id:set-adb-app-chip-com.free"));
+    app.press("id:add-dialog-cancel").unwrap();
+    until(&mut app, "the dialog closed", |a| !shows(a, "id:add-dialog-add"));
+
+    // ---- A device that cannot be reached: its apps are not listed, quietly, and free text still works.
+    app.press("id:open-files").unwrap();
+    until(&mut app, "the Add Device dialog", |a| shows(a, "id:add-dialog-add"));
+    app.press("id:add-dialog >> id:set-kind-adb").unwrap();
+    until(&mut app, "the ADB form in the dialog", |a| shows(a, "id:set-adb-serial"));
+    app.type_text("id:set-adb-serial", "gone1").unwrap();
+    app.type_text("id:set-adb-app", "x").unwrap();
+    until(&mut app, "its apps could not be listed", |a| shows(a, "id:set-adb-app-unreachable") && has_part(a, "Its apps could not be listed"));
+    assert!(!shows(&app, "id:set-adb-app-found"));
+    app.clear("id:set-adb-app").unwrap();
+    app.type_text("id:set-adb-app", "x.app,").unwrap();
+    until(&mut app, "free text still makes a chip", |a| shows(a, "id:set-adb-app-chip-x.app"));
     app.press("id:add-dialog-cancel").unwrap();
     until(&mut app, "the dialog closed", |a| !shows(a, "id:add-dialog-add"));
 

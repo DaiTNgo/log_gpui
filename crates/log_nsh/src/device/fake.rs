@@ -77,6 +77,8 @@ pub struct FakeRemote {
     adb: FakeAdb,
     /// Every Device [`Remote::probe`] tested, as the form held it, oldest first.
     pub probed: Mutex<Vec<Device>>,
+    /// Every Device [`Remote::draft_packages`] listed the apps of, as the form held it, oldest first.
+    pub listed: Mutex<Vec<Device>>,
     /// What [`Remote::probe`] says for a host (an ADB Device: its serial, or its `host:port`), set
     /// by [`FakeRemote::probe_says`]; the others are told as `host` and `serial` words say.
     probe_says: Mutex<HashMap<String, Result<String, String>>>,
@@ -639,6 +641,15 @@ impl Remote for FakeRemote {
         if d.kind != Kind::Adb {
             return Err(format!("{} has no apps to list", d.name));
         }
+        Ok(self.adb.apps.lock().unwrap().clone())
+    }
+
+    fn draft_packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        if d.kind != Kind::Adb {
+            return Err(format!("{} has no apps to list", d.name));
+        }
+        self.listed.lock().unwrap().push(d.clone());
+        self.probe_adb(d)?;
         Ok(self.adb.apps.lock().unwrap().clone())
     }
 

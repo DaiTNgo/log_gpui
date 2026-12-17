@@ -179,6 +179,15 @@ pub trait Remote: Send + Sync {
         Err(format!("{} has no apps to list", d.name))
     }
 
+    /// The apps installed on an ADB Device as the form holds it (saved or not,
+    /// connected or not), third-party first: reads the device adb finds by its
+    /// serial or address, once, waiting for nothing, and leaves nothing open
+    /// or saved. Err: why the list could not be had ("adb sees no device").
+    /// Blocks: call it from `blocking`.
+    fn draft_packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        Err(format!("{} has no apps to list", d.name))
+    }
+
     /// Resolves when the connection of `d` is lost, for a Device whose
     /// connection is lost on its own (ADB: the device left adb's list).
     /// None: lost is seen another way (SSH: its Shell ends).
@@ -484,6 +493,9 @@ impl Remote for Router {
     }
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
         self.of(d).packages(d)
+    }
+    fn draft_packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        self.of(d).draft_packages(d)
     }
     fn lost_signal(&self, d: &Device) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
         self.of(d).lost_signal(d)
