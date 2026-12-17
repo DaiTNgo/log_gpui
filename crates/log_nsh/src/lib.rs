@@ -116,6 +116,8 @@ mod cmd_ctx;
 mod col_resize;
 mod palette_ui;
 mod devices;
+/// Edit… of Device Files, for the tests (`set_opener`, `set_timing`, `edit_path`).
+pub use devices::edit as device_edit;
 mod picker_ui;
 mod right_dock;
 mod saved;
@@ -240,6 +242,8 @@ pub fn App() -> impl IntoElement {
     // Tabs left keep their lines within the Warm Tab Budget (rule 44).
     warm::install(w);
     space_cleanup::install(w);
+    // Files edited and not uploaded last time are kept; the rest of the edit folder goes.
+    devices::edit::sweep(w);
     // The MCP Server follows its settings (off by default).
     mcp::install(w);
 
@@ -343,6 +347,7 @@ pub fn App() -> impl IntoElement {
             .child(col_resize::cursor_overlay())
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
+            .child(devices::add_dialog::overlay(w))
             .child(this_computer::overlay(w))
             .child(follow_browser::overlay(w))
             .child(space_ask::overlay(w))

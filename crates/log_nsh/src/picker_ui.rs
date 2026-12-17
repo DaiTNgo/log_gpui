@@ -23,13 +23,13 @@ const ZIP: &str = "M3 2h10v12H3z M8 2v2 M8 5v2 M8 8v2";
 // One of a kind to the picker; each says why it is not a `kit` token.
 
 /// The dialog: wide enough for a long path and the sentence.
-const DIALOG_W: f32 = 680.0; // token-ok: the picker's own dialog width
+pub(crate) const DIALOG_W: f32 = 680.0; // token-ok: the picker's own dialog width
 /// A fixed height: the list takes what the field, Options and the foot leave.
 const DIALOG_H: f32 = 480.0; // token-ok: the picker's own fixed dialog height
 /// The dialog's corners, rounder than `radius::XL` for its size.
-const DIALOG_RADIUS: f32 = 10.0; // token-ok: the picker's own dialog radius
+pub(crate) const DIALOG_RADIUS: f32 = 10.0; // token-ok: the picker's own dialog radius
 /// From the window's top to the dialog.
-const DIALOG_TOP: f32 = 72.0; // token-ok: the picker's own place in the window
+pub(crate) const DIALOG_TOP: f32 = 72.0; // token-ok: the picker's own place in the window
 /// The field bar: a field with `sp::LG` above and below it.
 const FIELD_BAR_H: f32 = size::FIELD_H + 2.0 * sp::LG;
 /// The foot: a go button with `sp::LG` above and below it.

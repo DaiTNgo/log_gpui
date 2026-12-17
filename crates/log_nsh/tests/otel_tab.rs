@@ -4,14 +4,15 @@
 //! filters by a trace id's start; a trace chosen shows its spans in the
 //! waterfall, an error span and a log record's dot on its bar; a span chosen
 //! shows its details (attributes read again from its line); a row folds; a
-//! line of a log record chosen in the Main View shows its span.
+//! line of a log record chosen in the Main View shows its span; the
+//! splitters set the widths of the parts once let go, kept in `otel_tab.tsv`.
 //! Its own test binary (one test: `LOG_NSH_CONFIG_DIR` is the process's).
 
 use nsh_core::element::Root;
-use nsh_core::geometry::{Points, Size};
+use nsh_core::geometry::{Point, Points, Size};
 use nsh_core::platform::{Environment, Idiom, Os};
 use nsh_engine::EngineConfig;
-use nsh_testing::Headless;
+use nsh_testing::{DragOptions, Headless};
 use std::time::Duration;
 
 /// Two traces: `5b8e…` (POST /orders, 412 ms, an error, a child `charge`
@@ -120,4 +121,35 @@ fn the_traces_tab_lists_draws_and_links_the_traces_of_a_log_space() {
     app.press("id:msg-2").unwrap();
     wait_until(&mut app, "the log's span", |a| shows(a, "otel-span-1") && has(a, "aaa19b7ec3c1b174"));
     assert!(has_part(&app, "payment slow"), "its log in the details: {:?}", texts(&app));
+
+    // The splitters: a width is set once let go, and kept for the whole app.
+    // The span names first (the waterfall's own splitter), while the list leaves them room.
+    drag(&mut app, "otel-split-name", 40.0);
+    let kept = std::fs::read_to_string(cfg.join("otel_tab.tsv")).unwrap();
+    assert!(kept.contains("name\t280"), "names 240 → 280: {kept}");
+    let list0 = width(&app, "otel-traces");
+    assert!((list0 - 300.0).abs() < 1.0, "the list's usual width: {list0}");
+    drag(&mut app, "otel-split-list", 100.0);
+    let list1 = width(&app, "otel-traces");
+    assert!((list1 - 400.0).abs() < 2.0, "the list follows the drag: {list0} → {list1}");
+    assert!(!shows(&app, "otel-split-guide"), "the guide goes with the drag");
+    let kept = std::fs::read_to_string(cfg.join("otel_tab.tsv")).unwrap();
+    assert!(kept.contains("list\t400"), "{kept}");
+    // The details dragged far to the left stop where the waterfall keeps its least.
+    drag(&mut app, "otel-split-detail", -3000.0);
+    let fall = width(&app, "otel-waterfall");
+    let det = width(&app, "otel-detail");
+    assert!((239.0..260.0).contains(&fall), "the waterfall keeps its room: {fall} beside {det}");
+    assert!(det > 320.0, "the details took the rest: {det}");
+}
+
+/// The width of the view with test id `id`.
+fn width(app: &Headless, id: &str) -> f32 {
+    app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} not on screen")).bounds.size.width.0
+}
+
+/// Drags the splitter `id` sideways by `dx` and lets it go.
+fn drag(app: &mut Headless, id: &str, dx: f32) {
+    app.drag(&format!("id:{id}"), Point { x: Points(dx), y: Points(0.0) }, DragOptions::default()).unwrap();
+    settle(app, 200);
 }

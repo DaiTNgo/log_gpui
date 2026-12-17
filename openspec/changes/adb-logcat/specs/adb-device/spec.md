@@ -118,11 +118,15 @@ In a Live Log Space that follows an ADB Device, the Terminal's `!` and Terminal 
 - **THEN** its output is read into the Live Log Space "pixel-7" as `pixel-7$ dumpsys battery`, and when it ends the status bar says "Exited (code 0)" with Restart
 
 ### Requirement: Android Command Set
-When the first ADB Device is saved and no Command Set named "Android" exists, the app SHALL write a Command Set "Android" into the user's own commands, run only on ADB Devices, with `/app-restart` (stop the Device's `package` and open its launcher activity), `/app-stop` (stop it) and `/logcat-clear` (`logcat -c`, asked every time). They SHALL be ordinary user commands that can be edited, renamed and deleted; once the Set is deleted the app SHALL NOT make it again. A command that uses `{package}` on a Device without the Device Variable `package` SHALL say "pixel-7 has no package: set the app in its Logcat settings".
+When the first ADB Device is saved and no Command Set named "Android" exists, the app SHALL write a Command Set "Android" into the user's own commands, run only on ADB Devices, with `/app-restart` (stop the Device's `package` and open its launcher activity), `/app-stop` (stop it) `/logcat-clear` (`logcat -c`, asked every time) and `/logcat-stats` (`logcat -S`: how many lines and bytes each app, process and tag takes in each buffer, shown in the Device's Terminal). They SHALL be ordinary user commands that can be edited, renamed and deleted; once the Set is deleted the app SHALL NOT make it again. A command that uses `{package}` on a Device without the Device Variable `package` SHALL say "pixel-7 has no package: set the app in its Logcat settings".
 
 #### Scenario: Made once
 - **WHEN** the user follows the Logcat of a first phone through the Open picker
-- **THEN** the Commands dock lists the Set "Android" with `/app-restart`, `/app-stop` and `/logcat-clear`
+- **THEN** the Commands dock lists the Set "Android" with `/app-restart`, `/app-stop`, `/logcat-clear` and `/logcat-stats`
+
+#### Scenario: Find who fills the log
+- **WHEN** the user runs `/logcat-stats` on pixel-7
+- **THEN** the Device's Terminal shows logcat's statistics, the apps, processes and tags with the most lines first
 
 #### Scenario: Restart the app being read
 - **WHEN** "pixel-7" has the default app `com.example.shop` and the user runs `/app-restart` in its Terminal

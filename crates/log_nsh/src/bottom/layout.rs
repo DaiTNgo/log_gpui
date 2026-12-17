@@ -98,7 +98,7 @@ pub fn min_width(k: FpTab) -> f32 {
         FpTab::Bookmarks => 260.0,
         FpTab::Terminal | FpTab::Inspector => 220.0,
         // The trace list and the waterfall side by side.
-        FpTab::Otel => 420.0,
+        FpTab::Otel => 440.0,
     }
 }
 /// The left and right docks: their first widths and how far a splitter takes them.
@@ -459,7 +459,7 @@ mod tests {
     fn columns_share_the_width_but_not_below_their_least() {
         let l = Layout::default().split(Focus, 0, false).split(Inspector, 1, true).shared(900.0, ALL);
         assert_eq!(cols(&l).len(), 3);
-        assert_eq!((l.widths[0], l.widths[1], l.widths[2]), (360.0, 420.0, 300.0));
+        assert_eq!((l.widths[0], l.widths[1], l.widths[2]), (360.0, 440.0, 300.0));
     }
 
     #[test]

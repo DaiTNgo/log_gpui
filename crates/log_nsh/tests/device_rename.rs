@@ -108,42 +108,49 @@ fn device_rename() {
     until(&mut app, "connected", |a| has(a, "Connected · 38 ms"));
     until(&mut app, "listed", |a| shows(a, "id:dev-file-app.log") && shows(a, "id:dev-file-worker.log"));
 
-    // ---- Rename: Enter renames, the list shows the new name, the bytes come along.
+    // ---- Rename: the name on its row becomes a field; Enter renames, the bytes come along.
     start_rename(&mut app, "app.log");
+    assert!(!shows(&app, "id:dev-file-app.log"), "the field stands in the row: {:?}", texts(&app));
     app.clear("id:dev-rename-name").unwrap();
     app.type_text("id:dev-rename-name", "api.log").unwrap();
     app.submit("id:dev-rename-name").unwrap();
     until(&mut app, "renamed", |a| shows(a, "id:dev-file-api.log") && !shows(a, "id:dev-file-app.log"));
-    assert!(!shows(&app, "id:dev-rename"), "the field goes");
+    assert!(!shows(&app, "id:dev-rename-name"), "the field goes");
     assert!(has_start(&app, "Renamed app.log to api.log"), "{:?}", texts(&app));
+    assert!(has(&app, "1 selected: api.log"), "the row renamed is selected: {:?}", texts(&app));
     assert_eq!(read(&fake, &d, "/var/log/api/api.log").as_deref(), Some(APP));
     assert_eq!(read(&fake, &d, "/var/log/api/app.log"), None);
 
-    // ---- Esc and Cancel leave the file as it was.
+    // ---- Esc leaves the file as it was.
     start_rename(&mut app, "api.log");
     app.clear("id:dev-rename-name").unwrap();
     app.type_text("id:dev-rename-name", "other.log").unwrap();
     app.press_key("escape").unwrap();
     settle(&mut app, 200);
-    assert!(!shows(&app, "id:dev-rename"), "Esc cancels");
-    start_rename(&mut app, "api.log");
-    app.press("id:dev-rename-cancel").unwrap();
-    settle(&mut app, 200);
-    assert!(!shows(&app, "id:dev-rename"), "Cancel");
+    assert!(!shows(&app, "id:dev-rename-name"), "Esc cancels");
     assert!(shows(&app, "id:dev-file-api.log") && !shows(&app, "id:dev-file-other.log"));
     assert_eq!(read(&fake, &d, "/var/log/api/other.log"), None);
 
-    // ---- A name already there: the note says so, both files stay as they were.
+    // ---- A click elsewhere saves the new name.
     start_rename(&mut app, "api.log");
+    app.clear("id:dev-rename-name").unwrap();
+    app.type_text("id:dev-rename-name", "other.log").unwrap();
+    app.press("id:dev-file-worker.log").unwrap();
+    until(&mut app, "saved on a click elsewhere", |a| shows(a, "id:dev-file-other.log") && !shows(a, "id:dev-file-api.log"));
+    assert_eq!(read(&fake, &d, "/var/log/api/other.log").as_deref(), Some(APP));
+
+    // ---- A name already there: said under the field, which stays; both files stay as they were.
+    start_rename(&mut app, "other.log");
     app.clear("id:dev-rename-name").unwrap();
     app.type_text("id:dev-rename-name", "worker.log").unwrap();
     app.submit("id:dev-rename-name").unwrap();
-    until(&mut app, "the error", |a| has_start(a, "Could not rename api.log"));
-    assert!(texts(&app).iter().any(|t| t.contains("already exists")), "{:?}", texts(&app));
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:dev-file-api.log") && shows(&app, "id:dev-file-worker.log"), "{:?}", texts(&app));
-    assert_eq!(read(&fake, &d, "/var/log/api/api.log").as_deref(), Some(APP), "nothing moved");
+    until(&mut app, "the error", |a| shows(a, "id:dev-edit-error"));
+    assert!(has(&app, "worker.log already exists"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:dev-rename-name"), "the field stays");
+    assert_eq!(read(&fake, &d, "/var/log/api/other.log").as_deref(), Some(APP), "nothing moved");
     assert_eq!(read(&fake, &d, "/var/log/api/worker.log").as_deref(), Some(WORKER), "nothing overwritten");
+    app.press_key("escape").unwrap();
+    until(&mut app, "Esc", |a| !shows(a, "id:dev-rename-name") && shows(a, "id:dev-file-other.log"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

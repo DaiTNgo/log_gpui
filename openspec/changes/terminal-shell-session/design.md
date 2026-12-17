@@ -40,7 +40,7 @@ Các quyết định đã chốt (explore 2026-12-17):
 
 ## Decisions
 
-### 1. Một channel không PTY, stdin mở, cho mỗi (Terminal, Device)
+### 1. Một channel không PTY, stdin mở, cho mỗi (Terminal, Device) — thay bằng Decision 10
 
 ```
 Term (một Live Log Space)
@@ -113,7 +113,7 @@ __lns_<n> '<cmd, quote single-quote>'
 - Lệnh gọi `exit` hoặc `exec`, hoặc tự kill shell: channel đóng mà không có `E`. Lệnh được coi là kết thúc không có exit status, và shell được coi là đã chết (Decision 5).
 - `return` ở cấp ngoài của `cmd` sẽ thoát khỏi function sớm và bỏ qua dòng `E`. Vì vậy `eval` nằm trong một function con riêng, `__lnsb_<n>() { eval "$1"; }`, và `__lns_<n>` gọi `__lnsb_<n> "$1" </dev/null`. `return` chỉ thoát function con, còn dòng `E` vẫn được in.
 
-### 4. Stop
+### 4. Stop — thay bằng Decision 10
 
 ```
 Stop ─▶ exec riêng: pkill -INT -P <pid>   (không có pkill: kill -INT các pid từ `ps -o pid= --ppid <pid>`)
@@ -167,15 +167,48 @@ Nếu `$SHELL` là fish, csh, tcsh hoặc không nhận ra, hoặc khối khởi
 
 `steps_on` tạo `Step::Typed(String)` cho dòng `!`, và giữ `Step::Shell` cho bước của Terminal Command. `run_steps` đưa `Step::Typed` sang shell riêng qua `Sink` (chỉ `TermSink` có shell; tab Commands và MCP không tạo `Step::Typed`). `/launch`, `/tail-api`… chạy như hiện nay ở thư mục đăng nhập, không thấy biến hay alias user đã gõ: một script viết một lần cho mọi Device (rule 52) không được phụ thuộc state của một phiên gõ tay.
 
+### 10. Chạy trên PTY (bản sau, 2026-12-17)
+
+Người dùng muốn shell của Terminal giống Device Shell hơn, nhưng vẫn giữ console dạng dòng (đếm dòng log, Terminal Command, Save as command). Shell riêng chuyển sang channel **có PTY** (`Session::open_shell(cols, rows, Some(LAUNCH))`, 200×50, `TERM=xterm-256color`). Thay cho Decision 1, phần stdin của Decision 3 và Decision 4:
+
+- **Một luồng output:** stdout, stderr, echo của terminal và prompt đi chung. Dòng `X` trên stderr bỏ đi; output không còn tô stderr riêng.
+- **Prompt là dấu đánh dấu:** dòng cuối khối khởi tạo đặt `PS1` thành `\n\036LNS<n>P\n` (chữ cố định, không cần shell mở rộng biến trong prompt, nên dash cũ cũng được). Mỗi khi shell trở về chờ lệnh, nó in dấu `P`. Một lệnh xong khi đã có `E` rồi `P`. Shell sẵn sàng khi đã có `R` rồi `P`.
+- **Echo:** terminal của Device in lại dòng app gửi. Dòng đầu tiên sau khi gửi, nếu đúng bằng dòng đã gửi, bị bỏ. Dòng người dùng gõ cho lệnh đang chạy được terminal in lại như trong shell thật; chương trình tắt echo (`sudo`, `read -s`) thì không. App không tự in lại dòng nào, và dòng gửi cho lệnh không vào lịch sử ↑↓.
+- **Input khi lệnh chạy:** `__lns_<n>` không còn `</dev/null`. Trong lúc một dòng `!` chạy, Enter gửi dòng trong ô nhập (kèm `\n`) vào shell (`term_shell::input`). Shell rảnh thì app không gửi gì ngoài dòng giao thức.
+- **Stop = ⌃C thật:** app gửi byte `\x03`. Terminal gửi SIGINT cho nhóm tiến trình đang chạy; shell interactive bỏ cả function đang chạy và in dấu `P` mà không có `E`. Khi đó app gửi `__lnse_<n>`, function này in `E` với `$?` và thư mục hiện tại, để thư mục vẫn đúng. Vòng `while` trong shell cũng dừng, nên state còn nguyên. Sau 2 giây chưa có `P` (chương trình bỏ qua ⌃C) thì vẫn `kill -KILL <pid>` và đóng channel như trước. `pkill -INT -P` không còn dùng.
+- **`\r`:** dòng kết thúc bằng `\r\n` bỏ `\r`. `\r` giữa dòng (thanh tiến độ) chỉ giữ phần sau `\r` cuối cùng.
+- **Pager:** khối khởi tạo đặt `PAGER=cat GIT_PAGER=cat SYSTEMD_PAGER=cat MANPAGER=cat`.
+- **Độ dài dòng:** terminal ở chế độ canonical giới hạn một dòng input khoảng 4095 byte trên Linux (1023 trên macOS). Mỗi dòng của khối khởi tạo ngắn hơn 1000 byte. Một dòng `!` dài hơn 4000 byte sau khi quote thì chạy riêng (`engine::shell`), console ghi lý do.
+- **Code bị bỏ:** `Session::open_pipe`, `PipeOutput` và dòng `X` không còn dùng thì xoá. `Remote::pipe` giữ tên nhưng mở PTY.
+
+Spike (python `pty`, máy local) trên bash 3.2 `--noediting -il`, zsh 5.9 `-il` có oh-my-zsh và dash `-il`:
+- `cd`, `export`, alias được giữ;
+- `[ -t 0 ]` và `[ -t 1 ]` đúng;
+- `read x` nhận dòng gõ khi lệnh đang chạy, và terminal in lại dòng đó;
+- ⌃C dừng `sleep 30` và cả `while true; do :; done`: chỉ có `P` mà không có `E`, sau đó `__lnse` trả `E` (130 trên zsh và dash, 1 trên bash 3.2) và đúng thư mục; state còn nguyên;
+- echo của dòng gửi luôn là dòng đầu tiên;
+- zsh bật zle khi có tty, nhưng `unsetopt zle` trong khối khởi tạo đủ để các dòng sau không bị zle xử lý.
+
+### 11. Ô nhập nhiều dòng (2026-12-17)
+
+Người dùng xác nhận UX: Terminal không phải màn hình terminal mà là một ô nhập app tự làm để có tính năng riêng (`/`, Tab, đếm dòng log…), và `!` chạy trong shell riêng (không dùng chung Device Shell). Ô nhập đổi sang nhiều dòng:
+
+- `input().multiline(true)` với `SubmitBehavior::Submit`: nsh cho Enter gửi và Shift+Enter xuống dòng (đã có sẵn trong nsh, ví dụ `return_key` trên macOS). Ô tự cao theo nội dung, tối đa 8 dòng (`max_h`).
+- ↑↓ chỉ là lịch sử khi ô có một dòng hoặc một danh sách đang mở; ô nhiều dòng để ↑↓ cho con trỏ.
+- Khối `!` nhiều dòng được quote nguyên khối trong `__lns_<n> '…'`: chuỗi trong dấu nháy đơn trải nhiều dòng, shell đọc tiếp (PS2 rỗng nên không in gì), rồi `eval` cả khối. Terminal in lại từng dòng gửi đi, nên `Reader` bỏ lần lượt các dòng echo khớp với các dòng đã gửi. Giới hạn 4000 byte tính trên từng dòng.
+- Dòng `/` nhiều dòng bị từ chối (Terminal Command có một dòng tham số).
+- Danh sách `/` và danh sách Tab mở phía trên ô nhập, cách đáy theo số dòng của ô.
+
 ## Risks / Trade-offs
 
 - **rc in ra hoặc đổi hành vi** (oh-my-zsh, powerlevel10k, `set -e` trong rc, `exec tmux`): output khởi động đã bị bỏ; `exec tmux` không tty sẽ lỗi và rơi vào timeout khởi động (Decision 2). Cần thử trên một Device có oh-my-zsh.
 - **`set -e` / `set -u` user gõ:** `set -e` làm shell chết khi một lệnh sau thất bại. Shell sẽ khởi động lại và báo. Chấp nhận, vì đó đúng là hành vi của shell.
 - **Một channel mỗi (Terminal, Device):** OpenSSH mặc định `MaxSessions 10` mỗi kết nối, và các Live follow cũng dùng channel. Nếu mở channel bị từ chối, Terminal chạy lệnh theo cách cũ và báo "prod-2 refused another session; this command ran on its own".
-- **Lệnh đọc stdin:** nhận EOF ngay, giống hiện nay. `sudo` hỏi mật khẩu sẽ thất bại ("no tty"), như hiện nay.
+- **Lệnh đọc stdin (bản PTY):** `cat` không có đối số sẽ chờ input như trong shell thật; người dùng gõ cho nó hoặc nhấn Stop. Mật khẩu `sudo` hiện rõ trong ô nhập cho tới khi nhấn Enter (terminal không in lại nó vào console). Ô nhập không tự che chữ.
+- **Chương trình toàn màn hình (bản PTY):** `top`, `vim` chạy được nhưng chỉ in mã điều khiển vào console; người dùng nhấn Stop. `/help` nói dùng Device Shell.
 - **Lệnh chạy nền (`cmd &`):** shell interactive in job notification ngoài cửa sổ lệnh, bị bỏ. Output của job nền in ra sau khi lệnh kết thúc cũng bị bỏ cho tới lệnh kế tiếp, lúc đó nó lẫn vào output của lệnh kế. Ghi vào `/help`: dùng Device Shell cho job nền.
 - **Shell chết làm mất state:** chỉ thư mục được khôi phục. Note trên console nói rõ.
-- **Stop giết shell:** có thể bất ngờ khi người dùng đã `source` nhiều thứ. Chỉ xảy ra khi ngắt tiến trình con không đủ sau 2 giây.
+- **Stop giết shell:** có thể bất ngờ khi người dùng đã `source` nhiều thứ. Với PTY, chỉ xảy ra khi chương trình bỏ qua ⌃C quá 2 giây.
 
 ## Open Questions
 

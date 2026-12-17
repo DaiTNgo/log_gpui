@@ -186,6 +186,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "fullRead", label: "Full Read Limit", page: "Live & remote" },
     Setting { key: "globFiles", label: "Files per Live Glob", page: "Live & remote" },
     Setting { key: "globScan", label: "Look for new files every", page: "Live & remote" },
+    Setting { key: "filesFollow", label: "Follow from Files", page: "Live & remote" },
+    Setting { key: "xferAtOnce", label: "Files copied at once", page: "Live & remote" },
     Setting { key: "warmBudget", label: "Warm Tab Budget", page: "Memory" },
     Setting { key: "indexCache", label: "Index Cache", page: "Memory" },
     Setting { key: "indexCacheLimit", label: "Index Cache Limit", page: "Memory" },
@@ -914,7 +916,8 @@ fn dialog(w: Ws) -> View {
         .test_id("palette")
         .on_press(|| {})
         .child(field_bar(w))
-        .child(scroll().flex_1().min_h(px(0.0)).max_h(px(LIST_H)).child(list(w)))
+        // No flex_1: the box has a max height, not a height, so a basis of 0 would collapse the list.
+        .child(scroll().min_h(px(0.0)).max_h(px(LIST_H)).child(list(w)))
         .child(foot(w))
 }
 

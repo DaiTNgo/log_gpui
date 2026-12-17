@@ -39,14 +39,39 @@ const VARS_MIN_H: f32 = 64.0;
 /// while it says nothing, so what follows does not move when it does.
 const NOTE_H: f32 = 20.0;
 
+/// The key of the Add Device dialog's draft in `w.dev.drafts`. A saved Device cannot have it:
+/// `Store::put` refuses a blank name, so `w.dev.get(ADDING)` is always `None`.
+pub const ADDING: &str = "";
+
+/// Where the form is: on a Device's tab (it edits a saved Device) or in the Add Device dialog.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Edit,
+    Create,
+}
+
+/// Whether the form of `key` is on screen: a Device's Settings (its tab is on Settings) or the
+/// Add Device dialog.
+pub(super) fn form_shown(w: Ws, key: &str) -> bool {
+    if key == ADDING {
+        w.dev.adding.with_untracked(|a| a.is_some())
+    } else {
+        w.dev.get(key).is_some() && w.dev.rt_with(key, |rt| rt.view) == super::View::Settings
+    }
+}
+
 /// The draft of `name`'s form (the saved Device until something is changed).
-fn draft(w: Ws, name: &str) -> Option<Device> {
+pub(super) fn draft(w: Ws, name: &str) -> Option<Device> {
     w.dev.drafts.with(|m| m.get(name).cloned()).or_else(|| w.dev.get(name))
 }
 
 fn edit(w: Ws, name: &str, f: impl FnOnce(&mut Device)) {
     let Some(mut d) = draft(w, name) else { return };
     f(&mut d);
+    // What it said was wrong is not any more said once the form is edited.
+    if w.dev.form_error.with_untracked(|e| e.as_ref().is_some_and(|(k, _)| k == name)) {
+        w.dev.form_error.set(None);
+    }
     w.dev.drafts.update(|m| {
         m.insert(name.to_string(), d);
     });
@@ -79,29 +104,32 @@ fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Dev
             value.set(cur);
         }
     });
-    view()
-        .flex_1()
-        .gap(px(sp::XS))
-        .child(ui(label.to_string()).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())))
-        .child(
-            input()
-                .h(px(size::SMALL_BAR_H))
-                .px(px(sp::MD))
-                .rounded(px(radius::MD))
-                .border_1()
-                .border_color(rgb(pal::LINE.get()))
-                .bg(rgb(pal::BG.get()))
-                .font_family(if mono_font { MONO } else { SANS })
-                .text_size(px(font::MD))
-                .label(label.to_string())
-                .value(value)
-                .on_change(move |s: &str| {
-                    value.set(s.to_string());
-                    let s = s.to_string();
-                    edit(w, &n, move |d| set(d, &s));
-                })
-                .test_id(id),
-        )
+    let creating = name == ADDING;
+    let mut input = input()
+        .h(px(size::SMALL_BAR_H))
+        .px(px(sp::MD))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(rgb(pal::LINE.get()))
+        .bg(rgb(pal::BG.get()))
+        .font_family(if mono_font { MONO } else { SANS })
+        .text_size(px(font::MD))
+        .label(label.to_string())
+        .value(value)
+        .on_change(move |s: &str| {
+            value.set(s.to_string());
+            let s = s.to_string();
+            edit(w, &n, move |d| set(d, &s));
+        })
+        .test_id(id);
+    if creating {
+        // Enter in a one-line field is Add; the cursor starts on Name.
+        input = input.on_submit(move |_: &str| super::add_dialog::add(w));
+        if id == "set-name" {
+            input = input.placeholder("A name for this Device").auto_focus(true);
+        }
+    }
+    view().flex_1().gap(px(sp::XS)).child(ui(label.to_string()).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get()))).child(input)
 }
 
 /// A segmented choice (`Sign in`, `Route`).
@@ -137,7 +165,16 @@ fn segments_of(items: Vec<(String, bool, String, Option<Box<dyn Fn()>>)>) -> Vie
     v
 }
 
+/// Device Settings, on a Device's tab: the sections in a scrolling page, with Save / Revert on top
+/// and Source and Remove at the end.
 pub fn form(w: Ws, name: String) -> View {
+    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("dev-settings").child(scroll().flex_1().min_h(px(0.0)).child(view().max_w(px(FORM_MAX_W)).px(px(PAGE_PAD_X)).py(px(SECTION_TOP)).child(sections(w, name, Mode::Edit))))
+}
+
+/// The form's sections, the same in both places (`mode` says only what frames them): made again
+/// when the Device, its kind, the sign-in, the tags, the Jump Servers to choose from or Allow
+/// devices change. `key` is the Device's saved name, or [`ADDING`] for the Add Device dialog.
+pub fn sections(w: Ws, name: String, mode: Mode) -> impl IntoElement {
     let n = name.clone();
     // Made again when the Device, its kind, the sign-in, the tags, the Jump
     // Servers to choose from or Allow devices change. Not on a keystroke:
@@ -150,20 +187,21 @@ pub fn form(w: Ws, name: String) -> View {
         draft(w, &n).map(|d| (d.kind, d.sign_in, d.asks, d.agents, d.jump.clone(), d.tags.clone(), d.imported.clone(), others, allowed))
     });
     let n = name.clone();
-    let body = dynamic(move || {
+    dynamic(move || {
         let _ = shape.get();
         // The draft, the list and the prefs are read untracked: only `shape` makes this run again.
         untracked(|| {
             let Some(d) = draft(w, &n) else { return view() };
-            body(w, &n, d)
+            body(w, &n, d, mode)
         })
-    });
-    view().flex_1().min_h(px(0.0)).bg(rgb(pal::BG.get())).test_id("dev-settings").child(scroll().flex_1().min_h(px(0.0)).child(view().max_w(px(FORM_MAX_W)).px(px(PAGE_PAD_X)).py(px(SECTION_TOP)).child(body)))
+    })
 }
 
-fn body(w: Ws, name: &str, d: Device) -> View {
+fn body(w: Ws, name: &str, d: Device, mode: Mode) -> View {
     let n = name.to_string();
-    let v = head(view().gap(px(sp::XS)), w, &n, &d);
+    let v = view().gap(px(sp::XS));
+    // On a Device's tab the head (Save / Revert) scrolls with the form; the dialog's is its own.
+    let v = if mode == Mode::Edit { head(v, w, &n, &d) } else { v };
     let v = connect_with(v, w, &n, &d);
     let mut v = address(v, w, &n, &d);
     if d.kind == Kind::Ssh {
@@ -192,7 +230,10 @@ fn body(w: Ws, name: &str, d: Device) -> View {
     }
     v = tags(v, w, &n, &d);
 
-    // Where it came from.
+    // Where it came from, and Remove: a Device not saved yet has neither.
+    if mode == Mode::Create {
+        return agents(v, w, &n, &d);
+    }
     if let Some(alias) = &d.imported {
         let nr = n.clone();
         v = v.child(section("Source", "The app does not read the config while connecting. Edits here are kept.")).child(
@@ -224,9 +265,23 @@ fn head(v: View, w: Ws, n: &str, d: &Device) -> View {
             .gap(px(sp::MD))
             .child(icon(super::dock::kind_icon(kind), size::ICON_LG).text_color(rgb(pal::MUTED.get())))
             .child(ui(format!("{} · Settings", name)).flex_1().text_size(px(font::TITLE)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())))
+            .child(error_line(w, &name, "set-error"))
             .child(if changed { super::tab::button("Revert", "set-revert", false, move || w.dev.drafts.update(|m| { m.remove(&a); })) } else { view() })
             .child(super::tab::button("Save", "set-save", changed, move || save(w, &b)))
     }))
+}
+
+/// Why the last Save or Add of the form of `key` failed ("Enter an address"): one line, beside Save
+/// (a Device's Settings) or Add (the dialog), that an edit of the form clears.
+pub(super) fn error_line(w: Ws, key: &str, id: &str) -> impl IntoElement {
+    let (key, id) = (key.to_string(), id.to_string());
+    dynamic(move || {
+        let said = w.dev.form_error.with(|e| e.as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t.clone()));
+        match said {
+            Some(t) => view().max_w(px(FORM_MAX_W)).test_id(&id).child(text(t).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::ERROR.get()))),
+            None => view(),
+        }
+    })
 }
 
 /// Connect with: SSH, ADB, Serial, Telnet, Browser. A type not built is greyed, not
@@ -238,7 +293,7 @@ fn connect_with(v: View, w: Ws, n: &str, d: &Device) -> View {
         .iter()
         .map(|&k| {
             let n = n.to_string();
-            let go = (k.built() || saved == Some(k)).then(|| Box::new(move || edit(w, &n, |d| d.kind = k)) as Box<dyn Fn()>);
+            let go = (k.built() || saved == Some(k)).then(|| Box::new(move || edit(w, &n, |d| d.set_kind(k))) as Box<dyn Fn()>);
             (k.label().to_string(), d.kind == k, format!("set-kind-{}", k.word()), go)
         })
         .collect();
@@ -589,7 +644,7 @@ fn save(w: Ws, name: &str) {
             });
             w.say(format!("Saved {}", d.name));
         }
-        Err(e) => w.say(format!("Could not save: {e}")),
+        Err(e) => w.dev.form_error.set(Some((name.to_string(), e))),
     }
 }
 
@@ -608,7 +663,7 @@ fn adb_section(v: View, w: Ws, n: &str) -> View {
             spawn(async move {
                 while let Some(list) = rx.recv().await {
                     // Settings closed: the list is no longer wanted (the tracker ends with it).
-                    if w.dev.get(&name).is_none() || w.dev.rt_with(&name, |rt| rt.view) != super::View::Settings {
+                    if !form_shown(w, &name) {
                         return;
                     }
                     found.set(Some(list));
@@ -642,7 +697,7 @@ fn adb_section(v: View, w: Ws, n: &str) -> View {
                                 edit(w, &n, move |d| {
                                     d.adb_serial = serial;
                                     // A Device not named yet takes the model's name.
-                                    if d.name.starts_with("new-device") {
+                                    if d.name.trim().is_empty() {
                                         d.name = log_core::adb::devices::device_name_from_model(&model);
                                     }
                                 })

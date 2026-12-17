@@ -2449,6 +2449,12 @@ impl Ws {
         if crate::log_format_ui::ask_before_close(self, p) {
             return;
         }
+        // A Device with files edited whose changes are not uploaded asks first.
+        if let Page::Device(n) = p {
+            if crate::devices::edit::ask_before_close(self, n) {
+                return;
+            }
+        }
         let mut v = self.pages.get();
         v.retain(|x| x != p);
         self.pages.set(v);

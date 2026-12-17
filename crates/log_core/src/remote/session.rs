@@ -150,47 +150,6 @@ impl RemoteSession {
         let (read, write) = channel.split();
         Ok((ShellOutput { read }, ShellInput { write }))
     }
-
-    /// A command that keeps reading what it is sent, without a terminal:
-    /// unlike [`Session::exec_stream`] its input stays open, and unlike
-    /// [`Session::open_shell`] there is no pseudo-terminal, so stdout and
-    /// stderr stay apart and nothing is echoed. The Terminal's own shell.
-    pub async fn open_pipe(&self, command: &str) -> Result<(PipeOutput, ShellInput), String> {
-        let channel = self.handle.channel_open_session().await.map_err(|e| e.to_string())?;
-        channel.exec(true, command).await.map_err(|e| e.to_string())?;
-        let (read, write) = channel.split();
-        Ok((PipeOutput { read, exit_status: None, ended: false }, ShellInput { write }))
-    }
-}
-
-/// What a command opened with [`Session::open_pipe`] prints, stdout and
-/// stderr apart, then how it ended.
-pub struct PipeOutput {
-    read: russh::ChannelReadHalf,
-    exit_status: Option<u32>,
-    ended: bool,
-}
-
-impl PipeOutput {
-    /// The next piece of output, then `Exited` (its status, `None` when it
-    /// was killed or the connection dropped), then `None`.
-    pub async fn next(&mut self) -> Option<ExecEvent> {
-        if self.ended {
-            return None;
-        }
-        loop {
-            match self.read.wait().await {
-                Some(russh::ChannelMsg::Data { data }) => return Some(ExecEvent::Stdout(data.to_vec())),
-                Some(russh::ChannelMsg::ExtendedData { data, ext: 1 }) => return Some(ExecEvent::Stderr(data.to_vec())),
-                Some(russh::ChannelMsg::ExitStatus { exit_status }) => self.exit_status = Some(exit_status),
-                Some(russh::ChannelMsg::Close) | None => {
-                    self.ended = true;
-                    return Some(ExecEvent::Exited(self.exit_status));
-                }
-                Some(_) => {}
-            }
-        }
-    }
 }
 
 /// What a shell prints (its pseudo-terminal merges stdout and stderr).

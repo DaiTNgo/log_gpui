@@ -16,6 +16,8 @@ use log_core::telemetry::diag::{DiagGroup, Level};
 use log_core::telemetry::{AttrValue, Attrs, SpanId, SpanRec, Src, StatusCode, TraceId};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
+use nsh_core::keymap::When;
+use nsh_core::{TouchEvent, TouchPhase};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -283,15 +285,150 @@ impl LinkGuard {
     }
 }
 
+// ----- the widths of the tab's parts ---------------------------------------------------
+
+/// The narrowest each part may be: the trace list, the span details, the
+/// waterfall's name column and its lane of bars; and the waterfall, which
+/// keeps this much whatever the others want.
+pub const LIST_MIN: f32 = 200.0;
+pub const DETAIL_MIN: f32 = 240.0;
+pub const NAME_MIN: f32 = 120.0;
+pub const LANE_MIN: f32 = 120.0;
+pub const WATERFALL_MIN: f32 = 240.0;
+/// A trace list narrower than this shows only its root span and duration
+/// (the errors are the dot before the name): the Spans and Errors columns
+/// would leave the name no room.
+pub const LIST_FULL: f32 = 300.0;
+/// The least room one label of the waterfall's time scale takes.
+pub const TICK_W: f32 = 100.0;
+
+/// How many steps the time scale of a lane `lane` wide is cut in (1 to 4):
+/// each label gets `TICK_W`.
+pub fn scale_steps(lane: f32) -> u64 {
+    ((lane / TICK_W).floor() as u64).clamp(1, 4)
+}
+
+/// The widths the user set by dragging, for the whole app (`otel_tab.tsv`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Widths {
+    pub list: f32,
+    pub detail: f32,
+    pub name: f32,
+}
+
+impl Default for Widths {
+    fn default() -> Self {
+        Widths { list: 300.0, detail: 320.0, name: 240.0 }
+    }
+}
+
+/// One of the tab's three splitters.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Split {
+    /// Between the trace list and the waterfall.
+    List,
+    /// The left edge of the span details.
+    Detail,
+    /// Between the waterfall's names and its bars.
+    Name,
+}
+
+impl Widths {
+    pub fn get(&self, s: Split) -> f32 {
+        match s {
+            Split::List => self.list,
+            Split::Detail => self.detail,
+            Split::Name => self.name,
+        }
+    }
+
+    pub fn with(mut self, s: Split, v: f32) -> Self {
+        match s {
+            Split::List => self.list = v,
+            Split::Detail => self.detail = v,
+            Split::Name => self.name = v,
+        }
+        self
+    }
+
+    /// `list 300` lines, one per width.
+    pub fn to_text(&self) -> String {
+        format!("list\t{}\ndetail\t{}\nname\t{}\n", self.list.round(), self.detail.round(), self.name.round())
+    }
+
+    /// What `to_text` wrote; a line missing or unreadable keeps its default.
+    pub fn from_text(t: &str) -> Self {
+        let mut w = Widths::default();
+        for line in t.lines() {
+            let Some((k, v)) = line.split_once('\t') else { continue };
+            let Ok(v) = v.trim().parse::<f32>() else { continue };
+            if !v.is_finite() || v <= 0.0 {
+                continue;
+            }
+            match k.trim() {
+                "list" => w.list = v,
+                "detail" => w.detail = v,
+                "name" => w.name = v,
+                _ => {}
+            }
+        }
+        w
+    }
+}
+
+/// The widths as drawn in a tab `avail` wide: the waterfall keeps
+/// `WATERFALL_MIN` first. When the details do not fit beside it they lie
+/// over its right edge (`overlay`) instead of pushing it away.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Fitted {
+    pub list: f32,
+    pub detail: f32,
+    pub name: f32,
+    pub overlay: bool,
+    /// The waterfall's width.
+    pub fall: f32,
+}
+
+pub fn fit(avail: f32, want: Widths, detail: bool) -> Fitted {
+    let avail = avail.max(0.0);
+    let list = want.list.max(LIST_MIN).min((avail - WATERFALL_MIN).max(LIST_MIN));
+    let want_detail = want.detail.max(DETAIL_MIN);
+    let (detail_w, overlay) = if !detail {
+        (0.0, false)
+    } else if avail - list - WATERFALL_MIN >= want_detail {
+        (want_detail, false)
+    } else {
+        (want_detail.min((avail - list).max(DETAIL_MIN)), true)
+    };
+    let fall = (avail - list - if overlay { 0.0 } else { detail_w }).max(0.0);
+    let name = want.name.max(NAME_MIN).min((fall - LANE_MIN).max(NAME_MIN));
+    Fitted { list, detail: detail_w, name, overlay, fall }
+}
+
+/// How narrow and how wide splitter `s` may make its part, in a tab `avail`
+/// wide drawn as `f`.
+pub fn drag_range(s: Split, avail: f32, f: &Fitted) -> (f32, f32) {
+    let (lo, hi) = match s {
+        Split::List => (LIST_MIN, avail - WATERFALL_MIN - if f.overlay { 0.0 } else { f.detail }),
+        Split::Detail => (DETAIL_MIN, if f.overlay { avail - f.list } else { avail - f.list - WATERFALL_MIN }),
+        Split::Name => (NAME_MIN, f.fall - LANE_MIN),
+    };
+    (lo, hi.max(lo))
+}
+
+/// The width splitter `s` sets when the pointer moved `dx` from where it
+/// took it at `start`: the details' splitter is on their left edge, so they
+/// grow as it goes left.
+pub fn dragged(s: Split, start: f32, dx: f32, range: (f32, f32)) -> f32 {
+    let v = if s == Split::Detail { start - dx } else { start + dx };
+    v.clamp(range.0, range.1)
+}
+
 // ----- the tab as drawn --------------------------------------------------------------
 
 /// How often the tab looks at how far its model is while it is in sight.
 const POLL: std::time::Duration = std::time::Duration::from_millis(250);
-/// The trace list's width, and the span details': one of a kind each.
-const LIST_W: f32 = 300.0;
-const DETAIL_W: f32 = 320.0;
-/// The name column of the waterfall, and the indent of one depth.
-const NAME_W: f32 = 240.0;
+/// The indent of one depth in the waterfall's names.
 const INDENT: f32 = 12.0;
 
 /// An `Arc` compared by what it points at, so a memo of one is cheap to compare.
@@ -344,6 +481,12 @@ struct Tab {
     diag_open: Signal<bool>,
     list_ref: ElementRef,
     fall_ref: ElementRef,
+    /// How wide the parts' row is, the widths as drawn in it, and a splitter held.
+    avail: Signal<f32>,
+    fitted: Memo<Fitted>,
+    drag: Signal<Option<Drag>>,
+    /// The width the guide line of the splitter held stands for.
+    guide: Signal<f32>,
 }
 
 fn progress_none() -> crate::otel::Progress {
@@ -398,6 +541,9 @@ pub fn body(w: Ws) -> View {
         let f = folds.get();
         tree.with(|t| t.as_ref().map(|t| rows_in_sight(t, &f)).unwrap_or_default())
     });
+    let avail = signal(1200.0f32);
+    let span = signal(None::<FoldKey>);
+    let fitted = computed(move || fit(avail.get(), w.bottom.otel_widths.get(), span.get().is_some()));
     let tab = Tab {
         model,
         seen,
@@ -409,11 +555,15 @@ pub fn body(w: Ws) -> View {
         tree,
         folds,
         rows,
-        span: signal(None),
+        span,
         pane: signal(None),
         diag_open: signal(false),
         list_ref: element_ref(),
         fall_ref: element_ref(),
+        avail,
+        fitted,
+        drag: signal(None),
+        guide: signal(0.0),
     };
     poll(w, tab);
     link_from_main_view(w, tab);
@@ -434,17 +584,197 @@ pub fn body(w: Ws) -> View {
             if empty {
                 return untracked(|| empty_state(w, tab));
             }
-            untracked(|| {
-                view()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .flex_row()
-                    .child(trace_list(w, tab))
-                    .child(view().w(px(1.0)).h_full().bg(rgb(pal::LINE.get())))
-                    .child(waterfall(w, tab))
-                    .child(when(move || tab.span.get().is_some(), move || detail(w, tab)))
-            })
+            untracked(|| parts(w, tab))
         }))
+}
+
+/// The trace list, the waterfall and the span details side by side, with
+/// their splitters. When the details do not fit beside the waterfall they
+/// lie over its right edge.
+fn parts(w: Ws, tab: Tab) -> View {
+    let beside = move || tab.span.get().is_some() && !tab.fitted.get().overlay;
+    let over = move || tab.span.get().is_some() && tab.fitted.get().overlay;
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex_row()
+        .relative()
+        .on_layout(move |b: &Bounds<Points>| {
+            let v = b.size.width.0;
+            if (tab.avail.get_untracked() - v).abs() > 0.5 {
+                tab.avail.set(v);
+            }
+        })
+        .child(trace_list(w, tab))
+        .child(view().w(px(1.0)).h_full().bg(rgb(pal::LINE.get())))
+        .child(waterfall(w, tab))
+        .child(when(beside, move || detail(w, tab)))
+        .child(when(over, move || detail(w, tab).absolute().top(px(0.0)).bottom(px(0.0)).right(px(0.0)).bg(rgb(pal::BG.get())).test_id("otel-detail-over")))
+        .child(splitter(w, tab, Split::List, "otel-split-list", "Drag to resize the trace list; double-click for its usual width"))
+        .child(when(move || tab.tree.get().is_some(), move || splitter(w, tab, Split::Name, "otel-split-name", "Drag to resize the span names; double-click for their usual width")))
+        .child(when(move || tab.span.get().is_some(), move || splitter(w, tab, Split::Detail, "otel-split-detail", "Drag to resize the span details; double-click for their usual width")))
+        .child(guide(tab))
+}
+
+// ----- the splitters --------------------------------------------------------------------
+
+/// The config file the widths are kept in, for the whole app.
+const WIDTHS_FILE: &str = "otel_tab.tsv";
+/// A splitter's strip, wide enough to take, and the line in its middle.
+const SPLIT_W: f32 = 6.0;
+const SPLIT_LINE: f32 = 2.0;
+const GUIDE_W: f32 = 2.0;
+/// A width less than this away from the one shown is not a change (a click).
+const MOVED: f32 = 0.5;
+
+/// The widths kept from before (the defaults when there are none).
+pub fn load_widths() -> Widths {
+    crate::config_file::read(WIDTHS_FILE).map(|t| Widths::from_text(&t)).unwrap_or_default()
+}
+
+fn set_width(w: Ws, s: Split, v: f32) {
+    let was = w.bottom.otel_widths.get_untracked();
+    let now = was.with(s, v);
+    if now != was {
+        w.bottom.otel_widths.set(now);
+        crate::config_file::write(WIDTHS_FILE, &now.to_text());
+    }
+}
+
+impl Fitted {
+    fn width(&self, s: Split) -> f32 {
+        match s {
+            Split::List => self.list,
+            Split::Detail => self.detail,
+            Split::Name => self.name,
+        }
+    }
+}
+
+/// A splitter held: which, the width it had and where the pointer took it,
+/// and how far it may go.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Drag {
+    split: Split,
+    start: f32,
+    x0: f32,
+    range: (f32, f32),
+}
+
+/// Where in the parts' row splitter `s` is when its part is `v` wide.
+fn split_x(tab: Tab, s: Split, v: f32) -> f32 {
+    match s {
+        Split::List => v,
+        Split::Detail => tab.avail.get() - v,
+        // The waterfall's rows: past the list and its line, their padding, the names, half their gap.
+        Split::Name => tab.fitted.get().list + 1.0 + sp::MD + v + sp::SM / 2.0,
+    }
+}
+
+fn split_touch(w: Ws, tab: Tab, s: Split, e: &TouchEvent) {
+    let Some(p) = e.points.first() else { return };
+    let x = p.page.x.0;
+    match e.phase {
+        TouchPhase::Start => {
+            let f = tab.fitted.get_untracked();
+            let start = f.width(s);
+            tab.guide.set(start);
+            tab.drag.set(Some(Drag { split: s, start, x0: x, range: drag_range(s, tab.avail.get_untracked(), &f) }));
+        }
+        // Only the guide moves: no width is set, no row drawn again.
+        TouchPhase::Move => {
+            let Some(d) = tab.drag.get_untracked() else { return };
+            let now = dragged(s, d.start, x - d.x0, d.range);
+            if tab.guide.get_untracked() != now {
+                tab.guide.set(now);
+            }
+        }
+        // Let go: the width, once. (None: Esc cancelled it.)
+        TouchPhase::End => {
+            let Some(d) = tab.drag.get_untracked() else { return };
+            tab.drag.set(None);
+            let now = tab.guide.get_untracked();
+            if (now - d.start).abs() >= MOVED {
+                set_width(w, s, now);
+            }
+        }
+        TouchPhase::Cancel => tab.drag.set(None),
+    }
+}
+
+fn splitter(w: Ws, tab: Tab, s: Split, id: &'static str, label: &'static str) -> View {
+    let hover = signal(false);
+    let held = move || tab.drag.with(|d| d.is_some_and(|d| d.split == s));
+    let inset = (SPLIT_W - SPLIT_LINE) / 2.0;
+    let line = view()
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .left(px(inset))
+        .w(px(SPLIT_LINE))
+        .bg(move || if hover.get() || held() { rgb(pal::ACCENT.get()) } else { rgba(0) });
+    view()
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .left(move || Length::from(px(split_x(tab, s, tab.fitted.get().width(s)) - SPLIT_W / 2.0)))
+        .w(px(SPLIT_W))
+        .cursor(Cursor::ColResize)
+        .label(label)
+        .test_id(id)
+        .on_mouse_enter(move |_: &MouseEvent| hover.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hover.set(false))
+        .on_touch(move |e: &TouchEvent| split_touch(w, tab, s, e))
+        .on_press(move |e: &PressEvent| {
+            if e.clicks == 2 {
+                tab.drag.set(None);
+                set_width(w, s, Widths::default().get(s));
+            }
+        })
+        .child(line)
+}
+
+/// While a splitter is held: the guide line where its part would end, with
+/// the width it stands for, and its resize pointer over the whole row. Esc
+/// lets go and nothing changes.
+fn guide(tab: Tab) -> impl IntoElement {
+    when(move || tab.drag.with(|d| d.is_some()), move || {
+        let s = tab.drag.with_untracked(|d| d.map_or(Split::List, |d| d.split));
+        let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
+        on_key_with("escape", always, move |_| {
+            tab.drag.set(None);
+        });
+        let label = view()
+            .absolute()
+            .left(px(sp::SM))
+            .top(px(size::ROW_H + sp::SM))
+            .h(px(size::BADGE_H))
+            .px(px(sp::SM))
+            .flex_row()
+            .items_center()
+            .rounded(px(radius::MD))
+            .bg(rgb(pal::BG.get()))
+            .test_id("otel-split-guide-label")
+            .child(ui(move || SharedString::from(format!("{} px", tab.guide.get().round() as i64))).text_size(px(font::XS)).text_color(rgb(pal::ACCENT.get())));
+        let line = view()
+            .absolute()
+            .top(px(0.0))
+            .bottom(px(0.0))
+            .left(move || Length::from(px(split_x(tab, s, tab.guide.get()) - GUIDE_W / 2.0)))
+            .w(px(GUIDE_W))
+            .bg(rgb(pal::ACCENT.get()))
+            .pointer_events(PointerEvents::None)
+            .test_id("otel-split-guide")
+            .child(label);
+        view()
+            .absolute()
+            .left(px(0.0))
+            .right(px(0.0))
+            .top(px(0.0))
+            .bottom(px(0.0))
+            .cursor(Cursor::ColResize)
+            .child(line)
+    })
 }
 
 /// Looks at the model while the tab is in sight: its version and progress
@@ -636,8 +966,8 @@ fn trace_list(w: Ws, tab: Tab) -> View {
         .border_color(rgb(pal::LINE_SOFT.get()))
         .child(sort_title(tab, "Root span", Some(SortBy::Start), None, "otel-sort-start"))
         .child(sort_title(tab, "Duration", Some(SortBy::Duration), Some(64.0), "otel-sort-duration"))
-        .child(sort_title(tab, "Spans", None, Some(40.0), "otel-col-spans"))
-        .child(sort_title(tab, "Errors", Some(SortBy::Errors), Some(40.0), "otel-sort-errors"));
+        .child(when(move || full_list(tab), move || sort_title(tab, "Spans", None, Some(40.0), "otel-col-spans")))
+        .child(when(move || full_list(tab), move || sort_title(tab, "Errors", Some(SortBy::Errors), Some(40.0), "otel-sort-errors")));
     let list = nsh_core::element::list(move || tab.traces.with(Vec::len), move |at| {
         let i = at.index();
         let t = computed(move || tab.traces.with(|v| v.get(i).cloned()));
@@ -653,7 +983,7 @@ fn trace_list(w: Ws, tab: Tab) -> View {
     .flex_1()
     .min_h(px(0.0));
     view()
-        .w(px(LIST_W))
+        .w(move || Length::from(px(tab.fitted.get().list)))
         .flex_none()
         .h_full()
         .flex_col()
@@ -670,6 +1000,7 @@ fn trace_row(w: Ws, tab: Tab, i: usize, t: TraceSummary) -> View {
     let id = t.trace_id;
     let chosen = move || tab.trace.get() == Some(id);
     let errors = t.error_count;
+    let span_count = t.span_count;
     let name = root_label(&t).to_string();
     list_row_on(chosen)
         .h(px(size::ROW_H * 2.0))
@@ -698,8 +1029,13 @@ fn trace_row(w: Ws, tab: Tab, i: usize, t: TraceSummary) -> View {
                 .child(mono(format!("{} · {} · {}", t.root_service, time_text(t.start_ns), &id.to_string()[..8])).truncate().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
         )
         .child(mono(duration_text(t.duration_ns())).w(px(64.0)).flex_none().text_size(px(font::SM)))
-        .child(mono(t.span_count.to_string()).w(px(40.0)).flex_none().text_size(px(font::SM)).text_color(rgb(pal::MUTED.get())))
-        .child(mono(errors.to_string()).w(px(40.0)).flex_none().text_size(px(font::SM)).text_color(rgb(if errors > 0 { pal::ERROR.get() } else { pal::FAINT.get() })))
+        .child(when(move || full_list(tab), move || mono(span_count.to_string()).w(px(40.0)).flex_none().text_size(px(font::SM)).text_color(rgb(pal::MUTED.get()))))
+        .child(when(move || full_list(tab), move || mono(errors.to_string()).w(px(40.0)).flex_none().text_size(px(font::SM)).text_color(rgb(if errors > 0 { pal::ERROR.get() } else { pal::FAINT.get() }))))
+}
+
+/// Whether the trace list is wide enough for its Spans and Errors columns.
+fn full_list(tab: Tab) -> bool {
+    tab.fitted.get().list >= LIST_FULL
 }
 
 // ----- the waterfall --------------------------------------------------------------------
@@ -726,17 +1062,22 @@ fn waterfall(w: Ws, tab: Tab) -> View {
     let scale = dynamic(move || {
         let Some(t) = tab.tree.get() else { return view() };
         let total = t.end_ns.saturating_sub(t.start_ns);
-        let mut v = view().flex_1().min_w(px(0.0)).flex_row().justify_between();
-        for q in 0..=4u64 {
-            v = v.child(mono(duration_text(total * q / 4)).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())));
+        // As many labels as the lane holds; each from its tick, the last ending at the lane's end.
+        let f = tab.fitted.get();
+        let n = scale_steps(f.fall - 2.0 * sp::MD - f.name - sp::SM);
+        let mut v = view().flex_1().min_w(px(0.0)).h(px(size::ROW_H - 2.0 * sp::SM)).relative().overflow_hidden().test_id("otel-scale");
+        for q in 0..=n {
+            let label = view().absolute().top(px(0.0)).child(mono(duration_text(total * q / n)).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())));
+            v = v.child(if q == n { label.right(px(0.0)) } else { label.left(relative(q as f32 / n as f32)) });
         }
-        view().flex_row().items_center().w_full().child(view().w(px(NAME_W)).flex_none().child(mono(format!("{} · {}", plural(t.rows.len(), "span"), &t.trace_id.to_string()[..8])).text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())))).child(v)
+        view().flex_row().items_center().w_full().child(view().w(move || Length::from(px(tab.fitted.get().name))).flex_none().child(mono(format!("{} · {}", plural(t.rows.len(), "span"), &t.trace_id.to_string()[..8])).text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())))).child(v)
     });
     view()
         .flex_1()
         .min_w(px(0.0))
         .h_full()
         .flex_col()
+        .overflow_hidden()
         .focusable(true)
         .element_ref(&tab.fall_ref)
         .on_focus(move || tab.pane.set(Some(Pane::Waterfall)))
@@ -783,14 +1124,15 @@ fn span_row(w: Ws, tab: Tab, t: &ByPtr<TraceTree>, n: usize) -> View {
         view().w(px(size::ICON_LG)).flex_none()
     };
     let mut name_cell = view()
-        .w(px(NAME_W))
+        .w(move || Length::from(px(tab.fitted.get().name)))
         .flex_none()
+        .overflow_hidden()
         .flex_row()
         .items_center()
         .gap(px(sp::XXS))
         .pl(px(r.depth as f32 * INDENT))
         .child(chevron)
-        .child(ui(name).truncate().text_size(px(font::SM)).text_color(rgb(if r.kind == NodeKind::Span { pal::FG.get() } else { pal::MUTED.get() })));
+        .child(ui(name).truncate().flex_1().min_w(px(0.0)).text_size(px(font::SM)).text_color(rgb(if r.kind == NodeKind::Span { pal::FG.get() } else { pal::MUTED.get() })));
     if r.clock_skew {
         name_cell = name_cell.child(view().label("Starts before its parent: the clocks of their hosts differ").test_id(&format!("otel-skew-{n}")).child(ui("⚠").text_size(px(font::SM)).text_color(rgb(pal::WARN_TEXT.get()))));
     }
@@ -949,7 +1291,7 @@ fn detail(w: Ws, tab: Tab) -> View {
         _ => view(),
     });
     view()
-        .w(px(DETAIL_W))
+        .w(move || Length::from(px(tab.fitted.get().detail)))
         .flex_none()
         .h_full()
         .flex_col()
@@ -1273,5 +1615,73 @@ mod tests {
         assert!(g.should_follow(12), "only once");
         g.send(3);
         assert!(g.should_follow(4), "the user moved on before the echo");
+    }
+
+    #[test]
+    fn a_wide_tab_gives_every_part_the_width_it_was_set_to() {
+        let f = fit(1600.0, Widths::default(), true);
+        assert_eq!((f.list, f.detail, f.name, f.overlay), (300.0, 320.0, 240.0, false));
+        assert_eq!(f.fall, 980.0);
+    }
+
+    #[test]
+    fn a_narrow_tab_keeps_the_waterfall_and_lays_the_details_over_it() {
+        // 440 px, the group's narrowest: the list gives way down to its least, the waterfall keeps its room.
+        let f = fit(440.0, Widths::default(), true);
+        assert_eq!(f.list, LIST_MIN);
+        assert!(f.overlay, "the details over the waterfall");
+        assert_eq!(f.fall, 240.0);
+        assert_eq!(f.detail, 240.0, "at most the waterfall's width, never under its least");
+        // Without details nothing lies over it.
+        let f = fit(440.0, Widths::default(), false);
+        assert!(!f.overlay);
+        assert_eq!(f.detail, 0.0);
+    }
+
+    #[test]
+    fn the_details_lie_beside_the_waterfall_once_they_fit() {
+        let w = Widths::default();
+        assert!(fit(300.0 + 240.0 + 319.0, w, true).overlay);
+        assert!(!fit(300.0 + 240.0 + 320.0, w, true).overlay);
+    }
+
+    #[test]
+    fn the_name_column_leaves_the_bars_their_lane() {
+        let f = fit(700.0, Widths { name: 900.0, ..Widths::default() }, false);
+        assert_eq!(f.name, f.fall - LANE_MIN);
+        let f = fit(700.0, Widths { name: 10.0, ..Widths::default() }, false);
+        assert_eq!(f.name, NAME_MIN);
+    }
+
+    #[test]
+    fn a_drag_stops_where_another_part_would_get_too_narrow() {
+        let f = fit(1200.0, Widths::default(), true);
+        let r = drag_range(Split::List, 1200.0, &f);
+        assert_eq!(r, (LIST_MIN, 1200.0 - WATERFALL_MIN - 320.0));
+        assert_eq!(dragged(Split::List, 300.0, 5000.0, r), r.1);
+        assert_eq!(dragged(Split::List, 300.0, -5000.0, r), LIST_MIN);
+        // The details' splitter is their left edge: going left makes them wider.
+        let r = drag_range(Split::Detail, 1200.0, &f);
+        assert_eq!(dragged(Split::Detail, 320.0, -100.0, r), 420.0);
+        assert_eq!(dragged(Split::Detail, 320.0, -5000.0, r), 1200.0 - 300.0 - WATERFALL_MIN);
+        let r = drag_range(Split::Name, 1200.0, &f);
+        assert_eq!(r.1, f.fall - LANE_MIN);
+    }
+
+    #[test]
+    fn the_time_scale_has_as_many_labels_as_its_lane_holds() {
+        assert_eq!(scale_steps(0.0), 1);
+        assert_eq!(scale_steps(153.0), 1);
+        assert_eq!(scale_steps(250.0), 2);
+        assert_eq!(scale_steps(2000.0), 4);
+    }
+
+    #[test]
+    fn widths_are_kept_as_text_and_a_bad_line_keeps_its_default() {
+        let w = Widths { list: 412.0, detail: 280.0, name: 199.0 };
+        assert_eq!(Widths::from_text(&w.to_text()), w);
+        let got = Widths::from_text("list\tabc\ndetail\t-4\nname\t150\nother\t9\n");
+        assert_eq!(got, Widths { name: 150.0, ..Widths::default() });
+        assert_eq!(Widths::from_text(""), Widths::default());
     }
 }

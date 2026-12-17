@@ -1,10 +1,13 @@
 //! Bottom View drop placement and the splitters (the Bottom View's top edge,
 //! a column's right edge, the docks' inner edges).
 //!
-//! A group's place icon is dragged with Native Shell's drag and drop. Native
-//! Shell ends a drag when its source is taken out of the tree, and the Bottom
-//! View builds its columns again whenever the layout changes, so nothing in
-//! the layout changes while dragging: `decide` (one pure solver) weighs
+//! A group is dragged by any of its tabs with Native Shell's drag and drop.
+//! A long press on a tab holds the group up at once (`lift`): the app draws
+//! the same preview at the pointer, the edge bands faint, until the pointer
+//! moves and Native Shell's own preview takes over in the same place. Native
+//! Shell ends a drag when its source is taken out of the tree, and the
+//! Bottom View builds its columns again whenever the layout changes, so
+//! nothing in the layout changes while dragging: `decide` (one pure solver) weighs
 //! where the pointer is, `drag_over` shows its plan (the tab row's boxes
 //! slid, or the overlay saying "Join tabs", "Split left" or "Split right")
 //! and `drop_group` weighs the drop point again and applies that plan
@@ -189,6 +192,22 @@ const BAR_SLACK: f32 = 8.0;
 /// The insertion line on a tab row: its width.
 const LINE_W: f32 = 2.0;
 
+/// The bands along the left and right edges of each column's body (under
+/// its tab row), in window points: where a drop makes a new column, shown
+/// faint while a group is held or dragged.
+pub fn edge_bands(cols: &[Option<Rect>; MAX_COLS], bars: &[Option<Rect>; MAX_COLS]) -> Vec<Rect> {
+    let mut v = Vec::new();
+    for c in 0..MAX_COLS {
+        let Some(col) = cols[c] else { continue };
+        let top = bars[c].map_or(col.y + size::BOTTOM_ROW_H, |b| b.y + b.h);
+        let h = (col.y + col.h - top).max(0.0);
+        let band = edge_band(col.w).min(col.w * 0.5);
+        v.push(Rect { x: col.x, y: top, w: band, h });
+        v.push(Rect { x: col.x + col.w - band, y: top, w: band, h });
+    }
+    v
+}
+
 /// What a drop is weighed against: the Bottom View's measured frames (in
 /// window points) and its layout, taken when the drag moves or drops.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -344,6 +363,20 @@ fn clear_preview(w: Ws) {
     if b.dragged.get_untracked().is_some() {
         b.dragged.set(None);
     }
+    drop_lift(w);
+}
+
+/// A long press on a tab of group `k` at (`x`, `y`) in the window: the
+/// group is held up there (the preview at the pointer, the edge bands faint).
+pub(super) fn lift(w: Ws, k: FpTab, x: f32, y: f32) {
+    w.bottom.lifted.set(Some((k, x, y)));
+}
+
+/// The held group let go, or its drag begun: the app's own preview goes.
+pub(super) fn drop_lift(w: Ws) {
+    if w.bottom.lifted.get_untracked().is_some() {
+        w.bottom.lifted.set(None);
+    }
 }
 
 /// The drag of group `k` is over the Bottom View at (`x`, `y`), relative to
@@ -352,6 +385,8 @@ fn clear_preview(w: Ws) {
 /// they hold changes, as this runs at every move and every frame's tick.
 pub(super) fn drag_over(w: Ws, k: FpTab, x: f32, y: f32) {
     let b = w.bottom;
+    // Native Shell's preview follows the pointer now: the app's goes.
+    drop_lift(w);
     if b.dragged.get_untracked() != Some(k) {
         b.dragged.set(Some(k));
     }
@@ -540,6 +575,22 @@ pub fn dock_w(w: Ws, left: bool) -> f32 {
 mod tests {
     use super::*;
     use FpTab::*;
+
+    #[test]
+    fn the_edge_bands_lie_under_each_tab_row_along_both_edges() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let cols = [Some(r(0.0, 100.0, 400.0, 300.0)), Some(r(410.0, 100.0, 200.0, 300.0)), None, None, None];
+        let bars = [Some(r(0.0, 100.0, 400.0, 28.0)), None, None, None, None];
+        let v = edge_bands(&cols, &bars);
+        assert_eq!(v.len(), 4);
+        // 400 wide: a quarter (100) on each side, under its 28 pt tab row.
+        assert_eq!(v[0], r(0.0, 128.0, 100.0, 272.0));
+        assert_eq!(v[1], r(300.0, 128.0, 100.0, 272.0));
+        // 200 wide, not measured yet: the 80 pt least, under a row of the token's height.
+        let top = 100.0 + size::BOTTOM_ROW_H;
+        assert_eq!(v[2], r(410.0, top, 80.0, 400.0 - top));
+        assert_eq!(v[3], r(530.0, top, 80.0, 400.0 - top));
+    }
 
     #[test]
     fn a_column_grows_only_into_the_room_left() {

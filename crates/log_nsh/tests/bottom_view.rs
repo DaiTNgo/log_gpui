@@ -4,7 +4,8 @@
 //! button set of the open group; New Bookmarks and the × rules; the place
 //! icon and a right click (Split Left, Split Right, Move to, a window of its
 //! own and its chip; no Float); several columns at once (ADR-0034); quick
-//! click vs drag, the preview while dragging (boxes sliding along the tab
+//! click vs drag by a tab, a long press holding a group up (its name at the
+//! pointer, the edge bands), the preview while dragging (boxes sliding along the tab
 //! row, the "Split right" and "Join tabs" overlays, the dead zone), reorder,
 //! join, split and Escape cancellation; an older layout file read as
 //! columns; the Inspector tab following the selection; the palette's Move and Reset commands; the
@@ -97,6 +98,13 @@ fn checked(app: &Headless) -> Vec<String> {
 /// The menu items that cannot be chosen.
 fn disabled(app: &Headless) -> Vec<String> {
     app.menu().unwrap_or_default().into_iter().filter(|e| e.disabled).map(|e| e.label).collect()
+}
+
+/// Held past a tab's long-press delay (350 ms) before moving: its group is held up.
+fn lift_hold() -> DragOptions {
+    let mut opts = DragOptions::default();
+    opts.hold = Some(Duration::from_millis(450));
+    opts
 }
 
 fn hold_drag() -> DragOptions {
@@ -405,48 +413,67 @@ fn the_bottom_view() {
     assert!(!shows(&app, "id:bv-col-1") && shows(&app, "id:fp-bookmarks"), "{:?}", texts(&app));
     assert!(kept(&cfg).contains("col.bookmarks\t0") && kept(&cfg).contains("bottom_h\t300"), "{}", kept(&cfg));
 
-    // Holding or dragging a tab or the `+` button NEVER enters drag mode;
-    // ONLY holding/dragging the place icon (`{id}-place`) enters drag mode.
+    // Every tab of a group is a grip of the whole group; a quick click on
+    // one still opens it, and nothing moves.
     assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-bm").0);
     app.press("id:fp-bookmarks").unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:bookmarks") && shows(&app, "id:bm-place") && shows(&app, "id:new-bookmarks"), "{:?}", texts(&app));
     assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-bm").0, "no reorder on quick click");
-    app.drag_and_hold("id:fp-bookmarks", Point { x: Points(-120.0), y: Points(0.0) }, hold_drag()).unwrap();
-    settle(&mut app, 100);
-    assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-bm").0, "tab drag must NOT reorder");
-    app.drop_held().unwrap();
-    settle(&mut app, 100);
+    assert!(!shows(&app, "id:bv-lift-proxy") && !shows(&app, "id:bv-drop-zone"));
+    // The place icon and the `+` button drag nothing.
+    for id in ["id:bm-place", "id:new-bookmarks"] {
+        app.drag_and_hold(id, Point { x: Points(-120.0), y: Points(0.0) }, hold_drag()).unwrap();
+        settle(&mut app, 100);
+        assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-bm").0, "{id} drag must NOT reorder");
+        assert!(!shows(&app, "id:bv-grabbing") && !shows(&app, "id:bv-edge-0-left"), "{id} is no grip");
+        app.drop_held().unwrap();
+        settle(&mut app, 100);
+        app.close_menu().ok();
+    }
 
-    app.drag_and_hold("id:new-bookmarks", Point { x: Points(-120.0), y: Points(0.0) }, hold_drag()).unwrap();
+    // A long press on a tab holds its group up at once, before the pointer
+    // moves: its name at the pointer, the edge bands faint, nothing moved.
+    // Let go there: it all goes, the tab does not open, nothing changes.
+    app.press("id:focus-tab-1").unwrap();
     settle(&mut app, 100);
-    assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-bm").0, "+ button drag must NOT reorder");
+    app.drag_and_hold("id:fp-bookmarks", Point { x: Points(1.0), y: Points(0.0) }, lift_hold()).unwrap();
+    settle(&mut app, 100);
+    assert!(shows(&app, "id:bv-lift-proxy") && has(&app, "Bookmarks"), "the held group's name at the pointer: {:?}", texts(&app));
+    assert!(shows(&app, "id:bv-edge-0-left") && shows(&app, "id:bv-edge-0-right"), "the edge bands while held");
+    assert!(!shows(&app, "id:bv-drop-zone") && !shows(&app, "id:bookmarks"), "nothing done yet");
     app.drop_held().unwrap();
-    settle(&mut app, 100);
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:bv-lift-proxy") && !shows(&app, "id:bv-edge-0-left"), "let go: the preview goes");
+    assert!(!shows(&app, "id:bookmarks"), "a long press is no click: the tab does not open");
+    assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-bm").0);
 
-    // Held left of Focus, Bookmarks' place icon slides the boxes to the new
-    // order (no overlay) and changes nothing yet; the drop commits it.
-    let (bx, by) = middle(&app, "id:bm-place");
+    // Bookmarks' tab held left of Focus slides the boxes to the new order
+    // (no overlay) and changes nothing yet; the drop commits it.
+    let (bx, by) = middle(&app, "id:fp-bookmarks");
     let (fx, fy) = middle(&app, "id:bv-group-fp");
-    app.drag_and_hold("id:bm-place", Point { x: Points(fx - 20.0 - bx), y: Points(fy - by) }, hold_drag()).unwrap();
+    app.drag_and_hold("id:fp-bookmarks", Point { x: Points(fx - 20.0 - bx), y: Points(fy - by) }, hold_drag()).unwrap();
     settle(&mut app, 150);
     assert!(middle(&app, "id:bv-group-bm").0 < middle(&app, "id:bv-group-fp").0, "the boxes slid while held");
     assert!(!shows(&app, "id:bv-drop-zone"), "no overlay along the tab row");
+    assert!(shows(&app, "id:bv-grabbing") && !shows(&app, "id:bv-lift-proxy"), "the closed hand, Native Shell's preview only");
+    assert!(shows(&app, "id:bv-edge-0-left"), "the edge bands while dragged");
     assert!(!kept(&cfg).contains("order\tbookmarks focus"), "nothing changed before the drop: {}", kept(&cfg));
     app.drop_held().unwrap();
     settle(&mut app, 200);
     assert!(middle(&app, "id:bv-group-bm").0 < middle(&app, "id:bv-group-fp").0);
     assert!(kept(&cfg).contains("order\tbookmarks focus"), "{}", kept(&cfg));
+    assert!(!shows(&app, "id:bv-grabbing") && !shows(&app, "id:bv-edge-0-left"), "all gone with the drop");
 
-    // Inspector's place icon in the body of the one column.
+    // The Inspector's tab in the body of the one column.
     app.press("id:bv-tab-insp").unwrap();
     settle(&mut app, 100);
-    let (ix, _iy) = middle(&app, "id:insp-place");
     let fb = app.screen().layout("id:focus").unwrap().unwrap().bounds;
     let right_x = fb.origin.x.0 + fb.size.width.0 - 40.0;
     // Held in the middle of the body: a dead zone, no overlay, and the drop changes nothing.
     let mid_x = fb.origin.x.0 + fb.size.width.0 / 2.0;
-    app.drag_and_hold("id:insp-place", Point { x: Points(mid_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
+    let (ix, _iy) = middle(&app, "id:bv-tab-insp");
+    app.drag_and_hold("id:bv-tab-insp", Point { x: Points(mid_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
     settle(&mut app, 150);
     assert!(!shows(&app, "id:bv-drop-zone"), "no overlay in the dead zone: {:?}", texts(&app));
     app.drop_held().unwrap();
@@ -455,8 +482,8 @@ fn the_bottom_view() {
     // Held in the right band (the path crossed the tab row and the body on
     // the way, and the drag went on): "Split right" over the right half, the
     // Inspector still in its column; the drop makes it a column of its own.
-    let (ix, _iy) = middle(&app, "id:insp-place");
-    app.drag_and_hold("id:insp-place", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
+    let (ix, _iy) = middle(&app, "id:bv-tab-insp");
+    app.drag_and_hold("id:bv-tab-insp", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:bv-drop-zone") && has(&app, "Split right") && !shows(&app, "id:bv-drop-line"), "overlay in the right band: {:?}", texts(&app));
     assert!(middle(&app, "id:bv-drop-zone").0 > fb.origin.x.0 + fb.size.width.0 / 2.0, "over the right half");
@@ -465,22 +492,20 @@ fn the_bottom_view() {
     settle(&mut app, 200);
     assert!(!shows(&app, "id:bv-drop-zone"), "the overlay goes with the drop");
     assert!(shows(&app, "id:bv-col-1 >> id:inspector") && kept(&cfg).contains("col.inspector\t1"), "{}", kept(&cfg));
-    // A quick click on its place icon afterwards still opens the places menu.
+    // A quick click on its place icon still opens the places menu.
     app.press("id:bv-col-1 >> id:insp-place").unwrap();
     settle(&mut app, 100);
     assert_eq!(menu(&app), vec!["Split Left", "Split Right", "Move to > Bookmarks · Focus Tab", "Open in new window"]);
     app.close_menu().unwrap();
     settle(&mut app, 100);
 
-    // Bookmarks' place icon on the Inspector column's tab row, after its box:
+    // Bookmarks' tab on the Inspector column's tab row, after its box:
     // "Join tabs" over that column with an insertion line; the drop puts
     // Bookmarks there, the first column keeps the Focus Tab.
-    app.press("id:fp-bookmarks").unwrap();
-    settle(&mut app, 100);
-    let (bx, by) = middle(&app, "id:bm-place");
+    let (bx, by) = middle(&app, "id:fp-bookmarks");
     let ib = app.screen().layout("id:bv-group-insp").unwrap().unwrap().bounds;
     let (tx, ty) = (ib.origin.x.0 + ib.size.width.0 + 30.0, ib.origin.y.0 + ib.size.height.0 / 2.0);
-    app.drag_and_hold("id:bm-place", Point { x: Points(tx - bx), y: Points(ty - by) }, hold_drag()).unwrap();
+    app.drag_and_hold("id:fp-bookmarks", Point { x: Points(tx - bx), y: Points(ty - by) }, hold_drag()).unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:bv-drop-zone") && has(&app, "Join tabs") && shows(&app, "id:bv-drop-line"), "join preview: {:?}", texts(&app));
     assert!(!shows(&app, "id:bv-col-1 >> id:fp-bookmarks"), "nothing moved before the drop");
@@ -493,11 +518,9 @@ fn the_bottom_view() {
     // The Focus Tab, alone in its column, held in the left band of the next
     // column: that would leave the columns as they are, so nothing shows and
     // the drop changes nothing.
-    app.press("id:focus-tab-1").unwrap();
-    settle(&mut app, 100);
-    let (fx, fy) = middle(&app, "id:fp-place");
+    let (fx, fy) = middle(&app, "id:focus-tab-1");
     let c1 = app.screen().layout("id:bv-col-1").unwrap().unwrap().bounds;
-    app.drag_and_hold("id:fp-place", Point { x: Points(c1.origin.x.0 + 20.0 - fx), y: Points(c1.origin.y.0 + 120.0 - fy) }, hold_drag()).unwrap();
+    app.drag_and_hold("id:focus-tab-1", Point { x: Points(c1.origin.x.0 + 20.0 - fx), y: Points(c1.origin.y.0 + 120.0 - fy) }, hold_drag()).unwrap();
     settle(&mut app, 150);
     assert!(!shows(&app, "id:bv-drop-zone"), "{:?}", texts(&app));
     app.drop_held().unwrap();
@@ -505,19 +528,43 @@ fn the_bottom_view() {
     assert!(shows(&app, "id:bv-col-0 >> id:focus-tab-1") && shows(&app, "id:bv-col-1 >> id:bv-tab-insp"), "{:?}", texts(&app));
 
     // Escape cancels a native drag before its drop handler changes the layout.
-    app.press("id:bv-tab-insp").unwrap();
-    settle(&mut app, 100);
-    let (ix, _iy) = middle(&app, "id:insp-place");
-    app.drag_and_hold("id:insp-place", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
+    let (ix, _iy) = middle(&app, "id:bv-tab-insp");
+    app.drag_and_hold("id:bv-tab-insp", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:bv-drop-zone") && has(&app, "Split right"), "overlay before Escape: {:?}", texts(&app));
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
-    assert!(!shows(&app, "id:bv-drop-zone"), "Escape takes the overlay away");
+    assert!(!shows(&app, "id:bv-drop-zone") && !shows(&app, "id:bv-edge-0-left") && !shows(&app, "id:bv-grabbing"), "Escape takes the preview away");
     assert!(shows(&app, "id:bv-col-1 >> id:bv-tab-insp") && !shows(&app, "id:bv-col-2"), "Escape leaves the Inspector where it was: {:?}", texts(&app));
     app.drop_held().unwrap();
     settle(&mut app, 150);
     assert!(shows(&app, "id:bv-col-1 >> id:bv-tab-insp") && !shows(&app, "id:bv-col-2"));
+
+    // A second Focus Tab's tab drags the whole group: both Focus Tabs go to
+    // the new column right of the Inspector's.
+    app.press("id:focus-tab-1").unwrap();
+    settle(&mut app, 100);
+    app.press("id:new-focus-tab").unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:focus-tab-2"), "{:?}", texts(&app));
+    // Its × drags nothing (and closes nothing).
+    app.hover("id:focus-tab-2").unwrap();
+    settle(&mut app, 100);
+    let (cx, cy) = middle(&app, "id:focus-tab-2-close");
+    app.drag_and_hold("id:focus-tab-2-close", Point { x: Points(right_x - cx), y: Points(fb.origin.y.0 + 120.0 - cy) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(!shows(&app, "id:bv-drop-zone") && !shows(&app, "id:bv-grabbing"), "× is no grip: {:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:focus-tab-2") && shows(&app, "id:bv-col-0 >> id:focus-tab-2"), "× neither closed nor moved it: {:?}", texts(&app));
+    let (fx, _fy) = middle(&app, "id:focus-tab-2");
+    app.drag_and_hold("id:focus-tab-2", Point { x: Points(right_x - fx), y: Points(80.0) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-drop-zone") && has(&app, "Split right"), "{:?}", texts(&app));
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+    // (Column 0 keeps the Terminal, absent on a static file, so it is not drawn.)
+    assert!(shows(&app, "id:bv-col-1 >> id:bv-tab-insp") && shows(&app, "id:bv-col-2 >> id:focus-tab-1") && shows(&app, "id:bv-col-2 >> id:focus-tab-2"), "the whole group moved: {:?} {}", texts(&app), kept(&cfg));
 
     // A file of the older version (Tab, Left, Right) is read as columns:
     // Left parts first, then the Tab parts together, then Right parts.
