@@ -5,7 +5,7 @@
 //! Its own test binary (one open path per process).
 
 use nsh_core::element::Root;
-use nsh_core::geometry::{Points, Size};
+use nsh_core::geometry::{Point, Points, Size};
 use nsh_core::platform::{Environment, Idiom, Os};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
@@ -64,6 +64,10 @@ fn opens_filters_runs_remembers_and_closes() {
     assert_eq!(app.screen().input_text("id:pal-input"), Ok(Some("")));
     assert!(has(&app, "ALL COMMANDS") && !has(&app, "RECENTLY USED"), "{:?}", texts(&app));
     assert!(shows(&app, "id:pal-workspace-open") && shows(&app, "id:pal-inspector-toggle"));
+    // The list has height: a row is inside the box, not clipped to nothing.
+    let layout = |id: &str| app.screen().layout(&format!("id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds;
+    let (b, row) = (layout("palette"), layout("pal-workspace-open"));
+    assert!(b.size.height.0 > 200.0 && row.size.height.0 > 10.0 && row.origin.y.0 + row.size.height.0 <= b.origin.y.0 + b.size.height.0, "palette {b:?}, row {row:?}");
     assert!(has(&app, "in api.log"), "scope: {:?}", texts(&app));
 
     // "err" keeps the error commands only.
@@ -140,7 +144,7 @@ fn opens_filters_runs_remembers_and_closes() {
     assert!(texts(&app).iter().any(|t| t.ends_with("log commands hidden here")), "{:?}", texts(&app));
 
     // The backdrop closes it.
-    app.press("id:palette-backdrop").unwrap();
+    app.press_at("id:palette-backdrop", Point { x: Points(5.0), y: Points(5.0) }).unwrap();
     settle(&mut app, 150);
     assert!(!shows(&app, "id:palette"));
     let _ = std::fs::remove_dir_all(&root);
