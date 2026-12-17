@@ -2,7 +2,7 @@
 
 - log_nsh là app; log_core là phần lõi dùng chung, không có nsh. Mỗi dòng của file được Log Format (template `%{TOKEN:field}`) tách thành cột, rồi được index theo offset và đọc dần (hướng big-file: một đường đọc, mọi thứ hiện dần, tab dựng lười).
 - Log của người dùng đã có đủ thông tin OTel nhưng ở định dạng riêng. Hiện chưa có file mẫu, nên mapping phải là cấu hình người dùng tự viết, không phải code viết riêng cho một format.
-- Bottom View có cố định bốn phần (`FpTab`, `KINDS: [FpTab; 4]`, các mảng `[_; 4]` trong `Bottom`, `bottom_view.tsv`). Change `bottom-view-drop-preview` (chưa làm) cũng sửa `bottom/dnd.rs` và `bottom/view.rs`.
+- Bottom View có cố định bốn nhóm (`FpTab`, `KINDS: [FpTab; 4]`, các mảng `[_; 4]` trong `Bottom`, `bottom_view.tsv`) xếp thành cột (change `bottom-view-columns`, ADR-0034).
 - Máy đích gồm cả Windows Cloud PC không có GPU (WARP), nên waterfall phải nhẹ khi vẽ.
 - Design doc UX gốc ("OpenTelemetry Viewer: thiết kế UX", 16/12/2026) mô tả một app riêng có 8 màn hình. Change này chỉ lấy phần Trace view, Chi tiết span và một bản gọn của Explore, rồi đặt chúng vào một tab.
 
@@ -97,7 +97,7 @@ Telemetry Model của một Log Space chỉ được dựng khi cần (quyết �
 
 ### 7. Bottom View năm phần
 
-Thêm `FpTab::Otel`. `KINDS` và các mảng `[_; 4]` trong `Bottom` (`part_at`, `part_refs`, `group_at`, `group_refs`, `arrangement`) thành `[_; 5]`. Nên làm tiện thì tách hằng `N_PARTS`. Nhóm có mặt hay không theo cùng cách với `terminal::has_terminal`, đổi thành `otel::has_telemetry(space)`. `layout::load` đọc dòng `order` và `place` cũ có bốn mục rồi thêm `Otel` vào cuối, ở `Place::Tab`. Change này chỉ thêm vào luồng kéo thả có sẵn, không đổi luồng đó, nên làm trước hay sau `bottom-view-drop-preview` đều được. Bên làm sau sẽ phải sửa xung đột ở các mảng `[_; 4]`.
+Thêm `FpTab::Otel`. Bottom View giờ là các cột (ADR-0034, change `bottom-view-columns`): các mảng theo nhóm (`slot`, `order`, `group_at`, `group_refs`, `rail_dx`, `present`) dùng hằng `N_GROUPS = 5`, và `MAX_COLS = N_GROUPS` (mỗi nhóm có thể ở một cột riêng). Nhóm có mặt hay không theo cùng cách với Terminal: `bottom::present` đọc một signal `otel_here`, mà một effect đặt bằng `otel::has_telemetry(space)` chỉ khi Log Space đang hiện hoặc lineage của nó đổi, không mỗi đợt Live. `Layout::from_text` đọc file chưa có OpenTelemetry: nhóm thiếu trong `order` thêm vào cuối, nhóm không có dòng `col.` ở cột thứ nhất. Change này chỉ thêm vào luồng kéo thả, không đổi nó.
 
 ### 8. Liên kết với Main View không tạo vòng lặp
 

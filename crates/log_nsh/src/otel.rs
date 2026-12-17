@@ -61,6 +61,17 @@ fn file_format(space: &Space, i: usize) -> (Option<&LogFormat>, bool) {
     }
 }
 
+/// The name of the Log Format whose Telemetry Mapping reads the Log Space
+/// (the first file with one), else that of its first file: the one "Edit
+/// Telemetry Mapping" opens.
+pub fn mapping_format(space: &Space) -> Option<String> {
+    let n = space.files.len();
+    (0..n)
+        .find_map(|i| file_format(space, i).0.filter(|f| f.telemetry.is_some()))
+        .or_else(|| (n > 0).then(|| file_format(space, 0).0).flatten())
+        .map(|f| f.name.clone())
+}
+
 /// Whether the first non-blank line of `parsed` is OTLP; `None` while it has
 /// no non-blank line among its first [`FIRST_LINES`].
 fn first_line_is_otlp(parsed: &ParsedFile) -> Option<bool> {

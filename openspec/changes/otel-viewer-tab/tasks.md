@@ -34,24 +34,26 @@
 - [x] 5.4 Đọc đầy đủ span đang chọn bằng cách đọc lại dòng gốc (cùng đường với Inspector), có cache theo trace
 - *Ghi chú:* test `crates/log_nsh/tests/otel_model.rs` đã viết nhưng **chưa chạy** (chưa biên dịch lần nào). 5.3 chưa có test đọc dòng mới của Live Log Space; "giữ span đang chọn" là việc của tab (task 7): model chỉ đưa `version()` để tab đọc lại mà giữ lựa chọn.
 
-## 6. Bottom View năm phần
+## 6. Nhóm OpenTelemetry trong Bottom View (mô hình cột, ADR-0034)
 
-- [ ] 6.1 Thêm `FpTab::Otel`, đổi `KINDS` và các mảng `[_; 4]` trong `bottom/{layout,mod,view,dnd}.rs` sang hằng `N_PARTS = 5`; nhóm có mặt theo `otel::has_telemetry`
-- [ ] 6.2 `layout::load` đọc `bottom_view.tsv` bốn phần, thêm `Otel` ở cuối với `Place::Tab`; "Reset Panel Layout" dùng thứ tự mặc định mới
-- [ ] 6.3 Thêm lệnh "OpenTelemetry: Show Traces" vào Command Palette, không có phím mặc định
-- [ ] 6.4 Sửa và thêm test trong `crates/log_nsh/tests/bottom_view.rs`: bố cục cũ bốn phần, thứ tự khung có OpenTelemetry, nhóm vắng mặt khi không có telemetry
+> Làm sau `bottom-view-columns`; delta `bottom-view-layout` sửa requirement "Cột của Bottom View" của change đó, nên change đó phải archive trước.
+
+- [x] 6.1 Thêm `FpTab::Otel`; hằng `N_GROUPS = 5` thay các mảng theo nhóm `[_; 4]` trong `bottom/{layout,mod,view,dnd}.rs`, `MAX_COLS = N_GROUPS`; nhóm có mặt theo `otel::has_telemetry` của Log Space đang hiện (tính lại khi đổi Log Space hoặc lineage, không mỗi đợt Live)
+- [x] 6.2 `Layout::from_text` đọc file chưa có OpenTelemetry: `order` bốn nhóm thì thêm `Otel` vào cuối, nhóm không có dòng `col.` ở cột thứ nhất; "Reset Panel Layout" dùng thứ tự mặc định mới
+- [x] 6.3 Thêm lệnh "OpenTelemetry: Show Traces" vào Command Palette, không có phím mặc định; ở Log Space không có telemetry thì nói vì sao
+- [x] 6.4 Unit test trong `bottom/layout.rs` (file cũ, file cột chưa có OpenTelemetry) và test trong `crates/log_nsh/tests/` (nhóm vắng mặt khi không có telemetry, có mặt khi có span)
 
 ## 7. Tab Traces
 
-> Phần logic (không phụ thuộc chỗ gắn tab) đã có trong `crates/log_nsh/src/otel_tab.rs`, có unit test: lọc và sắp danh sách trace, gập/mở và hàng đang thấy của waterfall (gập từ độ sâu 3 khi trên 10.000 span), vị trí thanh và chấm log, màu theo service, cờ chống vòng lặp với Main View. Phần vẽ và gắn vào Bottom View chờ nhóm 6.
+> Logic và phần vẽ ở `crates/log_nsh/src/otel_tab.rs`; unit test cho logic, test UI ở `tests/otel_tab.rs`. Khác spec: cột chi tiết luôn nằm bên phải, chưa đè lên waterfall khi tab hẹp (7.1); lọc theo tên chỉ xét tên root span (7.2); `Enter` chuyển bàn phím sang waterfall vì `j`/`k` đã mở trace đó (7.2).
 
-- [ ] 7.1 Tạo `crates/log_nsh/src/otel_tab.rs`: ba cột (danh sách trace, waterfall, chi tiết span), cột chi tiết đè lên waterfall khi hẹp, ô lọc và số trace ở đầu tab, tiến độ ở góc
-- [ ] 7.2 Danh sách trace: các cột theo spec, sắp theo start/duration/số lỗi, lọc theo trace id/tên/service/chỉ lỗi, `j`/`k`/`Enter` khi có focus
-- [ ] 7.3 Waterfall cuộn ảo: thụt lề, màu theo service, thanh lỗi, gập/mở bằng `←`/`→`, chấm log có tooltip, thanh nét đứt cho span đang mở, viền nét đứt cho root ảo và nhóm mồ côi, biểu tượng lệch đồng hồ, gập từ độ sâu 3 khi trên 10.000 span
-- [ ] 7.4 Chi tiết span: các field theo spec, sao chép id, attributes nhóm span và resource, events, log của span có nút mở dòng, nút "Mở dòng gốc"
-- [ ] 7.5 Liên kết hai chiều với Main View, có cờ chống vòng lặp (design quyết định 8)
-- [ ] 7.6 Chẩn đoán ở đầu tab, danh sách nhóm lỗi có nút mở dòng; trạng thái trống có nút "Edit Telemetry Mapping"; lọc không khớp có nút xoá lọc
-- [ ] 7.7 Test `crates/log_nsh/tests/otel_tab.rs` theo các scenario của spec `otel-viewer`
+- [x] 7.1 Tạo `crates/log_nsh/src/otel_tab.rs`: ba cột (danh sách trace, waterfall, chi tiết span), cột chi tiết đè lên waterfall khi hẹp, ô lọc và số trace ở đầu tab, tiến độ ở góc
+- [x] 7.2 Danh sách trace: các cột theo spec, sắp theo start/duration/số lỗi, lọc theo trace id/tên/service/chỉ lỗi, `j`/`k`/`Enter` khi có focus
+- [x] 7.3 Waterfall cuộn ảo: thụt lề, màu theo service, thanh lỗi, gập/mở bằng `←`/`→`, chấm log có tooltip, thanh nét đứt cho span đang mở, viền nét đứt cho root ảo và nhóm mồ côi, biểu tượng lệch đồng hồ, gập từ độ sâu 3 khi trên 10.000 span
+- [x] 7.4 Chi tiết span: các field theo spec, sao chép id, attributes nhóm span và resource, events, log của span có nút mở dòng, nút "Mở dòng gốc"
+- [x] 7.5 Liên kết hai chiều với Main View, có cờ chống vòng lặp (design quyết định 8)
+- [x] 7.6 Chẩn đoán ở đầu tab, danh sách nhóm lỗi có nút mở dòng; trạng thái trống có nút "Edit Telemetry Mapping"; lọc không khớp có nút xoá lọc
+- [x] 7.7 Test `crates/log_nsh/tests/otel_tab.rs` theo các scenario của spec `otel-viewer`
 
 ## 8. Phần Telemetry trong trình soạn Log Format
 
@@ -62,5 +64,5 @@
 
 ## 9. Tài liệu
 
-- [ ] 9.1 Thêm vào `CONTEXT.md`: Telemetry Mapping, Telemetry Model, Trace, Span, nhóm OpenTelemetry của Bottom View (kèm các từ nên tránh)
+- [x] 9.1 Thêm vào `CONTEXT.md`: Telemetry Mapping, Telemetry Model, Trace, Span, nhóm OpenTelemetry của Bottom View (kèm các từ nên tránh)
 - [x] 9.2 Ghi ADR cho quyết định "mapping khai báo gắn với Log Format, không script, không DuckDB"

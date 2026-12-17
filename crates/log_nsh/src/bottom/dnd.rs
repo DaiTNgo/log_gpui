@@ -107,9 +107,9 @@ fn schedule_measure(w: Ws) {
 fn measure_view_gen(w: Ws, meas_gen: u32) {
     let b = w.bottom;
     if !w.focus_open.get_untracked() {
-        b.col_at.set([None; 4]);
-        b.bar_at.set([None; 4]);
-        b.group_at.set([None; 4]);
+        b.col_at.set([None; MAX_COLS]);
+        b.bar_at.set([None; MAX_COLS]);
+        b.group_at.set([None; N_GROUPS]);
         b.shown_at.set(None);
         b.meas_ready.set(meas_gen);
         return;
@@ -195,12 +195,12 @@ const LINE_W: f32 = 2.0;
 pub struct DropGeom {
     pub shown: Rect,
     /// Each column, and its tab row (by column).
-    pub cols: [Option<Rect>; 4],
-    pub bars: [Option<Rect>; 4],
+    pub cols: [Option<Rect>; MAX_COLS],
+    pub bars: [Option<Rect>; MAX_COLS],
     /// Each group box (by `idx`).
-    pub groups: [Option<Rect>; 4],
+    pub groups: [Option<Rect>; N_GROUPS],
     pub layout: Layout,
-    pub present: [bool; 4],
+    pub present: [bool; N_GROUPS],
 }
 
 /// What a drop does.
@@ -296,8 +296,8 @@ fn weigh(k: FpTab, x: f32, y: f32, g: &DropGeom) -> Option<DropPlan> {
 /// How far each box of `k`'s tab row slides to show `k` at `slot` among
 /// the row's groups: the boxes laid out again in the new order from where
 /// the first one starts, each as wide as it is now.
-pub fn rail_offsets(g: &DropGeom, k: FpTab, slot: usize) -> [f32; 4] {
-    let mut dx = [0.0; 4];
+pub fn rail_offsets(g: &DropGeom, k: FpTab, slot: usize) -> [f32; N_GROUPS] {
+    let mut dx = [0.0; N_GROUPS];
     let Some(c) = g.layout.col(k) else { return dx };
     let row: Vec<(FpTab, Rect)> = g.layout.column(c).into_iter().filter(|&o| g.present[idx(o)]).filter_map(|o| g.groups[idx(o)].map(|r| (o, r))).collect();
     let Some(&(_, kr)) = row.iter().find(|(o, _)| *o == k) else { return dx };
@@ -338,8 +338,8 @@ fn clear_preview(w: Ws) {
     if b.plan.get_untracked().is_some() {
         b.plan.set(None);
     }
-    if b.rail_dx.get_untracked() != [0.0; 4] {
-        b.rail_dx.set([0.0; 4]);
+    if b.rail_dx.get_untracked() != [0.0; N_GROUPS] {
+        b.rail_dx.set([0.0; N_GROUPS]);
     }
     if b.dragged.get_untracked().is_some() {
         b.dragged.set(None);
@@ -363,7 +363,7 @@ pub(super) fn drag_over(w: Ws, k: FpTab, x: f32, y: f32) {
     b.plan.set(plan);
     let dx = match plan {
         Some(DropPlan { slot: Some(s), .. }) => rail_offsets(&g, k, s),
-        _ => [0.0; 4],
+        _ => [0.0; N_GROUPS],
     };
     if b.rail_dx.get_untracked() != dx {
         b.rail_dx.set(dx);
@@ -555,6 +555,12 @@ mod tests {
 
     const VIEW: Rect = r(0.0, 500.0, 1000.0, 300.0);
 
+    /// The default layout with OpenTelemetry in a window of its own: these
+    /// cases are of a file with no telemetry, so it is not in a column.
+    fn base() -> Layout {
+        Layout::default().to_window(FpTab::Otel)
+    }
+
     fn cols_of(l: &Layout) -> Vec<Vec<FpTab>> {
         (0..l.n_cols()).map(|c| l.column(c)).collect()
     }
@@ -563,24 +569,24 @@ mod tests {
     fn one_col() -> DropGeom {
         DropGeom {
             shown: VIEW,
-            cols: [Some(VIEW), None, None, None],
-            bars: [Some(r(0.0, 500.0, 1000.0, 36.0)), None, None, None],
-            groups: [Some(r(10.0, 505.0, 200.0, 30.0)), Some(r(218.0, 505.0, 150.0, 30.0)), None, Some(r(376.0, 505.0, 120.0, 30.0))],
-            layout: Layout::default(),
-            present: [true, true, false, true],
+            cols: [Some(VIEW), None, None, None, None],
+            bars: [Some(r(0.0, 500.0, 1000.0, 36.0)), None, None, None, None],
+            groups: [Some(r(10.0, 505.0, 200.0, 30.0)), Some(r(218.0, 505.0, 150.0, 30.0)), None, Some(r(376.0, 505.0, 120.0, 30.0)), None],
+            layout: base(),
+            present: [true, true, false, true, false],
         }
     }
 
     /// `[Focus] [Bookmarks, Inspector]`: two columns of 496 with a gap of 8.
     fn two_cols() -> DropGeom {
-        let layout = Layout::default().split(Bookmarks, 0, true).join(Inspector, 1, None);
+        let layout = base().split(Bookmarks, 0, true).join(Inspector, 1, None);
         DropGeom {
             shown: VIEW,
-            cols: [Some(r(0.0, 500.0, 496.0, 300.0)), Some(r(504.0, 500.0, 496.0, 300.0)), None, None],
-            bars: [Some(r(0.0, 500.0, 496.0, 36.0)), Some(r(504.0, 500.0, 496.0, 36.0)), None, None],
-            groups: [Some(r(10.0, 505.0, 200.0, 30.0)), Some(r(514.0, 505.0, 150.0, 30.0)), None, Some(r(672.0, 505.0, 120.0, 30.0))],
+            cols: [Some(r(0.0, 500.0, 496.0, 300.0)), Some(r(504.0, 500.0, 496.0, 300.0)), None, None, None],
+            bars: [Some(r(0.0, 500.0, 496.0, 36.0)), Some(r(504.0, 500.0, 496.0, 36.0)), None, None, None],
+            groups: [Some(r(10.0, 505.0, 200.0, 30.0)), Some(r(514.0, 505.0, 150.0, 30.0)), None, Some(r(672.0, 505.0, 120.0, 30.0)), None],
             layout,
-            present: [true, true, false, true],
+            present: [true, true, false, true, false],
         }
     }
 
@@ -597,7 +603,7 @@ mod tests {
         assert_eq!(cols_of(&p.layout), vec![vec![Bookmarks, Focus, Terminal, Inspector]]);
         assert_eq!((p.kind, p.zone, p.slot, p.share), (DropKind::Reorder, None, Some(0), false));
         // The boxes slide to the new order: Bookmarks where Focus starts, Focus after it, the Inspector stays.
-        assert_eq!(rail_offsets(&g, Bookmarks, 0), [158.0, -208.0, 0.0, 0.0]);
+        assert_eq!(rail_offsets(&g, Bookmarks, 0), [158.0, -208.0, 0.0, 0.0, 0.0]);
         // On its own place nothing changes.
         assert_eq!(decide(Bookmarks, 290.0, 520.0, &g), None);
     }
@@ -633,8 +639,8 @@ mod tests {
     #[test]
     fn a_group_alone_dropped_beside_its_own_column_changes_nothing() {
         let mut g = two_cols();
-        g.layout = Layout::default().split(Inspector, 0, true);
-        g.groups = [Some(r(10.0, 505.0, 200.0, 30.0)), Some(r(218.0, 505.0, 150.0, 30.0)), None, Some(r(514.0, 505.0, 120.0, 30.0))];
+        g.layout = base().split(Inspector, 0, true);
+        g.groups = [Some(r(10.0, 505.0, 200.0, 30.0)), Some(r(218.0, 505.0, 150.0, 30.0)), None, Some(r(514.0, 505.0, 120.0, 30.0)), None];
         // Inspector alone on the right: the left band of its own column, or the right band of the first.
         assert_eq!(decide(Inspector, 520.0, 700.0, &g), None);
         assert_eq!(decide(Inspector, 480.0, 700.0, &g), None);
@@ -654,10 +660,10 @@ mod tests {
     #[test]
     fn a_split_beside_a_middle_column() {
         let mut g = two_cols();
-        g.layout = Layout::default().split(Bookmarks, 0, true).split(Inspector, 1, true).split(Focus, 0, false);
+        g.layout = base().split(Bookmarks, 0, true).split(Inspector, 1, true).split(Focus, 0, false);
         // [Focus] [Bookmarks] [Inspector] (+ Terminal, absent, in the second).
         assert_eq!(cols_of(&g.layout), vec![vec![Focus], vec![Terminal], vec![Bookmarks], vec![Inspector]]);
-        g.cols = [Some(r(0.0, 500.0, 330.0, 300.0)), None, Some(r(338.0, 500.0, 330.0, 300.0)), Some(r(676.0, 500.0, 324.0, 300.0))];
+        g.cols = [Some(r(0.0, 500.0, 330.0, 300.0)), None, Some(r(338.0, 500.0, 330.0, 300.0)), Some(r(676.0, 500.0, 324.0, 300.0)), None];
         g.bars = g.cols.map(|c| c.map(|c| Rect { h: 36.0, ..c }));
         // Focus into the right band of Bookmarks' column: between Bookmarks and Inspector.
         let p = decide(Focus, 660.0, 700.0, &g).expect("split right");
