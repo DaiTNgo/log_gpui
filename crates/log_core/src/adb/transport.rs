@@ -123,6 +123,18 @@ pub fn needs_pairing(message: &str) -> bool {
     message.contains("failed to authenticate")
 }
 
+/// What Test says of a device adb sees, once and waiting for nothing: Ok
+/// when it is ready (`Pixel 7 · device`), else why not.
+pub fn probe_words(found: &Found) -> Result<String, String> {
+    match &found.state {
+        DeviceState::Device => Ok(format!("{} · device", found.display_model())),
+        DeviceState::Unauthorized => Err("unauthorized: accept the prompt on the phone".into()),
+        DeviceState::Offline => Err("offline: unplug it and plug it back, or restart Wireless debugging".into()),
+        DeviceState::Authorizing | DeviceState::Connecting => Err("still connecting: try again in a moment".into()),
+        other => Err(stopping_words(other).unwrap_or_else(|| other.words())),
+    }
+}
+
 /// What the device can do (`shell_v2`, `ls_v2`, `abb_exec`, …).
 pub async fn features(server: &AdbServer, serial: &str) -> Result<Vec<String>, AdbError> {
     let text = server.query(&format!("host-serial:{serial}:features")).await?;
@@ -161,6 +173,15 @@ mod tests {
         assert_eq!(pick(&t("", ""), one).unwrap().serial, "R58N123ABC");
         assert!(matches!(pick(&t("", ""), &seen()), Err(PickError::Several(v)) if v.len() == 3));
         assert_eq!(pick(&t("", ""), &[]), Err(PickError::NotSeen));
+    }
+
+    #[test]
+    fn test_says_the_state_in_words() {
+        let line = |state: &str| parse_devices(&format!("R58N123ABC {state} usb:1-1 product:panther model:Pixel_7 device:panther transport_id:4\n")).remove(0);
+        assert_eq!(probe_words(&line("device")), Ok("Pixel 7 · device".to_string()));
+        assert_eq!(probe_words(&line("unauthorized")), Err("unauthorized: accept the prompt on the phone".to_string()));
+        assert!(probe_words(&line("offline")).unwrap_err().starts_with("offline"));
+        assert_eq!(probe_words(&line("recovery")), Err("The device is in recovery mode".to_string()));
     }
 
     #[test]

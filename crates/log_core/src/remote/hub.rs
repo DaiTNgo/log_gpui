@@ -69,11 +69,11 @@ pub enum TestStepKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestStep {
     /// Index in the chain, outermost Jump Server first.
-    hop: usize,
-    server_name: String,
-    kind: TestStepKind,
-    result: Result<String, String>,
-    elapsed: Duration,
+    pub hop: usize,
+    pub server_name: String,
+    pub kind: TestStepKind,
+    pub result: Result<String, String>,
+    pub elapsed: Duration,
 }
 
 type Reporter<'a> = Option<&'a (dyn Fn(TestStep) + Send + Sync)>;
@@ -176,6 +176,11 @@ impl RemoteHub {
                 log::warn!("save secret failed: keychain (Device {}): {e}", server.name);
             }
         }
+    }
+
+    /// Forgets a secret typed this run for `server_id` (a Test's: never kept).
+    pub fn forget_typed_secret(&self, server_id: &str) {
+        self.typed_secrets.lock().unwrap().remove(server_id);
     }
 
     /// Forget a secret the Server refused, typed or remembered, so the user
@@ -300,6 +305,17 @@ impl RemoteHub {
         self.sessions.lock().await.insert(server_id.to_string(), session.clone());
         self.spawn_latency(&session, server_id.to_string());
         Ok(session)
+    }
+
+    /// Test: reaches the last Server of `chain` (outermost Jump Server
+    /// first) and signs in on every hop as a connection does, asking what it
+    /// asks (a host key, a password), then disconnects. Nothing is kept: no
+    /// shared session, no health record. `report` hears each step.
+    pub async fn probe(&self, chain: &[Server], report: &(dyn Fn(TestStep) + Send + Sync)) -> Result<(), ConnectError> {
+        let target = chain.last().map(|s| s.id.clone()).unwrap_or_default();
+        let session = self.connect_chain(chain, &target, true, Some(report)).await?;
+        let _ = session.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+        Ok(())
     }
 
     async fn live_session(&self, server_id: &str) -> Option<Arc<RemoteSession>> {

@@ -236,7 +236,7 @@ impl Server {
     }
 
     /// `host:port`, the identity of a host key.
-    pub(crate) fn address(&self) -> String {
+    pub fn address(&self) -> String {
         format!("{}:{}", self.host, self.port)
     }
 

@@ -232,6 +232,7 @@ fn body(w: Ws, name: &str, d: Device, mode: Mode) -> View {
     let mut v = address(v, w, &n, &d);
     if d.kind == Kind::Ssh {
         v = route(sign_in(v, w, &n, &d), w, &n, &d);
+        v = test_row(v, w, &n, Kind::Ssh);
     }
     if d.kind == Kind::Telnet {
         v = v
@@ -431,6 +432,162 @@ fn browser_section(v: View, w: Ws, n: &str) -> View {
         .child(section("Test", "Connects, checks that it is Chrome, Edge or Brave, and counts its open tabs. Nothing is read from them and no Log Space is made."))
         .child(view().flex_row().child(test))
         .child(note_line(tested, "set-browser-test-result"))
+}
+
+/// What a running Test asks, besides its note.
+#[derive(Clone, PartialEq)]
+enum TestAsk {
+    /// A host key never seen: its place and fingerprint.
+    HostKey { at: String, fingerprint: String },
+    /// A password or passphrase (never kept).
+    Secret { title: String, prompt: String },
+}
+
+/// Where the answers to a running Test go (the senders are not comparable, so not in the signal).
+#[derive(Default)]
+struct TestReplies {
+    key: Option<tokio::sync::oneshot::Sender<bool>>,
+    secret: Option<tokio::sync::oneshot::Sender<Option<Vec<String>>>>,
+}
+
+/// Test (SSH, ADB): tries the draft, saved or not, and says on one line what
+/// it found or which step failed. It saves nothing and runs nothing on the
+/// device; a host key never seen, and a password or passphrase, are asked
+/// under the button (the secret is not kept). It runs off the UI thread.
+fn test_row(v: View, w: Ws, n: &str, kind: Kind) -> View {
+    let note = signal(Note::None);
+    let asking: Signal<Option<TestAsk>> = signal(None);
+    let replies: std::sync::Arc<std::sync::Mutex<TestReplies>> = Default::default();
+    let name = n.to_string();
+    let r = replies.clone();
+    let test = super::tab::button("Test", "set-test", false, move || {
+        if matches!(note.get_untracked(), Note::Working(_)) {
+            return;
+        }
+        let Some(d) = draft(w, &name) else { return };
+        test_device(w, d, note, asking, r.clone());
+    });
+    let help = if kind == Kind::Adb {
+        "Asks adb for this device (over Wi-Fi it connects to the address first) and says its state. Nothing is saved."
+    } else {
+        "Reaches the host (through the Route), checks its key, signs in as chosen and disconnects. Nothing is saved and no command is run. A password or passphrase is asked and never kept."
+    };
+    let secret = signal(String::new());
+    let question = dynamic(move || match asking.get() {
+        None => view(),
+        Some(TestAsk::HostKey { at, fingerprint }) => {
+            let (r1, r2) = (replies.clone(), replies.clone());
+            let answer = move |r: &std::sync::Arc<std::sync::Mutex<TestReplies>>, yes: bool| {
+                if let Some(tx) = r.lock().unwrap().key.take() {
+                    let _ = tx.send(yes);
+                }
+                asking.set(None);
+            };
+            let answer2 = answer.clone();
+            view()
+                .gap(px(sp::SM))
+                .pt(px(sp::SM))
+                .max_w(px(FORM_MAX_W))
+                .test_id("set-test-hostkey")
+                .child(text(format!("{at} has not been seen before. Its key is {fingerprint}. Trust it?")).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::WARN_TEXT.get())))
+                .child(
+                    view()
+                        .flex_row()
+                        .gap(px(sp::MD))
+                        .child(super::tab::button("Trust it", "set-test-trust", true, move || answer(&r1, true)))
+                        .child(super::tab::button("Refuse", "set-test-refuse", false, move || answer2(&r2, false))),
+                )
+        }
+        Some(TestAsk::Secret { title, prompt }) => {
+            secret.set(String::new());
+            let (r1, r2, r3) = (replies.clone(), replies.clone(), replies.clone());
+            let send = move |r: &std::sync::Arc<std::sync::Mutex<TestReplies>>, v: Option<String>| {
+                if let Some(tx) = r.lock().unwrap().secret.take() {
+                    let _ = tx.send(v.map(|v| vec![v]));
+                }
+                asking.set(None);
+            };
+            let (send2, send3) = (send.clone(), send.clone());
+            view()
+                .gap(px(sp::SM))
+                .pt(px(sp::SM))
+                .max_w(px(FORM_MAX_W))
+                .test_id("set-test-ask")
+                .child(text(title).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::WARN_TEXT.get())))
+                .child(
+                    view()
+                        .flex_row()
+                        .gap(px(sp::MD))
+                        .child(
+                            input()
+                                .flex_1()
+                                .h(px(size::SMALL_BAR_H))
+                                .px(px(sp::MD))
+                                .rounded(px(radius::MD))
+                                .border_1()
+                                .border_color(rgb(pal::ACCENT_BORDER.get()))
+                                .font_family(MONO)
+                                .text_size(px(font::MD))
+                                .masked(true)
+                                .label(prompt)
+                                .value(secret)
+                                .auto_focus(true)
+                                .on_change(move |s: &str| secret.set(s.to_string()))
+                                .on_submit(move |s: &str| send3(&r3, Some(s.to_string())))
+                                .test_id("set-test-secret"),
+                        )
+                        .child(super::tab::button("Continue", "set-test-secret-go", true, move || send(&r1, Some(secret.get_untracked()))))
+                        .child(super::tab::button("Cancel", "set-test-secret-cancel", false, move || send2(&r2, None))),
+                )
+        }
+    });
+    v.child(section("Test", help)).child(view().flex_row().child(test)).child(question).child(note_line(note, "set-test-result"))
+}
+
+/// Runs Test on `d` (the draft) off the UI thread, and says on `note` what
+/// came of it. The questions it asks go to `asking`, their answers back
+/// through `replies`.
+fn test_device(w: Ws, d: Device, note: Signal<Note>, asking: Signal<Option<TestAsk>>, replies: std::sync::Arc<std::sync::Mutex<TestReplies>>) {
+    use crate::device::ConnEvent;
+    let at = if d.kind == Kind::Adb && !d.adb_serial.trim().is_empty() { d.adb_serial.trim().to_string() } else { format!("{}:{}", d.host.trim(), d.port) };
+    note.set(Note::Working(format!("Testing {at}…")));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ConnEvent>();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let over = done.clone();
+    w.root.run(|| {
+        spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                // The result came first: what is left is not shown.
+                if over.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                match ev {
+                    ConnEvent::Step(t) => note.set(Note::Working(t)),
+                    ConnEvent::Ask { title, prompts, reply } => {
+                        replies.lock().unwrap().secret = Some(reply);
+                        let prompt = prompts.first().map(|p| p.0.clone()).unwrap_or_else(|| "Answer".to_string());
+                        asking.set(Some(TestAsk::Secret { title, prompt }));
+                    }
+                    ConnEvent::HostKey { fingerprint, reply } => {
+                        replies.lock().unwrap().key = Some(reply);
+                        asking.set(Some(TestAsk::HostKey { at: at.clone(), fingerprint }));
+                    }
+                    ConnEvent::Ready(_) | ConnEvent::Failed(_) => {}
+                }
+            }
+        })
+    });
+    w.root.run(|| {
+        spawn(async move {
+            let r = blocking(move || crate::device::remote().probe(&d, tx)).await.unwrap_or_else(|e| Err(e.to_string()));
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            asking.set(None);
+            note.set(match r {
+                Ok(said) => Note::Done(said),
+                Err(e) => Note::Failed(e),
+            });
+        })
+    });
 }
 
 /// Sign in (SSH): the way, its note, and whether the device asks more.
@@ -745,6 +902,7 @@ fn adb_section(v: View, w: Ws, n: &str) -> View {
         .child(list)
         .child(text("Over Wi-Fi, the port is the one Wireless debugging shows under its address, not the pairing port.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())).pt(px(sp::SM)));
     let v = pair_section(v, w);
+    let v = test_row(v, w, n, Kind::Adb);
     logcat_defaults(v, w, n)
 }
 

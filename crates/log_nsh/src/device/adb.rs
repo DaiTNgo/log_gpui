@@ -209,6 +209,14 @@ impl Remote for AdbRemote {
         });
     }
 
+    /// Test: what adb says of the device (its serial, or its address after
+    /// `adb connect`): `Pixel 7 · device`, `unauthorized: accept the prompt
+    /// on the phone`, `offline`. Nothing is waited for, nothing kept.
+    fn probe(&self, d: &Device, _events: mpsc::UnboundedSender<ConnEvent>) -> Result<String, String> {
+        let place = self.place(d);
+        self.rt.block_on(adb::live::probe(&self.server, &place))
+    }
+
     fn disconnect(&self, d: &Device) {
         self.sessions.lock().unwrap().remove(&d.name);
     }
