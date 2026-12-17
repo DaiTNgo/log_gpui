@@ -1,5 +1,13 @@
 //! Bottom View drop placement and the splitters (the Bottom View's top edge,
 //! a side part's edge, the docks' inner edges).
+//!
+//! A group's place icon is dragged with Native Shell's drag and drop. Native
+//! Shell ends a drag when its source is taken out of the tree, and the Bottom
+//! View builds its parts again whenever the layout changes, so nothing in the
+//! layout changes while dragging: `decide` (one pure solver) weighs where the
+//! pointer is, `drag_over` shows its plan (the tab row's boxes slid, or the
+//! "Move here" overlay) and `drop_group` weighs the drop point again and
+//! applies that plan.
 
 use super::layout::*;
 use super::*;
@@ -82,8 +90,8 @@ pub(super) fn measure_view(w: Ws) {
     measure_view_gen(w, meas_gen);
 }
 
-/// Locks `live_relayout` for one render frame (`16ms`) and then measures the
-/// newly mounted elements so multi-step drags can swap/detach/merge repeatedly.
+/// Measures the Bottom View again one render frame (`16ms`) after a layout
+/// change, once the newly mounted elements are laid out.
 fn schedule_measure(w: Ws) {
     let b = w.bottom;
     let meas_gen = b.meas_gen.get_untracked().wrapping_add(1);
@@ -171,209 +179,299 @@ fn bump_meas_gen_and_share(w: Ws) {
     share_widths(w);
 }
 
-/// Resolves one dropped group: reorders tab-rail groups, detaches to
-/// Left/Right, swaps side columns, flips side columns around a sole Tab anchor,
-/// and merges side columns back into Tab.
-fn apply_drop_layout(w: Ws, k: FpTab, x: f32, y: f32) {
-    let b = w.bottom;
-    let Some(bv) = b.shown_at.get_untracked() else { return };
-    if y < bv.y - 24.0 || y > bv.y + bv.h + 24.0 {
-        return;
+// ----- dropping a group ---------------------------------------------------------------
+
+/// How far into the tab row's column, from its left or right edge, a group
+/// of the tab row is dropped to go to that side: the rest of the column's
+/// body is a dead zone (a drop there changes nothing, nothing is shown).
+pub fn edge_band(column_w: f32) -> f32 {
+    EDGE_MIN.max(column_w * EDGE_SHARE)
+}
+const EDGE_MIN: f32 = 80.0;
+const EDGE_SHARE: f32 = 0.25;
+/// The gap between two boxes of the tab row (`strip`'s).
+const RAIL_GAP: f32 = sp::MD;
+
+/// What a drop is weighed against: the Bottom View's measured frames (in
+/// window points) and its layout, taken when the drag moves or drops.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct DropGeom {
+    pub shown: Rect,
+    pub center: Option<Rect>,
+    pub parts: [Option<Rect>; 4],
+    pub groups: [Option<Rect>; 4],
+    pub layout: Layout,
+    pub present: [bool; 4],
+}
+
+/// What a drop at a point does: the layout it leaves, the group it opens
+/// and the part it focuses, whether the widths are shared again, the frame
+/// the overlay covers while the drag is there (None on the tab row, where
+/// the boxes slide instead), and for a tab row reorder the slot the dragged
+/// group takes among the tab row's groups.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct DropPlan {
+    pub layout: Layout,
+    pub open: Option<FpTab>,
+    pub focus: Option<FpTab>,
+    pub share: bool,
+    pub zone: Option<Rect>,
+    pub slot: Option<usize>,
+}
+
+/// A plan that shares the widths again and shows `zone`.
+fn made(layout: Layout, open: Option<FpTab>, focus: Option<FpTab>, zone: Rect) -> Option<DropPlan> {
+    Some(DropPlan { layout, open, focus, share: true, zone: Some(zone), slot: None })
+}
+
+/// What dropping group `k` at (`x`, `y`) in the window does, or None when
+/// it changes nothing: the same solver for the preview while dragging and
+/// for the drop, so what is shown is what is done.
+pub fn decide(k: FpTab, x: f32, y: f32, g: &DropGeom) -> Option<DropPlan> {
+    weigh(k, x, y, g).filter(|p| p.layout != g.layout)
+}
+
+fn weigh(k: FpTab, x: f32, y: f32, g: &DropGeom) -> Option<DropPlan> {
+    let bv = g.shown;
+    if y < bv.y - 24.0 || y > bv.y + bv.h + 24.0 || x < bv.x - 24.0 || x > bv.x + bv.w + 24.0 {
+        return None;
     }
-
+    let l = g.layout;
+    let here = |o: FpTab| g.present[idx(o)];
+    let part = |o: FpTab| g.parts[idx(o)];
     let rail_bottom = bv.y + size::BOTTOM_ROW_H + 16.0;
-    let center_at = b.center_at.get_untracked();
-    let part_at = b.part_at.get_untracked();
-    let group_at = b.group_at.get_untracked();
-    let in_rail = y <= rail_bottom && center_at.is_some_and(|c| x >= c.x - 24.0 && x <= c.x + c.w + 24.0);
-
-    let l = b.layout.get_untracked();
+    let in_rail = y <= rail_bottom && g.center.is_some_and(|c| x >= c.x - 24.0 && x <= c.x + c.w + 24.0);
+    let on_left: Vec<FpTab> = l.on(Place::Left).into_iter().filter(|&o| here(o)).collect();
+    let on_right: Vec<FpTab> = l.on(Place::Right).into_iter().filter(|&o| here(o)).collect();
+    let tab_groups: Vec<FpTab> = l.order.into_iter().filter(|&o| here(o) && l.place(o) == Place::Tab).collect();
     let k_place = l.place(k);
-    let on_left: Vec<FpTab> = l.on(Place::Left).into_iter().filter(|&g| present(w, g)).collect();
-    let on_right: Vec<FpTab> = l.on(Place::Right).into_iter().filter(|&g| present(w, g)).collect();
-    let tab_groups: Vec<FpTab> = l.order.into_iter().filter(|&g| present(w, g) && l.place(g) == Place::Tab).collect();
 
     if k_place == Place::Tab {
-        // Dragging a Tab group onto a side column's tab bar (`y <= rail_bottom`) merges that side column into Tab.
+        // Onto a side column's tab bar: that column merges into the tab row beside `k`.
         if y <= rail_bottom {
             for &o in on_left.iter().chain(on_right.iter()) {
-                if let Some(r) = part_at[idx(o)] {
+                if let Some(r) = part(o) {
                     if x >= r.x + 16.0 && x <= r.x + r.w - 16.0 {
                         let after = x < r.x + r.w * 0.5;
-                        b.layout.update(|l| *l = l.merge_to_tab(o, Some((k, after))));
-                        b.tab.set(k);
-                        focus_part(w, k);
-                        bump_meas_gen_and_share(w);
-                        return;
+                        return made(l.merge_to_tab(o, Some((k, after))), Some(k), Some(k), r);
                     }
                 }
             }
         }
         if tab_groups.len() >= 2 && y > rail_bottom {
-            // In the body (`y > rail_bottom`), dragging any Tab group splits Left or Right
-            // based on which half of `center_at` (or `bv`) the pointer is in — no dead zone.
-            let mid_split = center_at.map_or(bv.x + bv.w * 0.5, |c| c.x + c.w * 0.5);
-            if x < mid_split {
+            // In the body, only the bands along the tab row column's edges split it off;
+            // its middle is a dead zone.
+            let c = g.center.unwrap_or(bv);
+            let band = edge_band(c.w);
+            if x < c.x + band {
                 let target = on_left
                     .iter()
-                    .find_map(|&o| part_at[idx(o)].filter(|r| x < r.x + r.w * 0.5).map(|_| (o, false)))
+                    .find_map(|&o| part(o).filter(|r| x < r.x + r.w * 0.5).map(|_| (o, false)))
                     .or_else(|| on_left.last().map(|&last| (last, true)));
-                b.layout.update(|l| *l = l.detach_to_side(k, Place::Left, target));
-                focus_part(w, k);
-                bump_meas_gen_and_share(w);
-                return;
-            } else {
+                return made(l.detach_to_side(k, Place::Left, target), None, Some(k), Rect { w: c.w * 0.5, ..c });
+            }
+            if x > c.x + c.w - band {
                 let target = on_right
                     .iter()
                     .rev()
-                    .find_map(|&o| part_at[idx(o)].filter(|r| x >= r.x + r.w * 0.5).map(|_| (o, true)))
+                    .find_map(|&o| part(o).filter(|r| x >= r.x + r.w * 0.5).map(|_| (o, true)))
                     .or_else(|| on_right.first().map(|&first| (first, false)));
-                b.layout.update(|l| *l = l.detach_to_side(k, Place::Right, target));
-                focus_part(w, k);
-                bump_meas_gen_and_share(w);
-                return;
+                return made(l.detach_to_side(k, Place::Right, target), None, Some(k), Rect { x: c.x + c.w * 0.5, w: c.w * 0.5, ..c });
             }
+            return None;
         } else if tab_groups.len() == 1 {
-            // Tab Anchor Invariant (in body): keep the sole Tab group in Place::Tab and flip the crossed side column.
+            // Tab Anchor Invariant: the sole Tab group stays a tab; the side column crossed flips over.
             for &o in on_left.iter().rev() {
-                if let Some(r) = part_at[idx(o)] {
+                if let Some(r) = part(o) {
                     if x < r.x + r.w * 0.5 {
-                        b.layout.update(|l| *l = l.flip_side_for_anchor(o));
-                        bump_meas_gen_and_share(w);
-                        return;
+                        return made(l.flip_side_for_anchor(o), None, None, r);
                     }
                 }
             }
             for &o in &on_right {
-                if let Some(r) = part_at[idx(o)] {
+                if let Some(r) = part(o) {
                     if x > r.x + r.w * 0.5 {
-                        b.layout.update(|l| *l = l.flip_side_for_anchor(o));
-                        bump_meas_gen_and_share(w);
-                        return;
+                        return made(l.flip_side_for_anchor(o), None, None, r);
                     }
                 }
             }
         }
-
-        // Swap order on the tab rail.
-        if in_rail {
-            if let Some(k_pos) = tab_groups.iter().position(|&g| g == k) {
-                for (o_pos, &o) in tab_groups.iter().enumerate() {
-                    if o == k {
-                        continue;
-                    }
-                    let Some(r) = group_at[idx(o)] else { continue };
-                    let o_mid_x = r.x + r.w * 0.5;
-                    if (k_pos < o_pos && x > o_mid_x) || (k_pos > o_pos && x < o_mid_x) {
-                        b.layout.update(|l| *l = l.swap_order(k, o));
-                        if let Some(rk) = group_at[idx(k)] {
-                            // Update `group_at` analytically so rapid multi-tab sorting stays instant without waiting for async measure.
-                            let left_x = rk.x.min(r.x);
-                            let (new_k_x, new_o_x) = if k_pos < o_pos {
-                                (left_x + r.w + sp::MD, left_x)
-                            } else {
-                                (left_x, left_x + rk.w + sp::MD)
-                            };
-                            b.group_at.update(|a| {
-                                a[idx(k)] = Some(Rect { x: new_k_x, ..rk });
-                                a[idx(o)] = Some(Rect { x: new_o_x, ..r });
-                            });
-                        }
-                        schedule_measure(w);
-                        return;
-                    }
+        // Along the tab row: `k` goes after every other box whose middle the pointer passed.
+        if in_rail && tab_groups.contains(&k) {
+            let others: Vec<FpTab> = tab_groups.iter().copied().filter(|&o| o != k).collect();
+            let mut slot: usize = 0;
+            for &o in &others {
+                let r = g.groups[idx(o)]?;
+                if x > r.x + r.w * 0.5 {
+                    slot += 1;
                 }
             }
+            // Right after the box before its slot (else before the first), so a
+            // group that is not a tab between them keeps its place in `order`.
+            let layout = match slot.checked_sub(1).and_then(|i| others.get(i)) {
+                Some(&o) => l.move_in_order(k, o, true),
+                None => l.move_in_order(k, *others.first()?, false),
+            };
+            return Some(DropPlan { layout, open: None, focus: None, share: false, zone: None, slot: Some(slot) });
         }
-        return;
+        return None;
     }
 
     if k_place.is_side() {
-        // Merge back to Tab via rail or deep inside the center column.
+        // Into the tab row, or deep in the tab row column's body: back to a tab.
         if in_rail {
             let target = tab_groups
                 .iter()
-                .find_map(|&o| group_at[idx(o)].filter(|r| x < r.x + r.w * 0.5).map(|_| (o, false)))
+                .find_map(|&o| g.groups[idx(o)].filter(|r| x < r.x + r.w * 0.5).map(|_| (o, false)))
                 .or_else(|| tab_groups.last().map(|&last| (last, true)));
-            b.layout.update(|l| *l = l.merge_to_tab(k, target));
-            b.tab.set(k);
-            focus_part(w, k);
-            bump_meas_gen_and_share(w);
-            return;
+            return made(l.merge_to_tab(k, target), Some(k), Some(k), g.center.unwrap_or(bv));
         }
         if y > rail_bottom {
-            if let Some(c) = center_at {
+            if let Some(c) = g.center {
                 if x >= c.x + MERGE_INSET && x <= c.x + c.w - MERGE_INSET {
-                    let target = if k_place == Place::Left {
-                        tab_groups.first().map(|&first| (first, false))
-                    } else {
-                        tab_groups.last().map(|&last| (last, true))
-                    };
-                    b.layout.update(|l| *l = l.merge_to_tab(k, target));
-                    b.tab.set(k);
-                    focus_part(w, k);
-                    bump_meas_gen_and_share(w);
-                    return;
+                    let target = if k_place == Place::Left { tab_groups.first().map(|&first| (first, false)) } else { tab_groups.last().map(|&last| (last, true)) };
+                    return made(l.merge_to_tab(k, target), Some(k), Some(k), c);
                 }
             }
         }
-
-        // When no Tab/Window center column exists and `k` is dragged onto another side column's header (`y <= bv.y + size::BOTTOM_ROW_H + 10.0`),
-        // merge BOTH `o` and `k` into Place::Tab so the two split regions combine into one (never swap in the tab bar).
-        if center_at.is_none() && y <= bv.y + size::BOTTOM_ROW_H + 10.0 {
+        // No tab row column: onto another side column's bar, both become tabs (never a swap in the bar).
+        if g.center.is_none() && y <= bv.y + size::BOTTOM_ROW_H + 10.0 {
             for o in on_left.iter().chain(on_right.iter()).copied().filter(|&o| o != k) {
-                if let Some(r) = part_at[idx(o)] {
+                if let Some(r) = part(o) {
                     if x >= r.x + 8.0 && x <= r.x + r.w - 32.0 {
                         let after = x >= r.x + r.w * 0.5;
-                        b.layout.update(|l| *l = l.merge_to_tab(o, None).merge_to_tab(k, Some((o, after))));
-                        b.tab.set(k);
-                        focus_part(w, k);
-                        bump_meas_gen_and_share(w);
-                        return;
+                        return made(l.merge_to_tab(o, None).merge_to_tab(k, Some((o, after))), Some(k), Some(k), r);
                     }
                 }
             }
-            return;
+            return None;
         }
-
-        // Swap with another side column when crossing its mid_x in the body.
+        // In the body, past the middle of another side column: beside it.
         if y > bv.y + size::BOTTOM_ROW_H + 10.0 {
             let all_sides: Vec<FpTab> = on_left.into_iter().chain(on_right).collect();
-            if let Some(k_pos) = all_sides.iter().position(|&g| g == k) {
+            if let Some(k_pos) = all_sides.iter().position(|&o| o == k) {
                 for &o in all_sides[k_pos + 1..].iter().rev() {
-                    if let Some(r) = part_at[idx(o)] {
-                        let o_mid_x = r.x + r.w * 0.5;
-                        if x > o_mid_x {
-                            b.layout.update(|l| *l = l.beside(k, o, true));
-                            focus_part(w, k);
-                            bump_meas_gen_and_share(w);
-                            return;
+                    if let Some(r) = part(o) {
+                        if x > r.x + r.w * 0.5 {
+                            return made(l.beside(k, o, true), None, Some(k), r);
                         }
                     }
                 }
                 for &o in &all_sides[..k_pos] {
-                    if let Some(r) = part_at[idx(o)] {
-                        let o_mid_x = r.x + r.w * 0.5;
-                        if x < o_mid_x {
-                            b.layout.update(|l| *l = l.beside(k, o, false));
-                            focus_part(w, k);
-                            bump_meas_gen_and_share(w);
-                            return;
+                    if let Some(r) = part(o) {
+                        if x < r.x + r.w * 0.5 {
+                            return made(l.beside(k, o, false), None, Some(k), r);
                         }
                     }
                 }
             }
         }
     }
+    None
 }
 
-/// Commits the layout chosen by Native Shell's in-app drag and drop.  The
-/// event position is relative to the Bottom View; the existing placement
-/// solver deliberately works in window coordinates, where its measurements
-/// live.
+/// How far each box of the tab row slides to show `k` at `slot` among the
+/// tab row's groups: the boxes laid out again in the new order from where
+/// the first one starts, each as wide as it is now.
+pub fn rail_offsets(g: &DropGeom, k: FpTab, slot: usize) -> [f32; 4] {
+    let l = g.layout;
+    let row: Vec<(FpTab, Rect)> = l
+        .order
+        .into_iter()
+        .filter(|&o| g.present[idx(o)] && l.place(o) == Place::Tab)
+        .filter_map(|o| g.groups[idx(o)].map(|r| (o, r)))
+        .collect();
+    let mut dx = [0.0; 4];
+    let Some(&(_, kr)) = row.iter().find(|(o, _)| *o == k) else { return dx };
+    let Some(mut x) = row.iter().map(|(_, r)| r.x).reduce(f32::min) else { return dx };
+    let mut next: Vec<(FpTab, Rect)> = row.iter().copied().filter(|(o, _)| *o != k).collect();
+    next.insert(slot.min(next.len()), (k, kr));
+    for (o, r) in next {
+        dx[idx(o)] = x - r.x;
+        x += r.w + RAIL_GAP;
+    }
+    dx
+}
+
+/// The Bottom View as a drop is weighed against it, None while it is not measured.
+fn geom(w: Ws) -> Option<DropGeom> {
+    let b = w.bottom;
+    let shown = b.shown_at.get_untracked()?;
+    Some(DropGeom {
+        shown,
+        center: b.center_at.get_untracked(),
+        parts: b.part_at.get_untracked(),
+        groups: b.group_at.get_untracked(),
+        layout: b.layout.get_untracked(),
+        present: untracked(|| KINDS.map(|k| present(w, k))),
+    })
+}
+
+/// Does what `p` says.
+fn apply(w: Ws, p: DropPlan) {
+    let b = w.bottom;
+    b.layout.set(p.layout);
+    if let Some(t) = p.open {
+        b.tab.set(t);
+    }
+    if let Some(f) = p.focus {
+        focus_part(w, f);
+    }
+    if p.share { bump_meas_gen_and_share(w) } else { schedule_measure(w) }
+}
+
+/// Nothing previewed: no overlay, the tab row's boxes where they are, no group dimmed.
+fn clear_preview(w: Ws) {
+    let b = w.bottom;
+    if b.plan.get_untracked().is_some() {
+        b.plan.set(None);
+    }
+    if b.rail_dx.get_untracked() != [0.0; 4] {
+        b.rail_dx.set([0.0; 4]);
+    }
+    if b.dragged.get_untracked().is_some() {
+        b.dragged.set(None);
+    }
+}
+
+/// The drag of group `k` is over the Bottom View at (`x`, `y`), relative to
+/// it: shows where a drop there would put it (the overlay, or the tab row's
+/// boxes slid), and changes nothing else. Signals are set only when what
+/// they hold changes, as this runs at every move and every frame's tick.
+pub(super) fn drag_over(w: Ws, k: FpTab, x: f32, y: f32) {
+    let b = w.bottom;
+    if b.dragged.get_untracked() != Some(k) {
+        b.dragged.set(Some(k));
+    }
+    let Some(g) = geom(w) else { return };
+    let plan = decide(k, g.shown.x + x, g.shown.y + y, &g);
+    if b.plan.get_untracked() == plan {
+        return;
+    }
+    b.plan.set(plan);
+    let dx = match plan {
+        Some(DropPlan { slot: Some(s), .. }) => rail_offsets(&g, k, s),
+        _ => [0.0; 4],
+    };
+    if b.rail_dx.get_untracked() != dx {
+        b.rail_dx.set(dx);
+    }
+}
+
+/// The drag left the Bottom View, or ended without a drop (Escape, the
+/// system cancelling it): the preview goes, the layout stays.
+pub(super) fn drag_left(w: Ws) {
+    clear_preview(w);
+}
+
+/// Commits the drop of group `k` at (`x`, `y`), relative to the Bottom View:
+/// weighed again where it is let go (never a stale preview), then the preview goes.
 pub(super) fn drop_group(w: Ws, k: FpTab, x: f32, y: f32) {
-    let Some(view) = w.bottom.shown_at.get_untracked() else { return };
-    apply_drop_layout(w, k, view.x + x, view.y + y);
+    let plan = geom(w).and_then(|g| decide(k, g.shown.x + x, g.shown.y + y, &g));
+    clear_preview(w);
+    if let Some(p) = plan {
+        apply(w, p);
+    }
 }
 
 fn inside(r: Rect, x: f32, y: f32) -> bool {
@@ -548,5 +646,89 @@ mod tests {
         assert_eq!(split_max(1200.0, 400.0, min_width(FpTab::Focus), 260.0), 440.0);
         // No room left: it stays at its least width.
         assert_eq!(split_max(700.0, 600.0, min_width(FpTab::Focus), 260.0), 260.0);
+    }
+
+    const fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    const VIEW: Rect = r(0.0, 500.0, 1000.0, 300.0);
+    const FP_BOX: Rect = r(10.0, 505.0, 200.0, 30.0);
+    const BM_BOX: Rect = r(218.0, 505.0, 150.0, 30.0);
+    const INSP_BOX: Rect = r(376.0, 505.0, 120.0, 30.0);
+
+    /// Every group a tab (no Terminal on a static file), the tab row column the whole Bottom View.
+    fn all_tabs() -> DropGeom {
+        DropGeom {
+            shown: VIEW,
+            center: Some(VIEW),
+            parts: [None; 4],
+            groups: [Some(FP_BOX), Some(BM_BOX), None, Some(INSP_BOX)],
+            layout: Layout::default(),
+            present: [true, true, false, true],
+        }
+    }
+
+    /// The Inspector on the Right beside the tab row column.
+    fn insp_right() -> DropGeom {
+        let mut g = all_tabs();
+        g.layout = g.layout.moved(FpTab::Inspector, Place::Right);
+        g.center = Some(r(0.0, 500.0, 600.0, 300.0));
+        g.parts[idx(FpTab::Inspector)] = Some(r(608.0, 500.0, 392.0, 300.0));
+        g.groups[idx(FpTab::Inspector)] = None;
+        g
+    }
+
+    #[test]
+    fn the_edge_bands_grow_with_the_column() {
+        assert_eq!(edge_band(1000.0), 250.0);
+        assert_eq!(edge_band(200.0), 80.0);
+    }
+
+    #[test]
+    fn along_the_tab_row_a_group_goes_before_the_box_it_passed() {
+        let g = all_tabs();
+        let p = decide(FpTab::Bookmarks, 50.0, 520.0, &g).expect("a reorder");
+        assert_eq!(p.layout.order, [FpTab::Bookmarks, FpTab::Focus, FpTab::Terminal, FpTab::Inspector]);
+        assert_eq!((p.zone, p.slot, p.share), (None, Some(0), false));
+        // The boxes slide to the new order: Bookmarks where Focus starts, Focus after it, the Inspector stays.
+        assert_eq!(rail_offsets(&g, FpTab::Bookmarks, 0), [158.0, -208.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_drop_on_its_own_place_in_the_tab_row_changes_nothing() {
+        assert_eq!(decide(FpTab::Bookmarks, 290.0, 520.0, &all_tabs()), None);
+    }
+
+    #[test]
+    fn only_the_edge_bands_of_the_body_split_a_tab_off() {
+        let g = all_tabs();
+        let right = decide(FpTab::Inspector, 980.0, 700.0, &g).expect("to the Right");
+        assert_eq!(right.layout.place(FpTab::Inspector), Place::Right);
+        assert_eq!(right.zone, Some(r(500.0, 500.0, 500.0, 300.0)));
+        let left = decide(FpTab::Inspector, 20.0, 700.0, &g).expect("to the Left");
+        assert_eq!(left.layout.place(FpTab::Inspector), Place::Left);
+        assert_eq!(left.zone, Some(r(0.0, 500.0, 500.0, 300.0)));
+        // The middle of the body is a dead zone, and outside the Bottom View nothing happens.
+        assert_eq!(decide(FpTab::Inspector, 500.0, 700.0, &g), None);
+        assert_eq!(decide(FpTab::Inspector, 980.0, 100.0, &g), None);
+    }
+
+    #[test]
+    fn a_side_part_dropped_in_the_tab_row_merges_back() {
+        let g = insp_right();
+        let p = decide(FpTab::Inspector, 300.0, 520.0, &g).expect("a merge");
+        assert_eq!(p.layout.place(FpTab::Inspector), Place::Tab);
+        assert_eq!((p.open, p.zone), (Some(FpTab::Inspector), g.center));
+    }
+
+    #[test]
+    fn the_sole_tab_flips_the_side_part_it_crosses() {
+        let mut g = insp_right();
+        g.layout = g.layout.moved(FpTab::Bookmarks, Place::Window);
+        g.groups[idx(FpTab::Bookmarks)] = None;
+        let p = decide(FpTab::Focus, 900.0, 700.0, &g).expect("a flip");
+        assert_eq!((p.layout.place(FpTab::Focus), p.layout.place(FpTab::Inspector)), (Place::Tab, Place::Left));
+        assert_eq!(p.zone, g.parts[idx(FpTab::Inspector)]);
     }
 }

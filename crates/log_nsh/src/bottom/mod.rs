@@ -22,9 +22,12 @@
 //! the place icon. A part away in its own window leaves a chip in the tab
 //! row that brings it back. The place icon (a maximize sign, which resizes
 //! nothing) and a right click on a tab offer Left, Right, Open in new window,
-//! and Back to tab when the part is not a tab; ✓ on the one it is in. Holding
-//! dragging the place icon previews it and applies its new place on drop; Esc
-//! leaves the layout unchanged.
+//! and Back to tab when the part is not a tab; ✓ on the one it is in.
+//! Dragging the place icon changes nothing until the drop, but shows where a
+//! drop would put the group: along the tab row its boxes slide to the new
+//! order, elsewhere an accent overlay with "Move here" covers where it would
+//! go (none in the middle of the tab row column, a dead zone). The drop does
+//! what was shown; Esc leaves the layout unchanged.
 //!
 //! The Bottom View starts hidden on every opening of a Log Space; whether it
 //! shows lives with the Log Space for the session (`saved::ViewState`), not
@@ -40,7 +43,7 @@
 //! passed over.
 //!
 //! Split in three: `layout` (the parts, their places and sizes, and
-//! `bottom_view.tsv`), `dnd` (dragging a ⋮⋮ and the splitters) and `view`
+//! `bottom_view.tsv`), `dnd` (dropping a group, its preview, and the splitters) and `view`
 //! (what is drawn). The Bookmarks lists themselves (open, new, close,
 //! rename, `bottom_tabs.tsv`) are the Bookmarks feature's (`bookmarks`).
 
@@ -54,7 +57,7 @@ pub use view::{bottom_view, windows};
 
 use crate::palette_ui::Command;
 use crate::state::*;
-use dnd::{Grab, Rect};
+use dnd::{DropPlan, Grab, Rect};
 use layout::{idx, layout_file, load};
 use nsh_core::element::desktop::MenuItem;
 use nsh_core::prelude::*;
@@ -86,7 +89,12 @@ pub struct Bottom {
     /// The `group_box` frames in the tab row (by `idx`), measured with the Bottom View.
     pub(super) group_at: Signal<[Option<Rect>; 4]>,
     pub(super) group_refs: [ElementRef; 4],
-    /// Measurement generation counter and settled generation to guard live relayout against stale rects.
+    /// What a drop where the drag is now would do (shown, not done), the
+    /// tab row's boxes slid to show a reorder (by `idx`), and the group dragged.
+    pub(super) plan: Signal<Option<DropPlan>>,
+    pub(super) rail_dx: Signal<[f32; 4]>,
+    pub(super) dragged: Signal<Option<FpTab>>,
+    /// Measurement generation counter and settled generation to guard against stale rects.
     pub(super) meas_gen: Signal<u32>,
     pub(super) meas_ready: Signal<u32>,
     center_at: Signal<Option<Rect>>,
@@ -125,6 +133,9 @@ impl Bottom {
             part_refs: [element_ref(), element_ref(), element_ref(), element_ref()],
             group_at: signal([None; 4]),
             group_refs: [element_ref(), element_ref(), element_ref(), element_ref()],
+            plan: signal(None),
+            rail_dx: signal([0.0; 4]),
+            dragged: signal(None),
             meas_gen: signal(0),
             meas_ready: signal(0),
             center_at: signal(None),

@@ -1,7 +1,7 @@
 //! What the Bottom View draws: the tab row, a part on a side with its bar,
 //! and a part's own window.
 
-use super::dnd::{bottom_touch, drop_group, splitter};
+use super::dnd::{bottom_touch, drag_left, drag_over, drop_group, splitter};
 use super::layout::*;
 use super::*;
 use crate::bookmarks::{LIST_NAME_MAX, cancel_rename, close_list, commit_rename, list_name, new_list, open_list, start_rename};
@@ -109,6 +109,8 @@ fn place_btn(w: Ws, k: FpTab) -> View {
         .flex_shrink_0()
         .label(PLACE_DRAG_TIP)
         .test_id(&id)
+        // Dimmed while it is dragged (its group stays where it is until the drop).
+        .opacity(move || if w.bottom.dragged.get() == Some(k) { alpha::DISABLED } else { 1.0 })
         .drag_value(DragValue::new(k))
         .drag_preview(drag_preview(k))
         .on_press(move |e: &PressEvent| place_menu(w, k, e.page_position))
@@ -207,6 +209,8 @@ fn group_box(w: Ws, k: FpTab, tabs: Vec<View>, acts: Option<Rc<dyn Fn() -> View>
         .border_r(px(1.0))
         .border_color(rgb(pal::LINE.get()))
         .bg(rgb(pal::DOCK.get()))
+        // Slid along the tab row while a drag there shows a new order (read here only: nothing is built again).
+        .left(move || px(w.bottom.rail_dx.with(|a| a[idx(k)])))
         .test_id(&format!("bv-group-{id}"));
     b = if open { b.flex_shrink(1.0).min_w(px(0.0)) } else { b.flex_shrink_0() };
     let mut tab_row_inner = view().flex_row().items_stretch().h_full();
@@ -564,6 +568,12 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
             .test_id("focus")
             .element_ref(&w.bottom.view_ref)
             .can_drop(|value: &DragValue| value.downcast_ref::<FpTab>().is_some())
+            .on_drag_over(move |event: &DragEvent| {
+                if let Some(&group) = event.value.downcast_ref::<FpTab>() {
+                    drag_over(w, group, event.position.x.0, event.position.y.0);
+                }
+            })
+            .on_drag_leave(move |_: &DragEvent| drag_left(w))
             .on_drop(move |event: &DragEvent| {
                 if let Some(&group) = event.value.downcast_ref::<FpTab>() {
                     drop_group(w, group, event.position.x.0, event.position.y.0);
@@ -602,8 +612,50 @@ pub fn bottom_view(w: Ws) -> impl IntoElement {
                     row
                 })
             })))
+            .child(drop_zone(w))
     })
 }
+
+/// Where a drop would put the dragged group, while the drag is over such a
+/// place: an accent frame over it with "Move here". Outside the parts built
+/// from the layout, so showing it builds nothing again (the place icon being
+/// dragged stays); it takes no touches.
+fn drop_zone(w: Ws) -> impl IntoElement {
+    let zone = computed(move || {
+        let z = w.bottom.plan.with(|p| p.and_then(|p| p.zone))?;
+        let s = w.bottom.shown_at.get()?;
+        Some(Rect { x: z.x - s.x, y: z.y - s.y, ..z })
+    });
+    let at = move |f: fn(Rect) -> f32| move || px(zone.with(|z| z.map_or(0.0, f)));
+    when(move || zone.with(|z| z.is_some()), move || {
+        view()
+            .absolute()
+            .left(at(|r| r.x))
+            .top(at(|r| r.y))
+            .w(at(|r| r.w))
+            .h(at(|r| r.h))
+            .border(px(2.0))
+            .border_color(rgb(pal::ACCENT.get()))
+            .rounded(px(radius::XL))
+            .bg(rgba(pal::accent_a(0x22)))
+            .items_center()
+            .justify_center()
+            .pointer_events(PointerEvents::None)
+            .test_id("bv-drop-zone")
+            .child(
+                view()
+                    .px(px(sp::LG))
+                    .py(px(sp::XS))
+                    .rounded(px(radius::FULL))
+                    .bg(rgb(pal::ACCENT.get()))
+                    .test_id("bv-drop-label")
+                    .child(ui(DROP_LABEL).font_weight(font::weight::semibold()).text_color(rgb(pal::BG.get()))),
+            )
+    })
+}
+
+/// What the drop zone says.
+const DROP_LABEL: &str = "Move here";
 
 /// Part `k` on a side of the Bottom View, full height and as wide as its
 /// own width (narrower when the row runs out of room); its splitter is the

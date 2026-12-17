@@ -4,8 +4,10 @@
 //! button set of the open group; New Bookmarks and the × rules; the place
 //! icon and a right click (Left, Right, a window of its own and its chip,
 //! Back to tab; no Float); several parts on the sides at once, reordered by
-//! dropping their place icons; quick click vs drag, tab-row reorder,
-//! detach/merge, tab anchor invariant, and Escape cancellation; the Inspector
+//! dropping their place icons; quick click vs drag, the preview while
+//! dragging (boxes sliding along the tab row, the "Move here" overlay, the
+//! dead zone), tab-row reorder, detach/merge, tab anchor invariant, and
+//! Escape cancellation; the Inspector
 //! tab following the selection; the palette's Move and Reset commands; the
 //! layout kept after a restart with the same config folder, the Bottom View
 //! hidden again. Its own test binary: the config folder and the open path
@@ -474,11 +476,15 @@ fn the_bottom_view() {
     app.drop_held().unwrap();
     settle(&mut app, 100);
 
-    // Native drag and drop commits when Bookmarks' place icon is released left of Focus.
+    // Held left of Focus, Bookmarks' place icon slides the boxes to the new
+    // order (no overlay) and changes nothing yet; the drop commits it.
     let (bx, by) = middle(&app, "id:bm-place");
     let (fx, fy) = middle(&app, "id:bv-group-fp");
     app.drag_and_hold("id:bm-place", Point { x: Points(fx - 20.0 - bx), y: Points(fy - by) }, hold_drag()).unwrap();
     settle(&mut app, 150);
+    assert!(middle(&app, "id:bv-group-bm").0 < middle(&app, "id:bv-group-fp").0, "the boxes slid while held");
+    assert!(!shows(&app, "id:bv-drop-zone"), "no overlay along the tab row");
+    assert!(!kept(&cfg).contains("order\tbookmarks focus"), "nothing changed before the drop: {}", kept(&cfg));
     app.drop_held().unwrap();
     settle(&mut app, 200);
     assert!(middle(&app, "id:bv-group-bm").0 < middle(&app, "id:bv-group-fp").0);
@@ -490,10 +496,26 @@ fn the_bottom_view() {
     let (ix, _iy) = middle(&app, "id:insp-place");
     let fb = app.screen().layout("id:focus").unwrap().unwrap().bounds;
     let right_x = fb.origin.x.0 + fb.size.width.0 - 40.0;
-    app.drag_and_hold("id:insp-place", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
+    // Held in the middle of the body: a dead zone, no overlay, and the drop changes nothing.
+    let mid_x = fb.origin.x.0 + fb.size.width.0 / 2.0;
+    app.drag_and_hold("id:insp-place", Point { x: Points(mid_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
     settle(&mut app, 150);
+    assert!(!shows(&app, "id:bv-drop-zone"), "no overlay in the dead zone: {:?}", texts(&app));
     app.drop_held().unwrap();
     settle(&mut app, 200);
+    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"), "a drop in the dead zone changes nothing: {:?}", texts(&app));
+    // Held in the right band (the path crossed the tab row and the body on
+    // the way, and the drag went on): the overlay with "Move here" shows where
+    // it would go, the Inspector still a tab; the drop moves it there.
+    let (ix, _iy) = middle(&app, "id:insp-place");
+    app.drag_and_hold("id:insp-place", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-drop-zone") && has(&app, "Move here"), "overlay in the right band: {:?}", texts(&app));
+    assert!(middle(&app, "id:bv-drop-zone").0 > fb.origin.x.0 + fb.size.width.0 / 2.0, "over the right half");
+    assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"), "nothing moved before the drop");
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+    assert!(!shows(&app, "id:bv-drop-zone"), "the overlay goes with the drop");
     assert!(shows(&app, "id:right-insp") && kept(&cfg).contains("place.inspector\tright"), "{}", kept(&cfg));
     // A normal quick click on insp-place afterwards still opens the places menu.
     app.press("id:split-insp >> id:insp-place").unwrap();
@@ -593,8 +615,10 @@ fn the_bottom_view() {
     let right_x = fb.origin.x.0 + fb.size.width.0 - 40.0;
     app.drag_and_hold("id:insp-place", Point { x: Points(right_x - ix), y: Points(80.0) }, hold_drag()).unwrap();
     settle(&mut app, 150);
+    assert!(shows(&app, "id:bv-drop-zone"), "overlay before Escape: {:?}", texts(&app));
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
+    assert!(!shows(&app, "id:bv-drop-zone"), "Escape takes the overlay away");
     assert!(shows(&app, "id:bv-tab-insp") && !shows(&app, "id:right-insp"), "Escape leaves the un-dropped Inspector in its Tab: {:?}", texts(&app));
     app.drop_held().unwrap();
     settle(&mut app, 150);
