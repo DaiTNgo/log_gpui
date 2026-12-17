@@ -41,6 +41,7 @@ pub fn open_empty(w: Ws) {
 
 /// Closes the dialog and drops the draft.
 fn close(w: Ws) {
+    w.dev.route_menu.set(None);
     w.dev.adding.set(None);
     w.dev.form_error.set(None);
     w.dev.drafts.update(|m| {
@@ -51,6 +52,15 @@ fn close(w: Ws) {
 /// Esc and Cancel: what was typed goes with the dialog.
 pub fn cancel(w: Ws) {
     close(w);
+}
+
+/// Esc: the Jump Server menu, while it is open, takes it first.
+fn escape(w: Ws) {
+    if w.dev.route_menu.with_untracked(|m| m.is_some()) {
+        w.dev.route_menu.set(None);
+    } else {
+        cancel(w);
+    }
 }
 
 /// Whether the form is not as it was opened.
@@ -93,7 +103,7 @@ pub fn add(w: Ws) {
 pub fn overlay(w: Ws) -> impl IntoElement {
     when(move || w.dev.adding.with(|a| a.is_some()), move || {
         let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
-        on_key_with("escape", always, move |_| cancel(w));
+        on_key_with("escape", always, move |_| escape(w));
         on_key_with("mod+enter", always, move |_| add(w));
         view()
             .absolute()
