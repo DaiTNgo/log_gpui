@@ -66,3 +66,7 @@
 
 - [x] 9.1 Thêm vào `CONTEXT.md`: Telemetry Mapping, Telemetry Model, Trace, Span, nhóm OpenTelemetry của Bottom View (kèm các từ nên tránh)
 - [x] 9.2 Ghi ADR cho quyết định "mapping khai báo gắn với Log Format, không script, không DuckDB"
+
+## Archive (2026-12-17)
+
+Đã đồng bộ vào spec chính: `bottom-view-tab-row`, `log-format-editor`, `otel-viewer` (mới), `telemetry-mapping` (mới). **Chưa đồng bộ** `specs/bottom-view-layout/spec.md`: nó sửa requirement "Cột của Bottom View" mà chỉ có trong spec chính khi `bottom-view-columns` được archive. Sau khi archive change đó, chép requirement này (năm nhóm, một đến năm cột, đọc file chưa có OpenTelemetry) đè lên requirement cùng tên trong `openspec/specs/bottom-view-layout/spec.md`.

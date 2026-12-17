@@ -54,3 +54,5 @@
 - [x] 8.1 `CONTEXT.md`: viết lại đoạn Bottom View, và các câu "Tab / Left / Right / own window" ở Terminal và Inspector
 - [x] 8.2 Doc comment đầu `bottom/mod.rs`, `bottom/layout.rs`, `bottom/dnd.rs`
 - [x] 8.3 Cập nhật ticket `.scratch/bottom-view-dnd-ux/issues/02-…` và `03-…` khi xong
+
+> Sau khi archive change này: áp delta `bottom-view-layout` còn chờ của `archive/2026-12-17-otel-viewer-tab` (requirement "Cột của Bottom View" có thêm nhóm OpenTelemetry, một đến năm cột). Xem cuối `tasks.md` của change đó.
