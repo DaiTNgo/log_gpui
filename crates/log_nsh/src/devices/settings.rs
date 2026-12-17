@@ -571,14 +571,15 @@ fn tags(v: View, w: Ws, n: &str, d: &Device) -> View {
 
 /// Agents: the "Agents may use this Device" box (off by default; an agent
 /// over MCP cannot change it). It only counts while Settings › Agents ›
-/// Allow devices is on, which the line under it says.
+/// Allow devices is on, which the line under it says. It is not a link: the
+/// Add Device dialog covers the window, and leaving it would drop the draft.
 fn agents(v: View, w: Ws, n: &str, d: &Device) -> View {
     let n2 = n.to_string();
     let allowed = w.set.prefs.with(|p| p.switch(crate::prefs::MCP_DEVICES));
     let line = if allowed {
         "Allow devices is on in Settings › Agents."
     } else {
-        "Allow devices is off in Settings › Agents: no agent uses any Device until it is on."
+        "Agents will see it once Allow devices is on in Settings › Agents."
     };
     v.child(section("Agents", "An AI agent connected over MCP may connect this Device, run Transfer and Terminal Commands on it. Only you can change this, here."))
         .child(

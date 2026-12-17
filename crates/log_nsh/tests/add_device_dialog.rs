@@ -148,6 +148,12 @@ fn add_device_dialog() {
     app.press_key("escape").unwrap();
     until(&mut app, "closed", |a| !shows(a, "id:add-dialog-add"));
 
+    // ---- Agents: with Allow devices off, the line says when agents will see the Device.
+    open_dialog(&mut app);
+    until(&mut app, "the Agents line", |a| has_part(a, "Agents will see it once Allow devices is on in Settings › Agents."));
+    app.press("id:add-dialog-cancel").unwrap();
+    until(&mut app, "closed", |a| !shows(a, "id:add-dialog-add"));
+
     // ---- A kind change puts the usual port back, unless the user typed one.
     open_dialog(&mut app);
     assert_eq!(text_of(&app, "id:set-port"), "22");
