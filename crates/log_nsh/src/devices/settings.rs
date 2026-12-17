@@ -1139,7 +1139,10 @@ fn adb_section(v: View, w: Ws, n: &str) -> View {
                             if !form_shown(w, &name) {
                                 return;
                             }
-                            found.set(Some(list));
+                            // The body was made again (its list is a new one): this tracker ends with the old.
+                            if !found.try_set(Some(list)) {
+                                return;
+                            }
                         }
                     })
                 });
