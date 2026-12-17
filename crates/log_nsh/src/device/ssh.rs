@@ -217,6 +217,15 @@ fn probe_chain(d: &Device, store: &log_core::remote::server::ServerStore) -> Res
     Ok(chain)
 }
 
+/// Asks the Device `name`'s tab (or the Settings form's Test) for its password, or for the
+/// passphrase of its key: what was typed, or None when it is cancelled. Blocks until answered.
+fn ask_secret(events: &mpsc::UnboundedSender<ConnEvent>, name: &str, sign_in: SignIn) -> Option<String> {
+    let (reply, answer) = oneshot::channel();
+    let what = if sign_in == SignIn::Key { "Passphrase of the key" } else { "Password" };
+    let _ = events.send(ConnEvent::Ask { title: format!("{name} asks for a {}", what.to_lowercase()), prompts: vec![(what.to_string(), false)], reply });
+    answer.blocking_recv().ok().flatten().map(|v| v.into_iter().next().unwrap_or_default())
+}
+
 /// What a failed Test says, naming the step that failed: the hop (a Jump
 /// Server's name comes first), then host key, address or sign-in.
 fn probe_words(chain: &[Server], failed: Option<&TestStep>, e: &ConnectError) -> String {
@@ -276,13 +285,10 @@ impl Remote for SshRemote {
                     // A password not in the Keychain: ask for it, then try again.
                     Err(ConnectError::NeedsSecret { .. }) | Err(ConnectError::AuthFailed { .. }) if tries < 3 && d.sign_in != SignIn::Agent => {
                         tries += 1;
-                        let (reply, answer) = oneshot::channel();
-                        let what = if d.sign_in == SignIn::Key { "Passphrase of the key" } else { "Password" };
-                        let _ = events.send(ConnEvent::Ask { title: format!("{} asks for a {}", d.name, what.to_lowercase()), prompts: vec![(what.to_string(), false)], reply });
-                        match answer.blocking_recv().ok().flatten() {
-                            Some(v) => {
+                        match ask_secret(&events, &d.name, d.sign_in) {
+                            Some(secret) => {
                                 if let Some(server) = store.get(&id) {
-                                    hub.provide_secret(server, v.first().map(String::as_str).unwrap_or(""));
+                                    hub.provide_secret(server, &secret);
                                 }
                             }
                             None => break Err("Cancelled".to_string()),
@@ -328,12 +334,9 @@ impl Remote for SshRemote {
                 // A password or passphrase not in the Keychain: ask for it, then try again.
                 Err(ConnectError::NeedsSecret { server_id, .. }) | Err(ConnectError::AuthFailed { server_name: server_id, .. }) if tries < 3 && d.sign_in != SignIn::Agent => {
                     tries += 1;
-                    let (reply, answer) = oneshot::channel();
-                    let what = if d.sign_in == SignIn::Key { "Passphrase of the key" } else { "Password" };
-                    let _ = events.send(ConnEvent::Ask { title: format!("{} asks for a {}", chain[target].name, what.to_lowercase()), prompts: vec![(what.to_string(), false)], reply });
-                    let Some(v) = answer.blocking_recv().ok().flatten() else { break Err("Cancelled".to_string()) };
+                    let Some(secret) = ask_secret(&events, &chain[target].name, d.sign_in) else { break Err("Cancelled".to_string()) };
                     let server = chain.iter().find(|s| s.id == server_id || s.name == server_id).unwrap_or(&chain[target]);
-                    self.hub.provide_secret(server, v.first().map(String::as_str).unwrap_or(""));
+                    self.hub.provide_secret(server, &secret);
                     typed.push(server.id.clone());
                 }
                 Err(e) => {
