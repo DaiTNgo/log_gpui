@@ -343,6 +343,7 @@ pub fn App() -> impl IntoElement {
             .child(col_resize::cursor_overlay())
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
+            .child(devices::add_dialog::overlay(w))
             .child(this_computer::overlay(w))
             .child(follow_browser::overlay(w))
             .child(space_ask::overlay(w))

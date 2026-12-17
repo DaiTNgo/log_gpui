@@ -191,7 +191,7 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
             .test_id("dev-menu")
             .child(item("Quick Connect…", "user@host, opened at once", crate::palette_ui::key_label("mod+shift+o"), "dev-menu-quick", Box::new(move || dev.quick.set(Some(String::new())))))
             .child(item("Import from ~/.ssh/config…", "every Host that is not a Device yet", String::new(), "dev-menu-import", Box::new(move || super::import_ssh_config(w))))
-            .child(item("Add Device…", "SSH, ADB, Serial, Telnet or Browser", String::new(), "dev-menu-add", Box::new(move || super::add_device(w))));
+            .child(item("Add Device…", "SSH, ADB or Browser", String::new(), "dev-menu-add", Box::new(move || super::add_device(w))));
         overlay()
             .anchor(&anchor)
             .placement(Placement::Bottom)
@@ -220,7 +220,10 @@ fn row(w: Ws, d: Device) -> View {
         if w.dev.deleting.with(|x| x.as_deref() == Some(n.as_str())) {
             return ask_delete(w, n.clone());
         }
-        let on = super::shown(w).as_deref() == Some(n.as_str());
+        let shown = super::shown(w).as_deref() == Some(n.as_str());
+        // Just added (the dialog's Add): the accent of a shown row for a moment, with no tab.
+        let fresh = w.dev.just_added.with(|j| j.as_deref() == Some(n.as_str()));
+        let on = shown || fresh;
         let (conn, error) = state.get();
         let tip = match conn {
             Conn::On => format!("{} · connected", d.full()),
@@ -229,7 +232,7 @@ fn row(w: Ws, d: Device) -> View {
             Conn::Off if !error.is_empty() => format!("{} · {error}", d.full()),
             Conn::Off => d.full(),
         };
-        view()
+        let row = view()
             .h(px(size::ROW_H))
             .flex_row()
             .items_center()
@@ -251,7 +254,8 @@ fn row(w: Ws, d: Device) -> View {
                     .child(view().absolute().right(px(-sp::XXS)).bottom(px(-sp::HAIR)).w(px(size::DOT)).h(px(size::DOT)).rounded(px(radius::FULL)).border_1().border_color(rgb(pal::DOCK.get())).bg(rgb(dot_color(conn))).test_id(&format!("dev-dot-{}", d.name))),
             )
             .child(ui(d.name.clone()).flex_1().min_w(px(0.0)).truncate().text_color(rgb(if on { pal::ACCENT.get() } else { pal::FG.get() })))
-            .child(text(d.short()).max_w(percentage(0.5)).truncate().font_family(SANS).text_size(px(font::CAP)).whitespace_nowrap().text_color(rgb(pal::FAINT.get())))
+            .child(text(d.short()).max_w(percentage(0.5)).truncate().font_family(SANS).text_size(px(font::CAP)).whitespace_nowrap().text_color(rgb(pal::FAINT.get())));
+        if fresh { row.test_id("dev-just-added") } else { row }
     });
     let (m, asking) = (name.clone(), name.clone());
     view()

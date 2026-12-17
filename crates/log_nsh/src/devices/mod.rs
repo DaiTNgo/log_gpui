@@ -9,6 +9,7 @@
 //! Terminal) is in a thread-local [`Side`] per Device.
 
 pub mod adb_tab;
+pub mod add_dialog;
 pub mod browser;
 pub mod cmds;
 pub mod dock;
@@ -237,6 +238,15 @@ fn side<R>(name: &str, f: impl FnOnce(&mut Side) -> R) -> R {
 /// The most of a Shell's output kept for a Terminal made again.
 const TRANSCRIPT_MAX: usize = 256 * 1024;
 
+/// The Add Device dialog while it shows: the Device its form started as (the empty SSH one, or
+/// the copy Duplicate offers), so "changed" is a draft that differs from it.
+#[derive(Clone, PartialEq)]
+pub struct Adding {
+    pub seed: Device,
+    /// The Device being duplicated: the copy keeps its Server settings the form does not show.
+    pub from: Option<String>,
+}
+
 /// Every signal of the Devices: one field of `Ws`.
 #[derive(Clone, Copy)]
 pub struct Devs {
@@ -254,6 +264,14 @@ pub struct Devs {
     pub fview: Signal<files_view::FilesView>,
     /// The Device whose row in the dock asks "Delete …?" (its menu's Delete Device…).
     pub deleting: Signal<Option<String>>,
+    /// The Add Device dialog: `Some` while it shows. Its draft is `drafts[settings::ADDING]`;
+    /// nothing of it is in `list` or in the files until Add.
+    pub adding: Signal<Option<Adding>>,
+    /// Why the last Save (Device Settings) or Add (the dialog) failed, with the key of the form
+    /// it was said for (a saved Device's name, or `settings::ADDING`); an edit of that draft clears it.
+    pub form_error: Signal<Option<(String, String)>>,
+    /// The Device just added: its row in the dock shows an accent for a moment.
+    pub just_added: Signal<Option<String>>,
     /// The "Follow output of a program…" card of This Computer's row (`this_computer`).
     pub prog: crate::this_computer::Prog,
     /// The "Follow a browser…" card (`follow_browser`).
@@ -271,6 +289,9 @@ impl Devs {
             next_transfer: signal(1),
             fview: signal(files_view::FilesView::load()),
             deleting: signal(None),
+            adding: signal(None),
+            form_error: signal(None),
+            just_added: signal(None),
             prog: crate::this_computer::Prog::new(),
             fb: crate::follow_browser::Fb::new(),
         }
@@ -860,6 +881,25 @@ fn targets_in(to: &Path, name: &str, files: &[String]) -> Vec<PathBuf> {
     targets
 }
 
+/// Where Files' quick Download saves `files` in `to`: each under its own
+/// name, else `name (1).ext` and the next number, as a browser does, never a
+/// name a file there has nor a download still running. The names are kept
+/// for these downloads until [`download_ended`].
+pub fn targets_numbered(to: &Path, files: &[String]) -> Vec<PathBuf> {
+    let mut saving = SAVING.lock().unwrap();
+    let mut taken: std::collections::HashSet<String> = std::fs::read_dir(to).map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    taken.extend(saving.iter().filter(|p| p.parent() == Some(to)).filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()));
+    let mut out = Vec::new();
+    for f in files {
+        let name = base(f);
+        let free = if taken.contains(&name) { files_view::keep_both_name(&name, |c| taken.contains(c)) } else { name };
+        taken.insert(free.clone());
+        out.push(to.join(free));
+    }
+    saving.extend(out.iter().cloned());
+    out
+}
+
 /// The download saving to `path` ended (saved or not): its name is kept no more.
 pub fn download_ended(path: &Path) {
     SAVING.lock().unwrap().retain(|p| p != path);
@@ -1332,52 +1372,142 @@ fn toggle(rt: &mut Rt, key: &str) {
     }
 }
 
-/// Ticks every row from `from` to `to` (as [`shown_paths`] orders them).
-fn tick_range(w: Ws, name: &str, from: &str, to: &str) {
+/// Selects every row from `from` to `to` (as [`shown_paths`] orders
+/// them): the selection becomes that range, or grows by it with `add`.
+fn select_range(w: Ws, name: &str, from: &str, to: &str, add: bool) {
     let rows = shown_paths(w, name);
     let (Some(a), Some(b)) = (rows.iter().position(|r| r == from), rows.iter().position(|r| r == to)) else { return };
     let (a, b) = (a.min(b), a.max(b));
     w.dev.update(name, |rt| {
+        if !add {
+            rt.ticks.clear();
+        }
         for r in &rows[a..=b] {
             if !rt.ticks.contains(r) {
                 rt.ticks.push(r.clone());
             }
         }
+        rt.cursor = Some(to.to_string());
     });
 }
 
-/// A press on the row ticked by `key` (a folder's ends in `/`): Cmd-click
-/// (Ctrl-click off the Mac) ticks it, Shift-click ticks the rows from the
-/// last one clicked; a plain press opens a folder, ticks a file.
-pub fn row_pressed(w: Ws, name: &str, key: &str, mods: nsh_core::keymap::Modifiers) {
-    set_list_focus(name, true);
-    let add = if cfg!(target_os = "macos") { mods.cmd } else { mods.ctrl } || mods.cmd;
-    let anchor = w.dev.rt_with(name, |rt| rt.anchor.clone().or_else(|| rt.cursor.clone()));
-    if mods.shift {
-        if let Some(a) = anchor {
-            tick_range(w, name, &a, key);
-            w.dev.update(name, |rt| rt.cursor = Some(key.to_string()));
+/// Selects only the row `key`, the cursor and the anchor on it.
+fn select_only(w: Ws, name: &str, key: &str) {
+    w.dev.update(name, |rt| {
+        rt.ticks = vec![key.to_string()];
+        rt.cursor = Some(key.to_string());
+        rt.anchor = Some(key.to_string());
+    });
+}
+
+/// A file Follow cannot read live: an archive opens as a copy.
+pub fn is_archive(path: &str) -> bool {
+    [".gz", ".zst", ".xz", ".bz2", ".zip", ".tar"].iter().any(|x| path.ends_with(x))
+}
+
+/// What a double click on the row `key` does: a folder opens, a file opens
+/// as a copy to look at (Follow is its own command). Only that row,
+/// whatever is selected.
+pub fn activate(w: Ws, name: &str, key: &str) {
+    if key.ends_with('/') {
+        list(w, name, key);
+    } else {
+        select_only(w, name, key);
+        open_files(w, name, vec![key.to_string()], false);
+    }
+}
+
+/// Follow logs in it: follows the glob `<dir>*.log` as a Live Glob, the
+/// files that match now and those that start to match.
+pub fn follow_logs_in(w: Ws, name: &str, dir: &str) {
+    let Some(d) = w.dev.get(name) else { return };
+    let dir = format!("{}/", dir.trim_end_matches('/'));
+    let pat = format!("{dir}*.log");
+    let n = name.to_string();
+    w.root.run(|| {
+        spawn(async move {
+            let d2 = d.clone();
+            let dir2 = dir.clone();
+            let listed = blocking(move || device::remote().list(&d2, &dir2)).await.unwrap_or_else(|e| Err(e.to_string()));
+            match listed {
+                Ok(entries) => {
+                    let now: Vec<device::Follow> = device::glob_picks(&pat, &entries).into_iter().map(|f| device::Follow::File(format!("{dir}{f}"))).collect();
+                    if now.is_empty() {
+                        w.say(format!("No .log file in {dir} yet: nothing to follow"));
+                        return;
+                    }
+                    crate::live::picker::follow_glob(w, &n, now, None, None, None, pat);
+                }
+                Err(e) => w.say(format!("Could not list {dir}: {e}")),
+            }
+        })
+    });
+}
+
+/// Enter (⌘↓): a folder selected alone opens; else the files selected open
+/// as copies, as a double click does.
+fn run_default(w: Ws, name: &str) {
+    let (all, cursor) = w.dev.rt_with(name, |rt| (picked(rt), rt.cursor.clone()));
+    let all = if all.is_empty() { cursor.into_iter().collect() } else { all };
+    if let [one] = all.as_slice() {
+        if one.ends_with('/') {
+            list(w, name, one);
             return;
         }
     }
-    if key.ends_with('/') && !add {
-        list(w, name, key);
+    let files: Vec<String> = all.into_iter().filter(|p| !p.ends_with('/')).collect();
+    open_files(w, name, files, false);
+}
+
+/// A press on the row `key` (a folder's ends in `/`), as a file manager:
+/// a click selects only it; Cmd-click (Ctrl-click off the Mac) adds it or
+/// takes it out; Shift-click selects from the anchor; a double click
+/// opens it ([`activate`]).
+pub fn row_pressed(w: Ws, name: &str, key: &str, e: &nsh_core::PressEvent) {
+    set_list_focus(name, true);
+    let mods = e.modifiers;
+    let add = if cfg!(target_os = "macos") { mods.cmd } else { mods.ctrl || mods.cmd };
+    if e.clicks >= 2 && !add && !mods.shift {
+        activate(w, name, key);
         return;
     }
+    if mods.shift {
+        let anchor = w.dev.rt_with(name, |rt| rt.anchor.clone().or_else(|| rt.cursor.clone()));
+        if let Some(a) = anchor {
+            select_range(w, name, &a, key, add);
+            return;
+        }
+    }
+    if add {
+        w.dev.update(name, |rt| {
+            toggle(rt, key);
+            rt.cursor = Some(key.to_string());
+            rt.anchor = Some(key.to_string());
+        });
+        return;
+    }
+    select_only(w, name, key);
+}
+
+/// A right click on the row `key` (`full` without the folder's `/`): its
+/// menu, for the whole selection when the row is in it; a row outside the
+/// selection is selected alone first.
+pub fn row_context(w: Ws, name: &str, key: &str, full: &str) {
+    set_list_focus(name, true);
+    if !w.dev.rt_with(name, |rt| rt.ticks.iter().any(|t| t == key)) {
+        select_only(w, name, key);
+    }
     w.dev.update(name, |rt| {
-        toggle(rt, key);
         rt.cursor = Some(key.to_string());
-        rt.anchor = Some(key.to_string());
+        rt.menu = Some(full.to_string());
     });
 }
 
-/// The checkbox of a row: ticks it or not, a folder too, opening nothing.
-pub fn tick_pressed(w: Ws, name: &str, key: &str) {
-    set_list_focus(name, true);
+/// Clear: nothing selected.
+pub fn clear_selection(w: Ws, name: &str) {
     w.dev.update(name, |rt| {
-        toggle(rt, key);
-        rt.cursor = Some(key.to_string());
-        rt.anchor = Some(key.to_string());
+        rt.ticks.clear();
+        rt.anchor = None;
     });
 }
 
@@ -1410,39 +1540,28 @@ pub fn list_key(w: Ws, name: &str, key: &str) -> bool {
         rows.get(i).cloned()
     };
     match key {
+        // Selecting reads nothing, so the selection follows the cursor.
         "up" | "down" => {
             if let Some(r) = step(key == "down") {
-                w.dev.update(name, |rt| {
-                    rt.cursor = Some(r.clone());
-                    rt.anchor = Some(r);
-                });
+                select_only(w, name, &r);
             }
         }
         "shift+up" | "shift+down" => {
             if let Some(r) = step(key == "shift+down") {
-                w.dev.update(name, |rt| {
-                    for k in cursor.iter().chain(Some(&r)) {
-                        if !rt.ticks.contains(k) {
-                            rt.ticks.push(k.clone());
-                        }
-                    }
-                    rt.cursor = Some(r);
-                });
+                let anchor = w.dev.rt_with(name, |rt| rt.anchor.clone()).or(cursor.clone()).unwrap_or_else(|| r.clone());
+                select_range(w, name, &anchor, &r, false);
+                w.dev.update(name, |rt| rt.anchor = Some(anchor));
             }
         }
         "space" => {
             let Some(c) = cursor else { return true };
-            w.dev.update(name, |rt| toggle(rt, &c));
+            w.dev.update(name, |rt| {
+                toggle(rt, &c);
+                rt.anchor = Some(c.clone());
+            });
         }
-        "enter" => {
-            let Some(c) = cursor else { return true };
-            if c.ends_with('/') {
-                list(w, name, &c);
-            } else {
-                w.dev.update(name, |rt| toggle(rt, &c));
-            }
-        }
-        "backspace" => {
+        "enter" | "mod+down" => run_default(w, name),
+        "backspace" | "mod+up" => {
             let dir = w.dev.rt_with(name, |rt| rt.dir.clone());
             if dir != "/" {
                 list(w, name, &device::dir_of(dir.trim_end_matches('/')));
@@ -1459,10 +1578,7 @@ pub fn list_key(w: Ws, name: &str, key: &str) -> bool {
             }
         }
         "mod+a" => w.dev.update(name, |rt| rt.ticks = rows.clone()),
-        "escape" => w.dev.update(name, |rt| {
-            rt.ticks.clear();
-            rt.anchor = None;
-        }),
+        "escape" => clear_selection(w, name),
         "mod+c" => {
             let picks = w.dev.rt_with(name, picked);
             let paths = if picks.is_empty() { cursor.into_iter().collect() } else { picks };
@@ -1711,19 +1827,10 @@ pub fn sync_cwd(w: Ws, name: &str, now: bool) {
     });
 }
 
-/// Adds a Device and opens its Settings.
+/// Add Device: the dialog with the Device Settings form, SSH chosen, nothing saved until Add
+/// ([`add_dialog`]).
 pub fn add_device(w: Ws) {
-    let mut store = Store::load();
-    let name = store.free_name("new-device");
-    let mut d = Device::new(&name, Kind::Ssh);
-    d.host = String::new();
-    if let Err(e) = store.put(&name, &d) {
-        w.say(format!("Could not add a Device: {e}"));
-        return;
-    }
-    w.dev.reload();
-    w.dev.update(&name, |rt| rt.view = View::Settings);
-    w.show_page(Page::Device(name));
+    add_dialog::open_empty(w);
 }
 
 /// The menu of a Device's row in the dock (right click): Duplicate, Copy
@@ -1740,20 +1847,13 @@ pub fn row_menu(w: Ws, name: &str, at: Point<Points>) {
     let _ = popup_menu_at(items, at);
 }
 
-/// Duplicate: a new Device like `name` (see [`Store::duplicate`]), its tab
-/// opened on Device Settings, not connected.
+/// Duplicate: the Add Device dialog filled from `name` (see [`Store::copy_of`]); the copy is saved
+/// when Add is pressed, not before, and is not connected.
 pub fn duplicate(w: Ws, name: &str) {
-    let mut store = Store::load();
-    let new = match store.duplicate(name) {
-        Ok(n) => n,
-        Err(e) => {
-            w.say(format!("Could not add a Device: {e}"));
-            return;
-        }
-    };
-    w.dev.reload();
-    w.dev.update(&new, |rt| rt.view = View::Settings);
-    w.show_page(Page::Device(new));
+    match Store::load().copy_of(name) {
+        Ok(d) => add_dialog::open(w, d, Some(name.to_string())),
+        Err(e) => w.say(format!("Could not duplicate: {e}")),
+    }
 }
 
 /// Copy address: the Device's whole address on the clipboard.

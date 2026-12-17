@@ -208,6 +208,16 @@ impl Device {
         }
     }
 
+    /// Changes the Connection Type, as the form's "Connect with" does: the port goes to the new
+    /// kind's usual one (22, 23, 5555, 9222) while it still holds the old kind's usual one, so a
+    /// port the user typed stays. Host and the other fields keep their text.
+    pub fn set_kind(&mut self, kind: Kind) {
+        if self.port == Device::new("", self.kind).port {
+            self.port = Device::new("", kind).port;
+        }
+        self.kind = kind;
+    }
+
     /// ADB: its default app (the Device Variable `package`), empty for none.
     pub fn app(&self) -> &str {
         self.var(APP_VAR).map(str::trim).unwrap_or("")
@@ -477,6 +487,29 @@ mod tests {
         assert_eq!(d.var(APP_VAR), Some("com.example.other"));
         d.set_app("");
         assert_eq!(d.var(APP_VAR), None);
+    }
+
+    #[test]
+    fn a_kind_change_puts_the_usual_port_back_unless_it_was_typed() {
+        let mut d = Device::new("x", Kind::Ssh);
+        d.host = "10.0.0.5".into();
+        d.user = "pi".into();
+        d.set_kind(Kind::Adb);
+        assert_eq!((d.kind, d.port), (Kind::Adb, 5555));
+        d.set_kind(Kind::Browser);
+        assert_eq!(d.port, 9222);
+        d.set_kind(Kind::Ssh);
+        assert_eq!(d.port, 22);
+        // Host and User keep their text across kinds.
+        assert_eq!((d.host.as_str(), d.user.as_str()), ("10.0.0.5", "pi"));
+        // A typed port stays.
+        d.port = 2222;
+        d.set_kind(Kind::Adb);
+        assert_eq!((d.kind, d.port), (Kind::Adb, 2222));
+        // Telnet's usual port is 23.
+        let mut t = Device::new("t", Kind::Ssh);
+        t.set_kind(Kind::Telnet);
+        assert_eq!(t.port, 23);
     }
 
     #[test]

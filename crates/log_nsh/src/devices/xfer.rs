@@ -507,7 +507,7 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
     let to = to.unwrap_or_else(super::downloads_dir);
     let (files, dirs): (Vec<String>, Vec<String>) = items.into_iter().partition(|p| !p.ends_with('/'));
     // Files: one row each, as before.
-    let targets = if ask { files.iter().map(|f| to.join(base(f))).collect() } else { super::targets_in(&to, name, &files) };
+    let targets = if ask { files.iter().map(|f| to.join(base(f))).collect() } else { super::targets_numbered(&to, &files) };
     let mut clashes = Vec::new();
     for (f, local) in files.into_iter().zip(targets) {
         if ask && local.exists() {

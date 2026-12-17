@@ -77,11 +77,16 @@ fn open_a_copy(app: &mut Headless, files: &[&str]) {
         app.press("id:dev-prod-2").unwrap();
     }
     until(app, "files listed", |a| has(a, "Connected · 38 ms") && shows(a, "id:dev-file-app.log"));
-    for f in files {
+    // A click selects the first, Cmd-click adds the others.
+    for (i, f) in files.iter().enumerate() {
+        if i == 1 {
+            app.hold_keys("mod", true).unwrap();
+        }
         app.press(&format!("id:dev-file-{f}")).unwrap();
     }
+    app.hold_keys("mod", false).unwrap();
     settle(app, 150);
-    assert!(has(app, &format!("{} to read: {}", files.len(), files.join(", "))), "ticked in this order: {:?}", texts(app));
+    assert!(has(app, &format!("{} selected: {}", files.len(), files.join(", "))), "selected in this order: {:?}", texts(app));
     app.press("id:dev-copy").unwrap();
 }
 

@@ -110,6 +110,14 @@ impl Store {
 
     /// Writes `d` (found by `old_name`), as Device Settings saves it.
     pub fn put(&mut self, old_name: &str, d: &Device) -> Result<(), String> {
+        self.put_from(old_name, d, None)
+    }
+
+    /// [`Store::put`] for a Device not saved yet that is a copy of `from` (the Add Device dialog
+    /// opened by Duplicate): as a new Device, with the Server settings the form does not show
+    /// (keepalive…) taken from `from`'s. Its Server is its own: a new id, not imported, and no
+    /// password or passphrase remembered (the Keychain keeps those by the original's id).
+    pub fn put_from(&mut self, old_name: &str, d: &Device, from: Option<&str>) -> Result<(), String> {
         if d.name.trim().is_empty() {
             return Err("A Device needs a name".to_string());
         }
@@ -126,7 +134,13 @@ impl Store {
                 SignIn::Password if d.asks => AuthMethod::KeyboardInteractive,
                 SignIn::Password => AuthMethod::Password,
             };
-            let mut s = old_server.clone().unwrap_or_else(|| Server::new(&d.name, &d.host, &d.user, auth.clone()));
+            let copied = from.and_then(|f| self.servers.by_name(f)).cloned().map(|mut c| {
+                c.id = String::new();
+                c.origin = None;
+                c.remember_secret = false;
+                c
+            });
+            let mut s = old_server.clone().or(copied).unwrap_or_else(|| Server::new(&d.name, &d.host, &d.user, auth.clone()));
             s.name = d.name.clone();
             s.host = d.host.clone();
             s.user = d.user.clone();
@@ -189,6 +203,20 @@ impl Store {
         }
         self.save()?;
         Ok(new)
+    }
+
+    /// The Device Duplicate offers in the Add Device dialog: everything `name` has under the name
+    /// `<name> copy` (`<name> copy 2`… when taken), saved nowhere. It is not an imported one, is
+    /// not marked for agents, is not another Device's Jump Server and has no Server of its own yet
+    /// (so a password or passphrase kept in the Keychain by the original's id is not shared).
+    pub fn copy_of(&self, name: &str) -> Result<Device, String> {
+        let mut d = self.devices().into_iter().find(|d| d.name == name).ok_or_else(|| format!("No Device called {name}"))?;
+        d.name = self.free_name(&format!("{name} copy"));
+        d.server_id = None;
+        d.imported = None;
+        d.jump_for = 0;
+        d.agents = false;
+        Ok(d)
     }
 
     /// Deletes a Device (a Jump Server other Devices go through stays).

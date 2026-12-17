@@ -71,8 +71,11 @@ impl FilesView {
     }
 
     /// A press on the header `key`: that column ascending, or the other way when it is already the one.
+    /// A header pressed: the column it names, the other way when it is the
+    /// one used. A column starts as a file manager's does: Name A to Z,
+    /// Size largest first, Modified newest first.
     pub fn pressed(self, key: SortKey) -> Self {
-        if self.key == key { FilesView { desc: !self.desc, ..self } } else { FilesView { key, desc: false, ..self } }
+        if self.key == key { FilesView { desc: !self.desc, ..self } } else { FilesView { key, desc: key != SortKey::Name, ..self } }
     }
 }
 
@@ -179,9 +182,15 @@ mod tests {
         let list = [e("b.log", false, 5, 3), e("z", true, 0, 1), e("A.log", false, 9, 1), e("a", true, 0, 2)];
         let v = FilesView::default();
         assert_eq!(names(sorted(&list, v)), ["a", "z", "A.log", "b.log"]);
-        let v = v.pressed(SortKey::Modified).pressed(SortKey::Modified);
+        // Modified starts newest first; pressed again, oldest first.
+        let v = v.pressed(SortKey::Modified);
         assert!(v.desc && v.key == SortKey::Modified);
         assert_eq!(names(sorted(&list, v)), ["a", "z", "b.log", "A.log"]);
+        let v = v.pressed(SortKey::Modified);
+        assert!(!v.desc);
+        assert_eq!(names(sorted(&list, v)), ["a", "z", "A.log", "b.log"]);
+        // Name starts A to Z.
+        assert!(!v.pressed(SortKey::Name).desc);
         let v = FilesView { key: SortKey::Size, desc: true, ..v };
         assert_eq!(names(sorted(&list, v)), ["a", "z", "A.log", "b.log"], "folders keep their name order by size");
     }

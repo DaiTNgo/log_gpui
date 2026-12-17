@@ -317,7 +317,7 @@ pub fn go(w: Ws) {
 /// is, with the files it brought, and finds what matches when the Log Space
 /// opens again (a stopped one: only the files it had); it keeps looking for
 /// files that start to match.
-fn follow_glob(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: Option<String>, start: Option<String>, pat: String) {
+pub(crate) fn follow_glob(w: Ws, device: &str, what: Vec<Follow>, into: Option<u64>, name: Option<String>, start: Option<String>, pat: String) {
     let start = start.filter(|t| !t.trim().is_empty());
     let what = what.into_iter().map(|f| (f, start.clone())).collect();
     let Some(id) = super::follow_with(w, device, what, into, name, false) else { return };

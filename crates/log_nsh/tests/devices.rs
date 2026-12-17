@@ -232,9 +232,11 @@ fn devices_dock_and_device_tab() {
     app.type_text("id:dev-path", "/var/log/api/").unwrap();
     settle(&mut app, 300);
     app.press("id:dev-file-app.log").unwrap();
+    app.hold_keys("mod", true).unwrap();
     app.press("id:dev-file-worker.log").unwrap();
+    app.hold_keys("mod", false).unwrap();
     settle(&mut app, 150);
-    assert!(has(&app, "2 to read: app.log, worker.log"), "{:?}", texts(&app));
+    assert!(has(&app, "2 selected: app.log, worker.log"), "{:?}", texts(&app));
     assert_eq!(bounds(&app, "dev-drop-target"), list, "the list does not shrink once something is ticked");
     app.press("id:dev-follow").unwrap();
     until(&mut app, "log space", |a| has(a, "3 lines"));

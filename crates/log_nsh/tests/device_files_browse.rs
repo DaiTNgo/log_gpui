@@ -99,31 +99,31 @@ fn device_files_browse() {
     until(&mut app, "connected", |a| has(a, "Connected · 38 ms"));
     until(&mut app, "listed", |a| shows(a, "id:dev-file-app.log") && shows(a, "id:dev-file-worker.log"));
 
-    // ---- Sorting: by name first, folders first; Size sorts by size, twice the other way.
+    // ---- Sorting: by name first, folders first; Size starts largest first, twice the other way.
     let names = ["old/", "access.log", "app.log", "worker.log"];
     let o = order(&app, &names);
     assert!(o.windows(2).all(|w| w[0] < w[1]), "by name, the folder first: {o:?}");
     app.press("id:dev-sort-size").unwrap();
     settle(&mut app, 150);
-    let o = order(&app, &["old/", "app.log", "access.log", "worker.log"]);
-    assert!(o.windows(2).all(|w| w[0] < w[1]), "by size: {o:?}");
-    assert!(has(&app, "Size ↑"));
+    let o = order(&app, &["old/", "worker.log", "access.log", "app.log"]);
+    assert!(o.windows(2).all(|w| w[0] < w[1]), "Size starts largest first, the folder still first: {o:?}");
+    assert!(has(&app, "Size ↓"));
     app.press("id:dev-sort-size").unwrap();
     settle(&mut app, 150);
-    let o = order(&app, &["old/", "worker.log", "access.log", "app.log"]);
-    assert!(o.windows(2).all(|w| w[0] < w[1]), "by size, largest first, the folder still first: {o:?}");
+    let o = order(&app, &["old/", "app.log", "access.log", "worker.log"]);
+    assert!(o.windows(2).all(|w| w[0] < w[1]), "pressed again: smallest first: {o:?}");
     assert!(std::fs::read_to_string(root.join("cfg/files_view.tsv")).unwrap().contains("sort\tsize"), "kept");
     app.press("id:dev-sort-name").unwrap();
     settle(&mut app, 150);
 
-    // ---- The quick Filter narrows the list, ticks nothing, and says when nothing is left.
+    // ---- The quick Filter narrows the list, selects nothing, and says when nothing is left.
     app.press("id:dev-files-filter-toggle").unwrap();
     until(&mut app, "filter field", |a| shows(a, "id:dev-files-filter"));
     app.type_text("id:dev-files-filter", "WORKER").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:dev-file-worker.log") && shows(&app, "id:dev-file-worker.log.1"));
     assert!(!shows(&app, "id:dev-file-app.log") && !shows(&app, "id:dev-file-old"), "{:?}", texts(&app));
-    assert!(has(&app, "Tick files, or type a glob, to read them"), "nothing ticked");
+    assert!(has(&app, "Select files, or type a glob, to read them"), "nothing selected");
     app.clear("id:dev-files-filter").unwrap();
     app.type_text("id:dev-files-filter", "nope").unwrap();
     until(&mut app, "nothing left", |a| shows(a, "id:dev-files-filter-none"));
@@ -144,22 +144,58 @@ fn device_files_browse() {
     app.press_key("escape").unwrap();
     settle(&mut app, 100);
 
-    // ---- Shift-click ticks a range; a folder is ticked with its checkbox and is not read.
+    // ---- No checkboxes: a click selects only that row, a folder too (it does not open).
+    assert!(!shows(&app, "id:dev-tick-app.log"), "no checkbox");
+    app.press("id:dev-file-old").unwrap();
+    settle(&mut app, 400);
+    assert!(has(&app, "1 selected · 0 files to read"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:dev-file-app.log"), "a click on a folder does not open it");
+    app.press("id:dev-file-app.log").unwrap();
+    settle(&mut app, 400);
+    assert!(has(&app, "1 selected: app.log"), "the click replaced the selection: {:?}", texts(&app));
+
+    // ---- Shift-click selects a range; Cmd-click adds a folder, which is not read.
     app.press("id:dev-file-access.log").unwrap();
     app.hold_keys("shift", true).unwrap();
     app.press("id:dev-file-current.log").unwrap();
     app.hold_keys("shift", false).unwrap();
     settle(&mut app, 150);
-    assert!(has(&app, "3 to read: access.log, app.log, current.log"), "{:?}", texts(&app));
-    app.press("id:dev-tick-old").unwrap();
+    assert!(has(&app, "3 selected: access.log, app.log, current.log"), "{:?}", texts(&app));
+    assert!(has(&app, "Follow 3 files"), "the button counts: {:?}", texts(&app));
+    app.hold_keys("mod", true).unwrap();
+    app.press("id:dev-file-old").unwrap();
+    app.hold_keys("mod", false).unwrap();
     settle(&mut app, 150);
-    assert!(has(&app, "3 files to read · 1 folder (download, delete)"), "{:?}", texts(&app));
-    assert!(shows(&app, "id:dev-file-old"), "ticking a folder does not open it");
+    assert!(has(&app, "4 selected · 3 files to read"), "{:?}", texts(&app));
+    assert!(has(&app, "Follow 3 files"));
 
-    // ---- Keys, once the list was pressed: Escape unticks, Delete asks, F2 renames.
+    // ---- Right-click: inside the selection, the menu is for all of it; outside, that row alone.
+    app.right_click("id:dev-file-app.log").unwrap();
+    until(&mut app, "menu", |a| shows(a, "id:dev-row-menu"));
+    assert!(has(&app, "Follow 3 files") && has(&app, "4 selected · 3 files to read"), "kept: {:?}", texts(&app));
+    app.press_key("escape").unwrap();
+    settle(&mut app, 400);
+    app.press("id:dev-file-access.log").unwrap();
+    app.hold_keys("mod", true).unwrap();
+    app.press("id:dev-file-app.log").unwrap();
+    app.hold_keys("mod", false).unwrap();
+    settle(&mut app, 150);
+    app.right_click("id:dev-file-worker.log").unwrap();
+    until(&mut app, "menu", |a| shows(a, "id:dev-row-menu"));
+    assert!(has(&app, "1 selected: worker.log") && has(&app, "Follow in a Log Space"), "{:?}", texts(&app));
     app.press_key("escape").unwrap();
     settle(&mut app, 150);
-    assert!(has(&app, "Tick files, or type a glob, to read them"), "Escape unticks: {:?}", texts(&app));
+
+    // ---- Clear, and Escape, unselect.
+    app.press("id:dev-clear-selection").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "Select files, or type a glob, to read them"), "{:?}", texts(&app));
+
+    // ---- Keys, once the list was pressed: Escape unselects, Delete asks, F2 renames.
+    app.press("id:dev-file-access.log").unwrap();
+    app.press_key("escape").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "Select files, or type a glob, to read them"), "Escape unselects: {:?}", texts(&app));
     app.press("id:dev-file-app.log").unwrap();
     app.press_key("delete").unwrap();
     until(&mut app, "asks", |a| shows(a, "id:dev-delete-ask"));
@@ -171,10 +207,33 @@ fn device_files_browse() {
     until(&mut app, "rename field", |a| shows(a, "id:dev-rename-name"));
     app.press("id:dev-rename-cancel").unwrap();
     settle(&mut app, 100);
+    // ↓ moves the cursor and the selection; Shift+↓ grows it; Space takes the cursor's row out.
     app.press_key("down").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "1 selected: current.log"), "the selection follows the cursor: {:?}", texts(&app));
+    app.press_key("shift+down").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "2 selected: current.log, worker.log"), "{:?}", texts(&app));
     app.press_key("space").unwrap();
     settle(&mut app, 150);
-    assert!(has_part(&app, "current.log"), "Space ticks the row the cursor moved to: {:?}", texts(&app));
+    assert!(has(&app, "1 selected: current.log"), "Space takes the cursor's row out: {:?}", texts(&app));
+
+    // ---- A double click on a folder opens it; Enter on a folder selected alone too; ⌘↑ goes up.
+    app.press("id:dev-file-old").unwrap();
+    app.press("id:dev-file-old").unwrap();
+    until(&mut app, "in old/", |a| shows(a, "id:dev-file-x.log"));
+    settle(&mut app, 800);
+    app.press("id:dev-file-x.log").unwrap();
+    app.press_key("mod+up").unwrap();
+    until(&mut app, "back up", |a| shows(a, "id:dev-file-old"));
+    assert!(has(&app, "Select files, or type a glob, to read them"), "another folder: nothing selected: {:?}", texts(&app));
+    // Not taken with the press on x.log (same place) as a double click.
+    settle(&mut app, 800);
+    app.press("id:dev-file-old").unwrap();
+    app.press_key("enter").unwrap();
+    until(&mut app, "in old/ again", |a| shows(a, "id:dev-file-x.log"));
+    app.press_key("backspace").unwrap();
+    until(&mut app, "up again", |a| shows(a, "id:dev-file-app.log"));
 
     // ---- Keys typed in the Shell stay in the Shell.
     app.press("id:dev-file-worker.log").unwrap();
@@ -204,6 +263,11 @@ fn device_files_browse() {
     // ---- Home: the signed-in user's home folder.
     app.press("id:dev-home").unwrap();
     until(&mut app, "home", |a| shows(a, "id:dev-file-.profile"));
+
+    // ---- A double click on a file follows it, that file alone.
+    app.press("id:dev-file-.profile").unwrap();
+    app.press("id:dev-file-.profile").unwrap();
+    until(&mut app, "followed", |a| has(a, "Following .profile of prod-2 in a new Live Log Space “prod-2”"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

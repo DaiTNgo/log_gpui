@@ -96,11 +96,10 @@ struct FakeAdb {
     replaced: Mutex<Vec<LogcatSpec>>,
 }
 
-/// One Terminal shell a [`FakeRemote`] runs: its pid, and what a Stop
-/// (`pkill -INT -P <pid>`) or a kill (`kill -KILL <pid>`) tells it.
+/// One Terminal shell a [`FakeRemote`] runs: its pid, and whether it was
+/// killed (`kill -KILL <pid>`). A ⌃C comes on its input.
 struct FakePipe {
     pid: u32,
-    interrupt: Arc<AtomicBool>,
     kill: Arc<AtomicBool>,
 }
 
@@ -892,8 +891,8 @@ impl Remote for FakeRemote {
         let (otx, orx) = mpsc::unbounded_channel();
         let (itx, irx) = mpsc::unbounded_channel::<ShellIn>();
         let pid = 5000 + self.pipes_started.fetch_add(1, Ordering::SeqCst) as u32;
-        let (interrupt, kill) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-        self.pipes.lock().unwrap().push(FakePipe { pid, interrupt: interrupt.clone(), kill: kill.clone() });
+        let kill = Arc::new(AtomicBool::new(false));
+        self.pipes.lock().unwrap().push(FakePipe { pid, kill: kill.clone() });
         let login = self.login_shell.lock().unwrap().clone();
         super::fake_shell::spawn(
             super::fake_shell::Shared {
@@ -907,7 +906,6 @@ impl Remote for FakeRemote {
                 name: d.name.clone(),
                 home: format!("/home/{}", d.user),
                 pid,
-                interrupt,
                 kill,
             },
             otx,
@@ -954,15 +952,13 @@ impl Remote for FakeRemote {
             return Err("Network is unreachable".into());
         }
         let c = command.trim();
-        // A Stop of the Terminal's own shell, or its kill: told to that shell.
-        for (pre, kill) in [("pkill -INT -P ", false), ("kill -KILL ", true)] {
-            if let Some(rest) = c.strip_prefix(pre) {
-                let pid: u32 = rest.split_whitespace().next().and_then(|p| p.parse().ok()).unwrap_or(0);
-                if let Some(p) = self.pipes.lock().unwrap().iter().find(|p| p.pid == pid) {
-                    (if kill { &p.kill } else { &p.interrupt }).store(true, Ordering::SeqCst);
-                }
-                return Ok(Some(0));
+        // The kill of the Terminal's own shell (a Stop it ignored): told to that shell.
+        if let Some(rest) = c.strip_prefix("kill -KILL ") {
+            let pid: u32 = rest.split_whitespace().next().and_then(|p| p.parse().ok()).unwrap_or(0);
+            if let Some(p) = self.pipes.lock().unwrap().iter().find(|p| p.pid == pid) {
+                p.kill.store(true, Ordering::SeqCst);
             }
+            return Ok(Some(0));
         }
         self.ran.lock().unwrap().push(command.to_string());
         if let Some(file) = c.strip_prefix("tail -f ") {

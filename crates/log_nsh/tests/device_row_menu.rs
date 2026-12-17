@@ -110,13 +110,15 @@ fn device_row_menu() {
     assert!(has(&app, "Copied deploy@10.20.4.12:22"), "{:?}", texts(&app));
     assert!(!shows(&app, "id:tab-page-device-prod-2"));
 
-    // ---- Duplicate: same settings, "prod-2 copy", opened on its Settings, not connected.
+    // ---- Duplicate: the Add Device dialog filled from prod-2; "prod-2 copy" is saved only on Add, with no tab, not connected.
     app.right_click("id:dev-prod-2").unwrap();
     settle(&mut app, 100);
     app.choose_menu_item("Duplicate").unwrap();
-    until(&mut app, "the copy", |a| shows(a, "id:dev-prod-2 copy"));
-    assert!(shows(&app, "id:tab-page-device-prod-2 copy") && shows(&app, "id:dev-settings"), "{:?}", texts(&app));
-    assert!(has(&app, "prod-2 copy · Settings") && has(&app, "Not connected"), "{:?}", texts(&app));
+    until(&mut app, "the dialog", |a| shows(a, "id:add-dialog-add"));
+    assert!(!shows(&app, "id:dev-prod-2 copy") && !Store::load().devices().iter().any(|d| d.name == "prod-2 copy"), "nothing is saved before Add");
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "the copy", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-prod-2 copy"));
+    assert!(!shows(&app, "id:tab-page-device-prod-2 copy"), "{:?}", texts(&app));
     let all = Store::load();
     let devs = all.devices();
     let (orig, copy) = (devs.iter().find(|d| d.name == "prod-2").unwrap(), devs.iter().find(|d| d.name == "prod-2 copy").unwrap());
@@ -133,8 +135,10 @@ fn device_row_menu() {
     app.right_click("id:dev-prod-2").unwrap();
     settle(&mut app, 100);
     app.choose_menu_item("Duplicate").unwrap();
-    until(&mut app, "the second copy", |a| shows(a, "id:dev-prod-2 copy 2"));
-    assert!(shows(&app, "id:tab-page-device-prod-2 copy 2"));
+    until(&mut app, "the dialog", |a| shows(a, "id:add-dialog-add"));
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "the second copy", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-prod-2 copy 2"));
+    assert!(!shows(&app, "id:tab-page-device-prod-2 copy 2"));
 
     // A Serial Device copies too; its address is its port and speed.
     app.right_click("id:dev-board-01").unwrap();
@@ -145,7 +149,9 @@ fn device_row_menu() {
     app.right_click("id:dev-board-01").unwrap();
     settle(&mut app, 100);
     app.choose_menu_item("Duplicate").unwrap();
-    until(&mut app, "board copy", |a| shows(a, "id:dev-board-01 copy"));
+    until(&mut app, "the dialog", |a| shows(a, "id:add-dialog-add"));
+    app.press("id:add-dialog-add").unwrap();
+    until(&mut app, "board copy", |a| !shows(a, "id:add-dialog-add") && shows(a, "id:dev-board-01 copy"));
     let b = Store::load().devices().into_iter().find(|d| d.name == "board-01 copy").unwrap();
     assert_eq!((b.kind, b.serial_port.as_str(), b.tags.clone()), (Kind::Serial, "/dev/tty.usbserial-1410", vec!["lab".to_string()]));
 
@@ -164,7 +170,7 @@ fn device_row_menu() {
     settle(&mut app, 100);
     assert!(!shows(&app, "id:dev-ask-delete-nas") && shows(&app, "id:dev-nas"), "Esc cancels");
     ask(&mut app, "nas");
-    app.press("id:tab-page-device-prod-2 copy").unwrap();
+    app.press("id:dev-prod-2 copy").unwrap();
     settle(&mut app, 100);
     assert!(!shows(&app, "id:dev-ask-delete-nas") && shows(&app, "id:dev-nas"), "a press elsewhere cancels");
     ask(&mut app, "nas");

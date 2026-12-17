@@ -188,7 +188,7 @@ fn is_ssh(devs: Devs, name: &str) -> bool {
 /// The keys of the list, while the list was the last thing pressed
 /// (`super::list_key`): bound while Files shows.
 fn list_keys(w: Ws, name: &str) {
-    for key in ["up", "down", "shift+up", "shift+down", "space", "enter", "backspace", "delete", "mod+backspace", "f2", "mod+a", "escape", "mod+c", "mod+f"] {
+    for key in ["up", "down", "shift+up", "shift+down", "space", "enter", "mod+down", "mod+up", "backspace", "delete", "mod+backspace", "f2", "mod+a", "escape", "mod+c", "mod+f"] {
         let n = name.to_string();
         let opts = KeyOptions { when: When::NotEditing, repeat: matches!(key, "up" | "down" | "shift+up" | "shift+down"), ..KeyOptions::default() };
         on_key_with(key, opts, move |_| {
@@ -256,7 +256,7 @@ fn toolbar(w: Ws, name: &str, files: Memo<Rt>, new_folder: Signal<Option<String>
             }))
             .child(tool(
                 tic::DOWNLOAD,
-                if names.is_empty() { "Tick files or folders to download them".to_string() } else { format!("Download {} to the Download folder", names.join(", ")) },
+                if names.is_empty() { "Select files or folders to download them".to_string() } else { format!("Download {} to the Download folder", names.join(", ")) },
                 "dev-download",
                 !picks.is_empty(),
                 false,
@@ -266,7 +266,7 @@ fn toolbar(w: Ws, name: &str, files: Memo<Rt>, new_folder: Signal<Option<String>
             .child(tool(tic::NEW_FILE, "New file".to_string(), "dev-newfile", true, false, move || new_file.set(Some(String::new()))))
             .child(tool(
                 tic::DELETE,
-                if names.is_empty() { "Tick files or folders to delete them".to_string() } else { format!("Delete {} ticked — asks first", names.len()) },
+                if names.is_empty() { "Select files or folders to delete them".to_string() } else { format!("Delete {} selected — asks first", names.len()) },
                 "dev-delete",
                 !picks2.is_empty(),
                 false,
@@ -302,7 +302,7 @@ fn short(p: &str) -> String {
     if p.ends_with('/') { format!("{name}/") } else { name.to_string() }
 }
 
-/// The path: a folder lists it, a file ticks it, a glob picks what it matches. Up and Home before it.
+/// The path: a folder lists it, a file selects it, a glob picks what it matches. Up and Home before it.
 fn path_row(w: Ws, name: &str) -> View {
     let devs = w.dev;
     let n = name.to_string();
@@ -353,7 +353,7 @@ fn path_row(w: Ws, name: &str) -> View {
                         .font_family(MONO)
                         .text_size(px(font::SM))
                         .placeholder("/var/log/…")
-                        .label("Type a folder to go there, a file to tick it, or a glob such as /var/log/api/*.log")
+                        .label("Type a folder to go there, a file to select it, or a glob such as /var/log/api/*.log")
                         .value(path_sig)
                         .on_focus({
                             let n = n.clone();
@@ -407,7 +407,7 @@ fn path_row(w: Ws, name: &str) -> View {
             if device::is_glob(&path_sig.get()) {
                 line("A glob: every file of the folder it matches is picked.").test_id("dev-glob-hint")
             } else {
-                line("A folder lists it, a file ticks it, a glob picks what it matches.").test_id("dev-path-hint")
+                line("A folder lists it, a file selects it, a glob picks what it matches.").test_id("dev-path-hint")
             }
         }))
 }
@@ -643,7 +643,7 @@ fn perms_box(w: Ws, name: &str) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap(px(sp::MD))
-                .child(ui(label).w(px(52.0)).text_size(px(font::SM)).text_color(rgb(pal::FG2.get())))
+                .child(ui(label).w(px(PERM_WHO_W)).text_size(px(font::SM)).text_color(rgb(pal::FG2.get())))
                 .children([("Read", 4u32), ("Write", 2), ("Execute", 1)].into_iter().map(move |(what, bit)| {
                     let mask = bit << shift;
                     row_btn()
@@ -670,7 +670,7 @@ fn perms_box(w: Ws, name: &str) -> impl IntoElement {
                     .child(ui("Octal").text_size(px(font::SM)).text_color(rgb(pal::FG2.get())))
                     .child(
                         input()
-                            .w(px(64.0))
+                            .w(px(OCTAL_W))
                             .h(px(size::ROW_H))
                             .px(px(sp::SM))
                             .rounded(px(radius::MD))
@@ -765,21 +765,39 @@ fn selection(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
         let rt = files.get();
         let all = picked(&rt);
         let picks = super::picked_files(&rt);
-        let folders = all.len() - picks.len();
         let names: Vec<String> = picks.iter().map(|p| short(p)).collect();
+        let glob = device::is_glob(&rt.path);
         let what = if all.is_empty() {
-            "Tick files, or type a glob, to read them".to_string()
-        } else if device::is_glob(&rt.path) {
+            "Select files, or type a glob, to read them".to_string()
+        } else if glob {
             format!("{} in {} — {} now", &rt.path[rt.dir.len()..], rt.dir, plural(picks.len(), "file"))
-        } else if folders > 0 {
-            format!("{} to read · {} (download, delete)", plural(picks.len(), "file"), plural(folders, "folder"))
+        } else if picks.len() < all.len() {
+            format!("{} selected · {} to read", all.len(), plural(picks.len(), "file"))
         } else {
-            format!("{} to read: {}", names.len(), names.join(", "))
+            format!("{} selected: {}", names.len(), names.join(", "))
         };
         let live = rt.conn == Conn::On && !picks.is_empty();
-        let (a, b) = (n.clone(), n.clone());
+        let (a, b, c) = (n.clone(), n.clone(), n.clone());
         let picks_shown = !all.is_empty();
+        let follow = if picks.is_empty() { "Follow".to_string() } else { format!("Follow {}", plural(picks.len(), "file")) };
         let (p1, p2) = (picks.clone(), picks);
+        let mut head = view()
+            .flex_row()
+            .items_center()
+            .gap(px(sp::SM))
+            .child(ui(what).flex_1().min_w(px(0.0)).truncate().text_size(px(font::MONO)).text_color(rgb(if picks_shown { pal::FG.get() } else { pal::FAINT.get() })).test_id("dev-selection-text"));
+        // Clear: a stray click would lose a selection of many rows otherwise unseen.
+        if picks_shown && !glob {
+            head = head.child(
+                pressable()
+                    .px(px(sp::SM))
+                    .rounded(px(radius::MD))
+                    .label("Clear the selection")
+                    .test_id("dev-clear-selection")
+                    .on_press(move || super::clear_selection(w, &c))
+                    .child(ui("Clear").text_size(px(font::CAP)).text_color(rgb(pal::ACCENT.get()))),
+            );
+        }
         view()
             .flex_none()
             .gap(px(sp::SM))
@@ -789,7 +807,7 @@ fn selection(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
             .border_color(rgb(pal::LINE.get()))
             .bg(rgb(pal::BG.get()))
             .test_id("dev-selection")
-            .child(ui(what).truncate().text_size(px(font::MONO)).text_color(rgb(if picks_shown { pal::FG.get() } else { pal::FAINT.get() })).test_id("dev-selection-text"))
+            .child(head)
             .child(
                 view()
                     .flex_row()
@@ -801,7 +819,7 @@ fn selection(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
                             super::open_files(w, &a, p1.clone(), false)
                         }
                     }))
-                    .child(super::tab::button("Follow", "dev-follow", true, move || {
+                    .child(super::tab::button(follow, "dev-follow", true, move || {
                         if live {
                             super::open_files(w, &b, p2.clone(), true)
                         }
@@ -809,6 +827,17 @@ fn selection(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
             )
     })
 }
+
+/// Permissions…: the width of a row's name (Owner, Group, Others).
+const PERM_WHO_W: f32 = 52.0;
+/// Permissions…: the width of the octal field.
+const OCTAL_W: f32 = 64.0;
+/// The header's Columns menu.
+const COLS_MENU_W: f32 = 180.0;
+/// The left edge that marks the row cursor.
+const CURSOR_EDGE: f32 = 2.0;
+/// How far the link mark sits out of a symlink's icon.
+const LINK_NUDGE: f32 = 3.0;
 
 /// Width of the Permissions column: `drwxr-x---`.
 const PERM_COL_W: f32 = 70.0;
@@ -937,7 +966,7 @@ fn cols_menu(w: Ws) -> View {
             .child(ui(label).flex_1().text_color(rgb(pal::FG.get())))
     };
     view()
-        .w(px(180.0))
+        .w(px(COLS_MENU_W))
         .py(px(sp::XS))
         .rounded(px(radius::LG))
         .border_1()
@@ -999,7 +1028,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
     let key = if e.is_dir { format!("{full}/") } else { full.clone() };
     let on = picks.contains(&key);
     let dimmed = (glob && !e.is_dir && !on) || e.broken;
-    let archive = [".gz", ".zst", ".xz", ".bz2", ".zip", ".tar"].iter().any(|x| e.name.ends_with(x));
+    let archive = super::is_archive(&e.name);
     let size = if e.is_dir { String::new() } else { format_bytes(e.size) };
     let at = e.modified.and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0)).map(|t| t.with_timezone(&chrono::Local));
     let modified = at.map(|t| modified_label(t, chrono::Local::now())).unwrap_or_default();
@@ -1008,7 +1037,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
     let cursor = rt.cursor.as_deref() == Some(key.as_str());
     let (n1, n2, n3) = (name.to_string(), name.to_string(), name.to_string());
     let (k1, k2) = (key.clone(), key.clone());
-    let f2 = full.clone();
+    let (f2, f3) = (full.clone(), full.clone());
     let mut dots = view()
         .w(px(size::BTN_SM))
         .h(px(size::BTN_XS))
@@ -1021,9 +1050,9 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
     let label = match (&e.link, e.broken) {
         (Some(t), true) => format!("Broken link → {t}"),
         (Some(t), false) => format!("→ {t}"),
-        _ if e.is_dir => format!("Open {full}"),
-        _ if archive => "Archive: opens as a copy".to_string(),
-        _ => "Tick to read it".to_string(),
+        _ if e.is_dir => format!("{full}/ · double-click opens it"),
+        _ if archive => format!("{full} · archive: double-click opens a copy"),
+        _ => format!("{full} · double-click follows it"),
     };
     let mut row = row_btn()
         .h(px(size::ROW_H))
@@ -1032,25 +1061,19 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
         .pr(px(sp::SM))
         .focusable(false)
         .bg(rgb(if on { pal::ACCENT_WASH.get() } else { pal::DOCK.get() }))
-        .border_l(px(2.0))
+        .border_l(px(CURSOR_EDGE))
         .border_color(rgb(if cursor { pal::ACCENT.get() } else if on { pal::ACCENT_WASH.get() } else { pal::DOCK.get() }))
         .opacity(if dimmed { alpha::DIM } else { 1.0 })
         .label(label)
         .test_id(&format!("dev-file-{}", e.name))
-        .on_press(move |p: &PressEvent| super::row_pressed(w, &n1, &k1, p.modifiers))
-        .child(
-            view()
-                .focusable(false)
-                .test_id(&format!("dev-tick-{}", e.name))
-                .on_press(move || super::tick_pressed(w, &n3, &k2))
-                .child(checkbox(on, size::ICON, pal::ACCENT.get(), ic::CHECK)),
-        )
+        .on_press(move |p: &PressEvent| super::row_pressed(w, &n1, &k1, p))
+        .on_context_menu(move |_: &ContextMenuEvent| super::row_context(w, &n3, &k2, &f3))
         .child(
             view()
                 .relative()
                 .child(icon(if e.is_dir { ic::FOLDER } else { ic::FILE }, size::ICON).text_color(rgb(if e.is_dir { pal::MUTED.get() } else { pal::FG2.get() })))
                 .child(if e.link.is_some() {
-                    icon(tic::LINK, size::ICON_SM).absolute().right(px(-3.0)).bottom(px(-3.0)).text_color(rgb(pal::ACCENT.get())).test_id(&format!("dev-link-{}", e.name))
+                    icon(tic::LINK, size::ICON_SM).absolute().right(px(-LINK_NUDGE)).bottom(px(-LINK_NUDGE)).text_color(rgb(pal::ACCENT.get())).test_id(&format!("dev-link-{}", e.name))
                 } else {
                     icon(tic::LINK, 0.0)
                 }),
@@ -1086,7 +1109,16 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
                 .hover_bg()
                 .label(format!("More for {}", e.name))
                 .test_id(&format!("dev-more-{}", e.name))
-                .on_press(move || devs.update(&n2, |rt| rt.menu = if rt.menu.as_deref() == Some(f2.as_str()) { None } else { Some(f2.clone()) }))
+                .on_press({
+                    let k = key.clone();
+                    move || {
+                        if devs.rt_with(&n2, |rt| rt.menu.as_deref() == Some(f2.as_str())) {
+                            devs.update(&n2, |rt| rt.menu = None);
+                        } else {
+                            super::row_context(w, &n2, &k, &f2);
+                        }
+                    }
+                })
                 .child(ui("⋯").text_color(rgb(pal::MUTED.get()))),
         );
     if menu_open {
@@ -1160,7 +1192,7 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
     let sep = || view().h(px(1.0)).mx(px(sp::SM)).my(px(sp::TINY)).bg(rgb(pal::LINE_SOFT.get()));
     let n = name.to_string();
     let ssh = is_ssh(devs, name);
-    // What Download, Delete and Permissions act on: the ticked rows when this one is ticked, else this one.
+    // What the menu acts on: the selection when this row is in it, else this row.
     let key = if is_dir { format!("{full}/") } else { full.to_string() };
     let ticks = devs.rt_with(name, picked);
     let targets: Vec<String> = if ticks.contains(&key) { ticks } else { vec![key.clone()] };
@@ -1189,10 +1221,18 @@ fn row_menu(w: Ws, name: &str, full: &str, is_dir: bool, archive: bool) -> View 
             })))
             .child(item("Rename…", "F2", false, true, "dev-m-rename", Box::new(move || devs.update(&e, |rt| rt.rename = Some(fe.clone())))));
     } else {
-        let (fa, fb, fd, fe) = (f.clone(), f.clone(), f.clone(), f.clone());
+        let (fd, fe) = (f.clone(), f.clone());
+        // Follow and Open a copy read the files of the targets (an archive is not followed).
+        let files: Vec<String> = targets.iter().filter(|p| !p.ends_with('/')).cloned().collect();
+        let live: Vec<String> = files.iter().filter(|p| !super::is_archive(p)).cloned().collect();
+        let (follow, copy) = if files.len() > 1 {
+            (format!("Follow {}", plural(live.len(), "file")), format!("Open {} as copies", files.len()))
+        } else {
+            ("Follow in a Log Space".to_string(), "Open a copy".to_string())
+        };
         m = m
-            .child(item("Follow in a Log Space", if archive { "archive" } else { "" }, false, !archive, "dev-m-follow", Box::new(move || super::open_files(w, &a, vec![fa.clone()], true))))
-            .child(item("Open a copy", "", false, true, "dev-m-copy", Box::new(move || super::open_files(w, &b, vec![fb.clone()], false))))
+            .child(item(&follow, if archive && files.len() == 1 { "archive" } else { "" }, false, !live.is_empty(), "dev-m-follow", Box::new(move || super::open_files(w, &a, live.clone(), true))))
+            .child(item(&copy, "", false, true, "dev-m-copy", Box::new(move || super::open_files(w, &b, files.clone(), false))))
             .child(sep())
             .child(item("Download", "", false, true, "dev-m-download", Box::new(move || super::download(w, &g, t_dl.clone()))))
             .child(item("Download to…", "", false, true, "dev-m-download-to", Box::new(move || super::download_to(w, &h, t_dlto.clone()))))

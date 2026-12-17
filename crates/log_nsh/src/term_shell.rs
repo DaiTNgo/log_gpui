@@ -4,30 +4,34 @@
 //! command to the next, as in a shell the user keeps open.
 //!
 //! The shell is the user's login shell, started interactive (so its rc file
-//! runs, as over `ssh`) with no terminal, through [`Remote::pipe`]: stdout and
-//! stderr stay apart and nothing is echoed. A small protocol tells one
-//! command from the next ([`init_block`], [`run_line`], [`Reader`]): each
-//! command runs through `eval` in a function of the shell with its input
-//! closed, then the shell prints an end mark with the exit status, its
-//! folder and `$HOME` on stdout, and another mark on stderr. Every mark
-//! starts with `\x1e` and a nonce made once per run of the app, so what a
-//! command prints cannot pass for one.
+//! runs, as over `ssh`) on a pseudo-terminal of its own, as the Device Shell
+//! runs ([`Remote::pipe`]): what a command starts sees a terminal (colors,
+//! `sudo` asking for a password, `read`), and ⌃C is a real ⌃C. What it
+//! prints (stdout, stderr, the terminal's echo, the prompt) comes as one
+//! stream. A small protocol tells one command from the next ([`init_block`],
+//! [`run_line`], [`Reader`]): each command runs through `eval` in a function
+//! of the shell, which then prints an end mark with the exit status, its
+//! folder and `$HOME`; the shell's prompt is a mark too, printed whenever it
+//! waits for a line again. Every mark starts with `\x1e` and a nonce made
+//! once per run of the app, so what a command prints cannot pass for one.
 //!
 //! - It starts with the first `!` line on that Device in that Log Space,
 //!   and ends when the Log Space is closed or goes Dormant
 //!   ([`close_space`]), or when the app quits. Nothing of it is written to a
 //!   file, on this computer or on the Device (its history file is unset).
 //! - What the rc file prints while it starts is dropped.
+//! - While a command runs, a line typed in the Terminal is sent to it as its
+//!   input ([`input`]); the terminal on the Device echoes it, unless the
+//!   program turned echo off (a password).
 //! - A shell that died (the connection dropped, `exit`, a kill) is started
 //!   again by the next `!` line, in the folder the old one was in, and the
 //!   console says the rest was lost.
-//! - Stop: the shell's child processes are interrupted; a command that has
-//!   not ended 2 s later (a loop run by the shell itself) gets the shell
-//!   killed, to be started again.
+//! - Stop sends ⌃C; a command whose shell is not back 2 s later (a program
+//!   that ignores ⌃C) gets the shell killed, to be started again.
 //! - A login shell that is not POSIX (fish, csh), one that does not start
-//!   within 10 s, or a Device that refuses another session: the line runs
-//!   on its own, as a Terminal Command's step does (`engine::shell`), and
-//!   the console says why.
+//!   within 10 s, a Device that refuses another session, or a line too long
+//!   for a terminal's line: the line runs on its own, as a Terminal
+//!   Command's step does (`engine::shell`), and the console says why.
 //!
 //! Terminal Commands never run here: a script written once for every Device
 //! (rule 52) must not depend on what a user typed before.
@@ -81,26 +85,30 @@ pub(crate) fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// What the shell is sent once it started: no job control, no history file,
-/// no prompt; the functions a command (`__lns_<n>`) and a Tab (`__lnsc_<n>`)
-/// run through; the folder to go back to when it is started again; then the
-/// mark that says it is ready, with its pid (for Stop).
+/// What the shell is sent once it started, a line at a time (each shorter
+/// than a terminal's line, 1024 bytes on some systems): no job control, no
+/// line editing, no history file, pagers that do not wait for a key; the
+/// functions a command (`__lns_<n>`), the end of a command a ⌃C cut short
+/// (`__lnse_<n>`) and a Tab (`__lnsc_<n>`) run through; the folder to go back
+/// to when it is started again; the mark that says it is ready, with its pid
+/// (for a Stop that must kill it); last, the prompt as a mark.
 ///
 /// A command runs in `__lnsb_<n>` so that a `return` it holds only leaves
 /// that, and the end mark is still printed. What only zsh can parse is in
-/// an `eval`: dash reads the whole block first.
+/// an `eval`: dash reads a whole line first.
 pub(crate) fn init_block(n: &str, cwd: Option<&str>) -> String {
     let mut s = String::new();
-    s.push_str("set +m 2>/dev/null; unset HISTFILE; HISTSIZE=0; SAVEHIST=0\n");
-    s.push_str("PS1=; PS2=; PS4=; PROMPT_COMMAND=; RPROMPT=\n");
-    s.push_str("if [ -n \"$ZSH_VERSION\" ]; then eval 'precmd_functions=(); preexec_functions=()'; unsetopt zle prompt_sp prompt_cr 2>/dev/null; PROMPT_EOL_MARK=; fi\n");
-    let end = format!("printf '\\n\\036LNS{n}E %s %s\\t%s\\n' \"$__lns_s\" \"$PWD\" \"$HOME\"; printf '\\036LNS{n}X\\n' >&2");
+    s.push_str("set +m 2>/dev/null; set +o emacs +o vi 2>/dev/null; unset HISTFILE; HISTSIZE=0; SAVEHIST=0; PS2=; PS4=; PROMPT_COMMAND=; RPROMPT=\n");
+    s.push_str("if [ -n \"$ZSH_VERSION\" ]; then eval 'precmd_functions=(); preexec_functions=()'; unsetopt zle prompt_sp prompt_cr prompt_subst 2>/dev/null; PROMPT_EOL_MARK=; fi\n");
+    s.push_str("export PAGER=cat GIT_PAGER=cat SYSTEMD_PAGER=cat MANPAGER=cat\n");
+    let end = format!("printf '\\n\\036LNS{n}E %s %s\\t%s\\n' \"$__lns_s\" \"$PWD\" \"$HOME\"");
     s.push_str(&format!("__lnsb_{n}() {{ eval \"$1\"; }}\n"));
-    s.push_str(&format!("__lns_{n}() {{ __lnsb_{n} \"$1\" </dev/null; __lns_s=$?; {end}; return $__lns_s; }}\n"));
+    s.push_str(&format!("__lns_{n}() {{ __lnsb_{n} \"$1\"; __lns_s=$?; {end}; return $__lns_s; }}\n"));
+    s.push_str(&format!("__lnse_{n}() {{ __lns_s=$?; {end}; return $__lns_s; }}\n"));
     // Tab: names of commands (zsh's tables, bash's compgen, else $PATH)…
     s.push_str(&format!(
-        "if [ -n \"$ZSH_VERSION\" ]; then eval '__lnscc_{n}() {{ for __c in ${{(k)commands}} ${{(k)aliases}} ${{(k)functions}} ${{(k)builtins}}; do case \"$__c\" in \"$1\"*) print -r -- \"$__c\";; esac; done; }}'\n\
-         elif [ -n \"$BASH_VERSION\" ]; then __lnscc_{n}() {{ compgen -c -- \"$1\"; }}\n\
+        "if [ -n \"$ZSH_VERSION\" ]; then eval '__lnscc_{n}() {{ for __c in ${{(k)commands}} ${{(k)aliases}} ${{(k)functions}} ${{(k)builtins}}; do case \"$__c\" in \"$1\"*) print -r -- \"$__c\";; esac; done; }}'; \
+         elif [ -n \"$BASH_VERSION\" ]; then __lnscc_{n}() {{ compgen -c -- \"$1\"; }}; \
          else __lnscc_{n}() {{ (IFS=:; for __d in $PATH; do for __c in \"$__d/$1\"*; do [ -x \"$__c\" ] && printf '%s\\n' \"${{__c##*/}}\"; done; done); }}; fi\n"
     ));
     // …and of files: what `<word>*` matches, folders with a `/`.
@@ -108,19 +116,37 @@ pub(crate) fn init_block(n: &str, cwd: Option<&str>) -> String {
         "__lnscp_{n}() {{ [ -n \"$ZSH_VERSION\" ] && setopt localoptions nullglob; __w=$1; case \"$__w\" in '~/'*) __w=\"$HOME/${{__w#??}}\";; esac; \
          for __f in \"$__w\"*; do if [ -d \"$__f\" ]; then printf '%s/\\n' \"$__f\"; elif [ -e \"$__f\" ] || [ -L \"$__f\" ]; then printf '%s\\n' \"$__f\"; fi; done; }}\n"
     ));
+    // A Tab leaves `$?` as it was.
     s.push_str(&format!(
-        "__lnsc_{n}() {{ if [ \"$1\" = c ]; then __lnscc_{n} \"$2\" </dev/null | sort -u | head -n {MOST}; else __lnscp_{n} \"$2\" </dev/null | head -n {MOST}; fi; __lns_s=0; {end}; }}\n"
+        "__lnsc_{n}() {{ __lns_k=$?; if [ \"$1\" = c ]; then __lnscc_{n} \"$2\" </dev/null | sort -u | head -n {MOST}; else __lnscp_{n} \"$2\" </dev/null | head -n {MOST}; fi; __lns_s=0; {end}; return $__lns_k; }}\n"
     ));
     if let Some(dir) = cwd {
         s.push_str(&format!("cd -- {} 2>/dev/null || printf '\\036LNS{n}G\\n'\n", quote(dir)));
     }
-    s.push_str(&format!("printf '\\036LNS{n}R %s\\n' \"$$\"; printf '\\036LNS{n}X\\n' >&2\n"));
+    // The prompt: a line of its own, written with no `\` or `$` or `%` in it
+    // (bash, zsh and dash all print it as it is).
+    s.push_str(&format!("printf '\\036LNS{n}R %s\\n' \"$$\"; __lnsn=$(printf '\\nx'); PS1=\"${{__lnsn%x}}$(printf '\\036')LNS{n}P${{__lnsn%x}}\"\n"));
     s
 }
 
-/// The line that runs `cmd` in the shell.
+/// The line that runs `cmd` in the shell: several lines when `cmd` has
+/// them (in its quotes the shell reads on to the closing one).
 pub(crate) fn run_line(n: &str, cmd: &str) -> String {
     format!("__lns_{n} {}\n", quote(cmd))
+}
+
+/// The longest line the shell is sent: a terminal takes 4095 bytes on a line
+/// (Linux); a command with a longer one runs on its own.
+pub(crate) const LONGEST: usize = 4000;
+
+/// `text` has a line too long for a terminal's line.
+fn too_long(text: &str) -> bool {
+    text.split('\n').any(|l| l.len() > LONGEST)
+}
+
+/// The line that asks the shell where a command a ⌃C cut short left it.
+fn end_line(n: &str) -> String {
+    format!("__lnse_{n}\n")
 }
 
 /// The line that asks the shell what `word` completes to: names of
@@ -143,19 +169,7 @@ pub(crate) fn complete_alone(command: bool, word: &str, cwd: Option<&str>) -> St
     }
 }
 
-/// What Stop sends the Device: interrupt the shell's child processes.
-fn stop_command(pid: u32) -> String {
-    format!("pkill -INT -P {pid} 2>/dev/null || ps -A -o pid= -o ppid= | awk -v p={pid} '$2==p {{print $1}}' | xargs kill -INT 2>/dev/null")
-}
-
 // ----- reading what the shell prints ------------------------------------------------
-
-/// A line of a command's output.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Got {
-    Out(String),
-    Err(String),
-}
 
 /// How a command ended: its status, and the shell's folder and `$HOME` then.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,23 +179,28 @@ pub(crate) struct End {
     pub home: String,
 }
 
-/// Reads what the shell prints, a line at a time, telling the command's
+/// Reads what the shell prints, a line at a time, telling a command's
 /// output from the marks. While it starts, every line but the marks is
-/// dropped (the rc file's); then, for each command, the lines until its end
-/// mark. The `\n` the end mark starts with is the protocol's: an empty line
-/// right before the mark is not the command's.
+/// dropped (the rc file's, the echo of the start block); then, for a line
+/// sent, the terminal's echo of it is dropped, and the lines until the
+/// prompt mark are its output, the end mark among them. The `\n` the end
+/// mark starts with is the protocol's: an empty line right before a mark is
+/// not the command's. A line ending in `\r\n` loses its `\r`; one with a
+/// `\r` inside (a progress bar) keeps what is after the last.
 pub(crate) struct Reader {
     e: String,
-    x: String,
     r: String,
     g: String,
-    out: Vec<u8>,
-    err: Vec<u8>,
-    /// An empty stdout line held back: it may be the one before the end mark.
+    p: String,
+    buf: Vec<u8>,
+    /// The lines sent, whose echo comes first, in order.
+    sent: std::collections::VecDeque<String>,
+    /// An empty line held back: it may be the one before a mark.
     held: bool,
     starting: bool,
     pub end: Option<End>,
-    pub x_seen: bool,
+    /// The prompt came: the shell waits for a line again.
+    pub prompt: bool,
     pub ready: Option<u32>,
     /// The folder to go back to was gone when it started again.
     pub gone: bool,
@@ -190,33 +209,57 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    pub(crate) fn new(n: &str, starting: bool) -> Self {
+    /// A reader of the shell's start (`sent: None`), or of the line `sent`.
+    pub(crate) fn new(n: &str, sent: Option<&str>) -> Self {
         let m = |k: &str| format!("\u{1e}LNS{n}{k}");
-        Reader { e: m("E "), x: m("X"), r: m("R "), g: m("G"), out: Vec::new(), err: Vec::new(), held: false, starting, end: None, x_seen: false, ready: None, gone: false, unsupported: None }
+        Reader {
+            e: m("E "),
+            r: m("R "),
+            g: m("G"),
+            p: m("P"),
+            buf: Vec::new(),
+            sent: sent.map(|l| l.trim_end_matches('\n').split('\n').map(str::to_string).collect()).unwrap_or_default(),
+            held: false,
+            starting: sent.is_none(),
+            end: None,
+            prompt: false,
+            ready: None,
+            gone: false,
+            unsupported: None,
+        }
     }
 
-    /// Both marks came: the shell is ready, or the command ended.
+    /// The shell is ready, or the line sent is done (the prompt came; a
+    /// command a ⌃C cut short has no end mark).
     pub(crate) fn done(&self) -> bool {
-        self.x_seen && if self.starting { self.ready.is_some() } else { self.end.is_some() }
+        self.prompt && (!self.starting || self.ready.is_some())
     }
 
-    pub(crate) fn stdout(&mut self, b: &[u8]) -> Vec<Got> {
-        self.out.extend_from_slice(b);
+    /// The lines of a command's output in `b` (none while it starts).
+    pub(crate) fn feed(&mut self, b: &[u8]) -> Vec<String> {
+        self.buf.extend_from_slice(b);
         let mut got = Vec::new();
-        while let Some(i) = self.out.iter().position(|&c| c == b'\n') {
-            let raw: Vec<u8> = self.out.drain(..=i).collect();
-            let line = String::from_utf8_lossy(&raw[..i]).trim_end_matches('\r').to_string();
-            self.out_line(line, &mut got);
+        while let Some(i) = self.buf.iter().position(|&c| c == b'\n') {
+            let raw: Vec<u8> = self.buf.drain(..=i).collect();
+            let text = String::from_utf8_lossy(&raw[..i]);
+            let text = text.trim_end_matches('\r');
+            let line = text.rsplit('\r').next().unwrap_or("").to_string();
+            self.line(line, &mut got);
         }
         got
     }
 
-    fn out_line(&mut self, line: String, got: &mut Vec<Got>) {
+    fn line(&mut self, line: String, got: &mut Vec<String>) {
+        if self.prompt {
+            return;
+        }
         if self.starting {
             if let Some(p) = line.strip_prefix(&self.r) {
                 self.ready = p.trim().parse().ok();
             } else if line.starts_with(&self.g) {
                 self.gone = true;
+            } else if line.starts_with(&self.p) {
+                self.prompt = self.ready.is_some();
             } else if let Some(name) = line.strip_prefix("LNS-UNSUPPORTED ") {
                 self.unsupported = Some(name.trim().to_string());
             } else {
@@ -224,63 +267,41 @@ impl Reader {
             }
             return;
         }
-        if self.end.is_some() {
-            return;
+        // The terminal's echo of the lines sent comes first, when it echoes.
+        if let Some(sent) = self.sent.pop_front() {
+            if line == sent {
+                return;
+            }
+            self.sent.clear();
         }
-        if let Some(rest) = line.strip_prefix(&self.e) {
+        if line.starts_with(&self.p) {
+            self.held = false;
+            self.prompt = true;
+        } else if self.end.is_some() {
+        } else if let Some(rest) = line.strip_prefix(&self.e) {
             self.held = false;
             let (code, rest) = rest.split_once(' ').unwrap_or((rest, ""));
             let (dir, home) = rest.split_once('\t').unwrap_or((rest, ""));
             self.end = Some(End { code: code.trim().parse().unwrap_or(-1), dir: dir.to_string(), home: home.to_string() });
         } else if line.is_empty() {
             if self.held {
-                got.push(Got::Out(String::new()));
+                got.push(String::new());
             }
             self.held = true;
         } else {
             if std::mem::take(&mut self.held) {
-                got.push(Got::Out(String::new()));
+                got.push(String::new());
             }
-            got.push(Got::Out(line));
+            got.push(line);
         }
-    }
-
-    pub(crate) fn stderr(&mut self, b: &[u8]) -> Vec<Got> {
-        self.err.extend_from_slice(b);
-        let mut got = Vec::new();
-        while let Some(i) = self.err.iter().position(|&c| c == b'\n') {
-            let raw: Vec<u8> = self.err.drain(..=i).collect();
-            let line = String::from_utf8_lossy(&raw[..i]).trim_end_matches('\r').to_string();
-            // A command's stderr with no `\n` at its end runs into the mark.
-            let (text, mark) = match line.find(&self.x) {
-                Some(at) => (&line[..at], true),
-                None => (line.as_str(), false),
-            };
-            if !self.starting && !self.x_seen && !(mark && text.is_empty()) {
-                got.push(Got::Err(text.to_string()));
-            } else if self.starting && !text.is_empty() {
-                log::debug!("term shell start: {text}");
-            }
-            if mark {
-                self.x_seen = true;
-            }
-        }
-        got
     }
 
     /// The shell died: what it printed without a `\n` at its end.
-    pub(crate) fn rest(&mut self) -> Vec<Got> {
-        let mut got = Vec::new();
-        if self.starting || self.end.is_some() {
-            return got;
+    pub(crate) fn rest(&mut self) -> Vec<String> {
+        if self.starting || self.end.is_some() || self.prompt || self.buf.is_empty() {
+            return Vec::new();
         }
-        if !self.out.is_empty() {
-            got.push(Got::Out(String::from_utf8_lossy(&std::mem::take(&mut self.out)).into_owned()));
-        }
-        if !self.err.is_empty() && !self.x_seen {
-            got.push(Got::Err(String::from_utf8_lossy(&std::mem::take(&mut self.err)).into_owned()));
-        }
-        got
+        vec![String::from_utf8_lossy(&std::mem::take(&mut self.buf)).into_owned()]
     }
 }
 
@@ -296,6 +317,12 @@ struct Live {
     pid: u32,
 }
 
+impl Live {
+    fn send(&self, line: &str) {
+        let _ = self.input.send(ShellIn::Data(line.as_bytes().to_vec()));
+    }
+}
+
 /// The Terminal's shell of a Log Space on a Device.
 #[derive(Default)]
 struct Slot {
@@ -305,6 +332,8 @@ struct Slot {
     started: bool,
     /// A command, a Stop or a Tab has the shell.
     busy: bool,
+    /// A command runs in it: where a line typed for it goes.
+    feeding: Option<mpsc::UnboundedSender<ShellIn>>,
     /// The folder and `$HOME` it was in last.
     cwd: Option<(String, String)>,
 }
@@ -326,6 +355,7 @@ fn died(key: &Key) {
         s.shell = None;
         s.started = true;
         s.busy = false;
+        s.feeding = None;
     });
 }
 
@@ -333,6 +363,7 @@ fn put_back(key: &Key, live: Live, end: Option<&End>) {
     with_slot(key, |s| {
         s.shell = Some(live);
         s.busy = false;
+        s.feeding = None;
         if let Some(e) = end {
             s.cwd = Some((e.dir.clone(), e.home.clone()));
         }
@@ -363,12 +394,14 @@ fn exec_alone(d: &Device, cmd: String) {
     });
 }
 
-/// The next thing the shell prints; `Some(None)` once it ended, `None`
+/// The next bytes the shell prints; `Some(None)` once it ended, `None`
 /// when nothing came for `wait`.
-async fn next(output: &mut mpsc::UnboundedReceiver<ExecOut>, wait: Duration) -> Option<Option<ExecOut>> {
+async fn next(output: &mut mpsc::UnboundedReceiver<ExecOut>, wait: Duration) -> Option<Option<Vec<u8>>> {
     tokio::select! {
         biased;
-        ev = output.recv() => Some(ev),
+        ev = output.recv() => Some(ev.map(|o| match o {
+            ExecOut::Stdout(b) | ExecOut::Stderr(b) => b,
+        })),
         _ = timer(wait) => None,
     }
 }
@@ -402,7 +435,7 @@ async fn start(sink: &Rc<dyn Sink>, key: &Key, d: &Device) -> Option<Live> {
     };
     let n = nonce();
     let _ = pipe.input.send(ShellIn::Data(init_block(n, cwd.as_ref().map(|c| c.0.as_str())).into_bytes()));
-    let mut rd = Reader::new(n, true);
+    let mut rd = Reader::new(n, None);
     let mut output = pipe.output;
     let until = Instant::now() + START_WAIT;
     let t = Instant::now();
@@ -414,8 +447,7 @@ async fn start(sink: &Rc<dyn Sink>, key: &Key, d: &Device) -> Option<Live> {
             return None;
         }
         match next(&mut output, TICK).await {
-            Some(Some(ExecOut::Stdout(b))) => drop(rd.stdout(&b)),
-            Some(Some(ExecOut::Stderr(b))) => drop(rd.stderr(&b)),
+            Some(Some(b)) => drop(rd.feed(&b)),
             Some(None) => {
                 if let Some(name) = rd.unsupported.take() {
                     log::info!("terminal shell: {name} on {} is not supported; each line runs on its own", d.name);
@@ -456,6 +488,12 @@ pub(crate) async fn run(sink: Rc<dyn Sink>, space: u64, d: Device, cmd: String) 
     if UNSUPPORTED.with(|u| u.borrow().contains_key(&d.name)) {
         return engine::shell(sink, d, cmd).await;
     }
+    let n = nonce();
+    let line = run_line(n, &cmd);
+    if too_long(&line) {
+        sink.say(Kind::Note, format!("This command is too long for a line of the shell on {}; it ran on its own", d.name));
+        return engine::shell(sink, d, cmd).await;
+    }
     let key: Key = (space, d.name.clone());
     wait_free(&key).await;
     if !sink.live() {
@@ -470,32 +508,31 @@ pub(crate) async fn run(sink: Rc<dyn Sink>, space: u64, d: Device, cmd: String) 
         with_slot(&key, |s| s.busy = false);
         return engine::shell(sink, d, cmd).await;
     };
-    let n = nonce();
-    let mut rd = Reader::new(n, false);
-    let _ = live.input.send(ShellIn::Data(run_line(n, &cmd).into_bytes()));
+    let mut rd = Reader::new(n, Some(&line));
+    live.send(&line);
+    with_slot(&key, |s| s.feeding = Some(live.input.clone()));
+    sink.feeding(true);
     let t = Instant::now();
-    let mut carry = [crate::ansi::Carry::default(), crate::ansi::Carry::default()];
-    let say = |got: Vec<Got>, carry: &mut [crate::ansi::Carry; 2]| {
-        for g in got {
-            match g {
-                Got::Out(l) => sink.say(Kind::Out, carry[0].carry(&l)),
-                Got::Err(l) => sink.say(Kind::Err, carry[1].carry(&l)),
-            }
+    let mut carry = crate::ansi::Carry::default();
+    let say = |got: Vec<String>, carry: &mut crate::ansi::Carry| {
+        for l in got {
+            sink.say(Kind::Out, carry.carry(&l));
         }
     };
     loop {
         let ev = next(&mut live.output, TICK).await;
         if !sink.live() {
             log::info!("terminal shell command on {}: stopped after {:.2?}", d.name, t.elapsed());
+            sink.feeding(false);
             stop(&sink, &d, live, rd, &key).await;
             return false;
         }
         match ev {
-            Some(Some(ExecOut::Stdout(b))) => say(rd.stdout(&b), &mut carry),
-            Some(Some(ExecOut::Stderr(b))) => say(rd.stderr(&b), &mut carry),
+            Some(Some(b)) => say(rd.feed(&b), &mut carry),
             Some(None) => {
                 say(rd.rest(), &mut carry);
                 died(&key);
+                sink.feeding(false);
                 // The command's text is not logged: it may hold a secret.
                 log::warn!("run terminal shell command failed: the shell ended (Device {}) after {:.2?}", d.name, t.elapsed());
                 sink.say(Kind::Err, "ended without an exit status".into());
@@ -504,7 +541,11 @@ pub(crate) async fn run(sink: Rc<dyn Sink>, space: u64, d: Device, cmd: String) 
             None => {}
         }
         if rd.done() {
-            let end = rd.end.clone().expect("done means ended");
+            sink.feeding(false);
+            // Cut short with no end mark (a ⌃C typed for it): ask where it is.
+            let Some(end) = rd.end.clone() else {
+                return ask_end(live, &key, &d, &sink).await == Some(0);
+            };
             put_back(&key, live, Some(&end));
             sink.cwd(&d.name, &end.dir, &end.home);
             log::info!("terminal shell command on {}: exit {} in {:.2?}", d.name, end.code, t.elapsed());
@@ -518,31 +559,74 @@ pub(crate) async fn run(sink: Rc<dyn Sink>, space: u64, d: Device, cmd: String) 
     }
 }
 
-/// A Stop: the shell's child processes are interrupted; when the command
-/// has not ended [`STOP_WAIT`] later, the shell is killed.
-async fn stop(sink: &Rc<dyn Sink>, d: &Device, mut live: Live, mut rd: Reader, key: &Key) {
-    let pid = live.pid;
-    exec_alone(d, stop_command(pid));
+/// A command ended with no end mark (a ⌃C cut it and the function it ran
+/// in short): asks the shell for its status and folder. Its exit status,
+/// `None` when the shell is gone.
+async fn ask_end(mut live: Live, key: &Key, d: &Device, sink: &Rc<dyn Sink>) -> Option<i32> {
+    let n = nonce();
+    let line = end_line(n);
+    let mut rd = Reader::new(n, Some(&line));
+    live.send(&line);
     let until = Instant::now() + STOP_WAIT;
     while Instant::now() < until {
         match next(&mut live.output, Duration::from_millis(50)).await {
-            Some(Some(ExecOut::Stdout(b))) => drop(rd.stdout(&b)),
-            Some(Some(ExecOut::Stderr(b))) => drop(rd.stderr(&b)),
+            Some(Some(b)) => drop(rd.feed(&b)),
+            Some(None) => {
+                died(key);
+                return None;
+            }
+            None => {}
+        }
+        if rd.done() {
+            break;
+        }
+    }
+    let end = rd.end.clone();
+    if let Some(e) = &end {
+        sink.cwd(&d.name, &e.dir, &e.home);
+    }
+    put_back(key, live, end.as_ref());
+    end.map(|e| e.code)
+}
+
+/// A Stop: ⌃C on the shell's terminal. When the shell is not back
+/// [`STOP_WAIT`] later (a program that ignores ⌃C), it is killed.
+async fn stop(sink: &Rc<dyn Sink>, d: &Device, mut live: Live, mut rd: Reader, key: &Key) {
+    let pid = live.pid;
+    live.send("\u{3}");
+    let until = Instant::now() + STOP_WAIT;
+    while Instant::now() < until {
+        match next(&mut live.output, Duration::from_millis(50)).await {
+            Some(Some(b)) => drop(rd.feed(&b)),
             Some(None) => return died(key),
             None => {}
         }
         if rd.done() {
-            let end = rd.end.clone();
-            if let Some(e) = &end {
-                sink.cwd(&d.name, &e.dir, &e.home);
+            match rd.end.clone() {
+                Some(e) => {
+                    sink.cwd(&d.name, &e.dir, &e.home);
+                    put_back(key, live, Some(&e));
+                }
+                None => drop(ask_end(live, key, d, sink).await),
             }
-            return put_back(key, live, end.as_ref());
+            return;
         }
     }
     log::info!("terminal shell on {}: the command did not end after a Stop; the shell is killed", d.name);
     exec_alone(d, format!("kill -KILL {pid}"));
     let _ = live.input.send(ShellIn::Close);
     died(key);
+}
+
+/// What is typed in the Terminal of Log Space `space` while a `!` line runs
+/// in one of its shells (one line or several): sent to that command as its
+/// input. `false`: no command of a shell of `space` runs.
+pub(crate) fn input(space: u64, line: &str) -> bool {
+    let to = SLOTS.with(|s| s.borrow().iter().find(|((sp, _), slot)| *sp == space && slot.feeding.is_some()).and_then(|(_, slot)| slot.feeding.clone()));
+    match to {
+        Some(tx) => tx.send(ShellIn::Data(format!("{line}\n").into_bytes())).is_ok(),
+        None => false,
+    }
 }
 
 /// What `word` completes to on `d`, asked in the Terminal's shell of
@@ -556,22 +640,22 @@ pub(crate) async fn complete(space: u64, d: Device, command: bool, word: String)
         return None;
     }
     let key: Key = (space, d.name.clone());
-    let free = with_slot(&key, |s| !s.busy && s.shell.is_some());
+    let n = nonce();
+    let line = complete_line(n, command, &word);
+    let free = with_slot(&key, |s| !s.busy && s.shell.is_some()) && !too_long(&line);
     let live = if free { take(&key) } else { None };
     let Some(mut live) = live else {
         return complete_alone_on(&key, d, command, word).await;
     };
     with_slot(&key, |s| s.busy = true);
-    let n = nonce();
-    let mut rd = Reader::new(n, false);
-    let _ = live.input.send(ShellIn::Data(complete_line(n, command, &word).into_bytes()));
+    let mut rd = Reader::new(n, Some(&line));
+    live.send(&line);
     let mut names = Vec::new();
-    // Read until its end mark, however late: the caller drops a late
-    // answer, and the shell must not be given another line before.
+    // Read until its prompt, however late: the caller drops a late answer,
+    // and the shell must not be given another line before.
     loop {
         match next(&mut live.output, TICK).await {
-            Some(Some(ExecOut::Stdout(b))) => names.extend(rd.stdout(&b).into_iter().filter_map(|g| if let Got::Out(l) = g { Some(l) } else { None })),
-            Some(Some(ExecOut::Stderr(b))) => drop(rd.stderr(&b)),
+            Some(Some(b)) => names.extend(rd.feed(&b)),
             Some(None) => {
                 died(&key);
                 return None;
@@ -741,138 +825,194 @@ mod tests {
     fn the_start_goes_back_to_the_folder() {
         let s = init_block("ab", Some("/var/log"));
         assert!(s.contains("cd -- '/var/log' 2>/dev/null || printf '\\036LNSabG\\n'\n"));
-        assert!(s.ends_with("printf '\\036LNSabR %s\\n' \"$$\"; printf '\\036LNSabX\\n' >&2\n"));
+        assert!(s.ends_with("PS1=\"${__lnsn%x}$(printf '\\036')LNSabP${__lnsn%x}\"\n"));
         assert!(!init_block("ab", None).contains("cd --"));
-    }
-
-    fn outs(g: Vec<Got>) -> Vec<String> {
-        g.into_iter().map(|g| match g {
-            Got::Out(l) => format!("o:{l}"),
-            Got::Err(l) => format!("e:{l}"),
-        }).collect()
+        assert!(s.lines().all(|l| l.len() < 1000), "each line fits a terminal's line");
+        assert!(!s.contains("</dev/null; __lns_s"), "a command reads its terminal");
     }
 
     #[test]
     fn the_start_drops_the_rc_files_lines() {
-        let mut r = Reader::new("ab", true);
-        assert!(outs(r.stdout(b"Welcome\n\x1eLNSabR 77\n")).is_empty());
-        assert!(!r.done());
-        assert!(outs(r.stderr(b"no job control\n\x1eLNSabX\n")).is_empty());
+        let mut r = Reader::new("ab", None);
+        assert!(r.feed(b"Welcome\r\nset +m 2>/dev/null\r\n\x1eLNSabR 77\r\n").is_empty());
+        assert!(!r.done(), "the prompt not in yet");
+        assert!(r.feed(b"\r\n\x1eLNSabP\r\n").is_empty());
         assert!(r.done());
         assert_eq!(r.ready, Some(77));
+        // A prompt of the rc file's before ours is not ready.
+        let mut r = Reader::new("ab", None);
+        r.feed(b"\x1eLNSabP\r\n");
+        assert!(!r.done());
     }
 
     #[test]
-    fn the_newline_before_the_end_mark_is_the_protocols() {
-        let mut r = Reader::new("ab", false);
-        assert_eq!(outs(r.stdout(b"/var/log\n\n\x1eLNSabE 0 /var/log\t/home/u\n")), vec!["o:/var/log"]);
-        assert!(!r.done(), "stderr's mark not in yet");
-        assert!(outs(r.stderr(b"\x1eLNSabX\n")).is_empty());
+    fn a_command_ends_at_the_prompt() {
+        let sent = run_line("ab", "pwd");
+        let mut r = Reader::new("ab", Some(&sent));
+        assert_eq!(r.feed(b"__lns_ab 'pwd'\r\n/var/log\r\n\r\n\x1eLNSabE 0 /var/log\t/home/u\r\n"), vec!["/var/log"]);
+        assert!(!r.done(), "the prompt not in yet");
+        assert!(r.feed(b"\r\n\x1eLNSabP\r\n").is_empty());
         assert!(r.done());
         assert_eq!(r.end, Some(End { code: 0, dir: "/var/log".into(), home: "/home/u".into() }));
         // No `\n` at the end of the output: the mark's `\n` ends its line.
-        let mut r = Reader::new("ab", false);
-        assert_eq!(outs(r.stdout(b"abc\n\x1eLNSabE 3 /\t/h\n")), vec!["o:abc"]);
+        let mut r = Reader::new("ab", Some("x"));
+        assert_eq!(r.feed(b"x\r\nabc\r\n\x1eLNSabE 3 /\t/h\r\n\r\n\x1eLNSabP\r\n"), vec!["abc"]);
         assert_eq!(r.end.as_ref().map(|e| e.code), Some(3));
         // An empty line the command printed stays.
-        let mut r = Reader::new("ab", false);
-        assert_eq!(outs(r.stdout(b"a\n\n\n\x1eLNSabE 0 /\t/h\n")), vec!["o:a", "o:"]);
+        let mut r = Reader::new("ab", Some("x"));
+        assert_eq!(r.feed(b"x\r\na\r\n\r\n\r\n\x1eLNSabE 0 /\t/h\r\n"), vec!["a", ""]);
+    }
+
+    #[test]
+    fn the_echo_and_a_progress_bar() {
+        // No echo (an rc file turned it off): the first line is output.
+        let mut r = Reader::new("ab", Some("x"));
+        assert_eq!(r.feed(b"out\r\n"), vec!["out"]);
+        // A line typed for the command is echoed by the terminal: output.
+        let mut r = Reader::new("ab", Some("x"));
+        assert_eq!(r.feed(b"x\r\nName? hello\r\ngot:hello\r\n"), vec!["Name? hello", "got:hello"]);
+        // `\r` inside a line: what is after the last.
+        assert_eq!(r.feed(b" 10%\r 50%\r100%\r\n"), vec!["100%"]);
+    }
+
+    #[test]
+    fn the_echo_of_several_lines() {
+        let sent = run_line("ab", "for i in 1 2; do\n  echo $i\ndone");
+        assert_eq!(sent, "__lns_ab 'for i in 1 2; do\n  echo $i\ndone'\n");
+        let mut r = Reader::new("ab", Some(&sent));
+        assert_eq!(r.feed(b"__lns_ab 'for i in 1 2; do\r\n  echo $i\r\ndone'\r\n1\r\n2\r\n"), vec!["1", "2"]);
+        assert!(too_long(&format!("a\n{}", "x".repeat(LONGEST + 1))));
+        assert!(!too_long(&format!("{}\n{}", "x".repeat(LONGEST), "y".repeat(LONGEST))));
+    }
+
+    #[test]
+    fn a_ctrl_c_leaves_no_end_mark() {
+        let mut r = Reader::new("ab", Some("x"));
+        assert_eq!(r.feed(b"x\r\nfollowing\r\n^C\r\n\r\n\x1eLNSabP\r\n"), vec!["following", "^C"]);
+        assert!(r.done() && r.end.is_none());
     }
 
     #[test]
     fn output_comes_in_pieces() {
-        let mut r = Reader::new("ab", false);
-        assert_eq!(outs(r.stdout(b"hel")), Vec::<String>::new());
-        assert_eq!(outs(r.stdout(b"lo\nwor")), vec!["o:hello"]);
-        assert_eq!(outs(r.stdout(b"ld\n\n\x1eLNSab")), vec!["o:world"]);
-        assert_eq!(outs(r.stdout(b"E 1 /tmp\t/h\n")), Vec::<String>::new());
-        assert_eq!(outs(r.stderr(b"oops\nno newline\x1eLNSabX\n")), vec!["e:oops", "e:no newline"]);
+        let mut r = Reader::new("ab", Some("x"));
+        assert!(r.feed(b"x\r\nhel").is_empty());
+        assert_eq!(r.feed(b"lo\r\nwor"), vec!["hello"]);
+        assert_eq!(r.feed(b"ld\r\n\r\n\x1eLNSab"), vec!["world"]);
+        assert!(r.feed(b"E 1 /tmp\t/h\r\n\r\n\x1eLN").is_empty());
+        assert!(!r.done());
+        r.feed(b"SabP\r\n");
         assert!(r.done());
     }
 
     #[test]
     fn a_shell_that_died_gives_what_it_held() {
-        let mut r = Reader::new("ab", false);
-        assert_eq!(outs(r.stdout(b"part")), Vec::<String>::new());
-        assert_eq!(outs(r.rest()), vec!["o:part"]);
+        let mut r = Reader::new("ab", Some("x"));
+        assert!(r.feed(b"x\r\npart").is_empty());
+        assert_eq!(r.rest(), vec!["part"]);
     }
 
     #[test]
     fn an_unsupported_shell_says_so() {
-        let mut r = Reader::new("ab", true);
-        r.stdout(b"LNS-UNSUPPORTED fish\n");
+        let mut r = Reader::new("ab", None);
+        r.feed(b"LNS-UNSUPPORTED fish\r\n");
         assert_eq!(r.unsupported.as_deref(), Some("fish"));
     }
 
     /// The start block and the functions, in the shells found on this
-    /// computer (without their rc files): state kept from one command to the
-    /// next, the end marks, and a Tab's names.
+    /// computer (without their rc files), each on a pseudo-terminal of its
+    /// own (`script`): state kept from one command to the next, the marks,
+    /// the echo, a command reading its terminal, a Tab's names.
     #[cfg(unix)]
     #[test]
     fn real_shells_speak_the_protocol() {
         use std::io::{Read, Write};
         use std::process::{Command, Stdio};
+        if !std::path::Path::new("/usr/bin/script").exists() {
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("lns-shell-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("logs/nginx")).unwrap();
         std::fs::write(dir.join("logs/nginx-access.log"), "").unwrap();
         std::fs::write(dir.join("logs/nginx-error.log"), "").unwrap();
         // A Mac's temp folder is a link (/var → /private/var): the shell's $PWD is the real one.
         let dir = std::fs::canonicalize(&dir).unwrap();
-        let shells: [(&str, &[&str]); 3] = [("/bin/bash", &["--noediting", "--norc", "--noprofile", "-i"]), ("/bin/zsh", &["-f", "-i"]), ("/bin/dash", &["-i"])];
+        let shells: [(&str, &str); 3] = [("/bin/bash", "--noediting --norc --noprofile -i"), ("/bin/zsh", "-f -i"), ("/bin/dash", "-i")];
         let n = "t1";
         for (exe, args) in shells {
             if !std::path::Path::new(exe).exists() {
                 continue;
             }
-            let mut c = Command::new(exe).args(args).env("HOME", &dir).env("PWD", &dir).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            let mut cmd = Command::new("/usr/bin/script");
+            if cfg!(target_os = "macos") {
+                cmd.arg("-q").arg("/dev/null").arg(exe).args(args.split(' '));
+            } else {
+                cmd.arg("-qfec").arg(format!("{exe} {args}")).arg("/dev/null");
+            }
+            let mut c = cmd.env("HOME", &dir).env("PWD", &dir).env("TERM", "xterm-256color").current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
             let mut input = c.stdin.take().unwrap();
-            input.write_all(init_block(n, Some(dir.join("gone").to_str().unwrap())).as_bytes()).unwrap();
-            for cmd in ["cd logs", "export LEVEL=debug", "alias ll='echo ALIAS'", "f() { echo FN; }"] {
-                input.write_all(run_line(n, cmd).as_bytes()).unwrap();
-            }
-            input.write_all(run_line(n, "echo \"[$LEVEL]\"; ll; f; pwd; cat; printf 'no newline'").as_bytes()).unwrap();
-            input.write_all(run_line(n, "return 3").as_bytes()).unwrap();
-            input.write_all(complete_line(n, false, "ngi").as_bytes()).unwrap();
-            input.write_all(complete_line(n, true, "ll").as_bytes()).unwrap();
-            drop(input);
-            let mut out = Vec::new();
-            let mut err = Vec::new();
-            c.stdout.take().unwrap().read_to_end(&mut out).unwrap();
-            c.stderr.take().unwrap().read_to_end(&mut err).unwrap();
-            let _ = c.wait();
-            let mut start = Reader::new(n, true);
-            let i = out.windows(6).position(|w| w == b"LNSt1R".as_slice()).unwrap();
-            let ready_end = out[i..].iter().position(|&b| b == b'\n').unwrap() + i + 1;
-            start.stdout(&out[..ready_end]);
-            let xi = err.windows(6).position(|w| w == "\u{1e}LNSt1".as_bytes()).unwrap();
-            start.stderr(&err[..xi + 8]);
-            assert!(start.done() && start.gone, "{exe}: ready, and the folder to go back to is gone");
-            // The rest, command by command.
-            let (mut o, mut e) = (&out[ready_end..], &err[xi + 8..]);
-            let mut results = Vec::new();
-            for _ in 0..8 {
-                let mut r = Reader::new(n, false);
+            let mut stdout = c.stdout.take().unwrap();
+            let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+            std::thread::spawn(move || {
+                let mut b = [0u8; 4096];
+                while let Ok(k) = stdout.read(&mut b) {
+                    if k == 0 || tx.send(b[..k].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            });
+            // Reads until `r` is done (or 5 s): the lines it gave.
+            let read = |r: &mut Reader| {
                 let mut got = Vec::new();
-                let oe = o.windows(6).position(|w| w == "\u{1e}LNSt1".as_bytes()).unwrap();
-                let oend = o[oe..].iter().position(|&b| b == b'\n').unwrap() + oe + 1;
-                got.extend(r.stdout(&o[..oend]));
-                let xe = e.windows(6).position(|w| w == "\u{1e}LNSt1".as_bytes()).unwrap();
-                let xend = e[xe..].iter().position(|&b| b == b'\n').unwrap() + xe + 1;
-                got.extend(r.stderr(&e[..xend]));
-                assert!(r.done(), "{exe}");
-                results.push((r.end.clone().unwrap(), outs(got)));
-                o = &o[oend..];
-                e = &e[xend..];
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while !r.done() && std::time::Instant::now() < until {
+                    if let Ok(b) = rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                        got.extend(r.feed(&b));
+                    }
+                }
+                assert!(r.done(), "{exe}: no prompt; got {got:?}");
+                got
+            };
+            for l in init_block(n, Some(dir.join("gone").to_str().unwrap())).lines() {
+                input.write_all(format!("{l}\n").as_bytes()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            let logs = dir.join("logs");
-            let logs = std::fs::canonicalize(&logs).unwrap().to_string_lossy().into_owned();
-            assert_eq!(results[3].0.dir, logs.trim_end_matches('/'), "{exe}: cd kept");
-            assert_eq!(results[4].1, vec!["o:[debug]".to_string(), "o:ALIAS".into(), "o:FN".into(), format!("o:{logs}"), "o:no newline".into()], "{exe}");
-            assert_eq!(results[5].0.code, 3, "{exe}: return");
-            assert_eq!(results[6].1, vec!["o:nginx/", "o:nginx-access.log", "o:nginx-error.log"], "{exe}: files");
+            let mut start = Reader::new(n, None);
+            read(&mut start);
+            assert!(start.gone && start.ready.is_some(), "{exe}: ready, and the folder to go back to is gone");
+            let mut send = |line: String, typed: Option<&str>| {
+                let mut r = Reader::new(n, Some(&line));
+                input.write_all(line.as_bytes()).unwrap();
+                if let Some(t) = typed {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    input.write_all(format!("{t}\n").as_bytes()).unwrap();
+                }
+                let got = read(&mut r);
+                (r.end, got)
+            };
+            for c in ["cd logs", "export LEVEL=debug", "alias ll='echo ALIAS'", "f() { echo FN; }"] {
+                send(run_line(n, c), None);
+            }
+            let logs = std::fs::canonicalize(dir.join("logs")).unwrap().to_string_lossy().into_owned();
+            let (end, got) = send(run_line(n, "echo \"[$LEVEL]\"; ll; f; pwd; [ -t 0 ] && [ -t 1 ] && echo TTY; printf 'no newline'"), None);
+            assert_eq!(got, vec!["[debug]".to_string(), "ALIAS".into(), "FN".into(), logs.clone(), "TTY".into(), "no newline".into()], "{exe}");
+            assert_eq!(end.unwrap().dir, logs, "{exe}: cd kept");
+            let (_, got) = send(run_line(n, "read x; echo \"got:$x\""), Some("hello"));
+            assert_eq!(got, vec!["hello", "got:hello"], "{exe}: the terminal echoes what is typed for it");
+            let (_, got) = send(run_line(n, "for i in 1 2; do\n  echo \"n$i\"\ndone"), None);
+            assert_eq!(got, vec!["n1", "n2"], "{exe}: a block of several lines");
+            let (end, _) = send(run_line(n, "return 3"), None);
+            assert_eq!(end.unwrap().code, 3, "{exe}: return");
+            let (end, _) = send(end_line(n), None);
+            assert_eq!(end.unwrap().dir, logs, "{exe}: where a cut command left it");
+            let (_, got) = send(complete_line(n, false, "ngi"), None);
+            assert_eq!(got, vec!["nginx/", "nginx-access.log", "nginx-error.log"], "{exe}: files");
             if !exe.ends_with("dash") {
-                assert!(results[7].1.contains(&"o:ll".to_string()), "{exe}: an alias is a command: {:?}", results[7].1);
+                let (_, got) = send(complete_line(n, true, "ll"), None);
+                assert!(got.contains(&"ll".to_string()), "{exe}: an alias is a command: {got:?}");
             }
+            drop(input);
+            let _ = c.kill();
+            let _ = c.wait();
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

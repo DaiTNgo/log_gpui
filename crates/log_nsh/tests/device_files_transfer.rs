@@ -161,8 +161,8 @@ fn device_files_transfer() {
 
     // ---- A folder downloads whole, its tree kept, under a name free in the Download folder.
     std::fs::create_dir_all(root.join("downloads/logs")).unwrap();
-    until(&mut app, "logs listed", |a| shows(a, "id:dev-tick-logs"));
-    app.press("id:dev-tick-logs").unwrap();
+    until(&mut app, "logs listed", |a| shows(a, "id:dev-file-logs"));
+    app.press("id:dev-file-logs").unwrap();
     app.press("id:dev-download").unwrap();
     until(&mut app, "folder downloaded", |_| root.join("downloads/logs (1)/deep/two.log").exists());
     assert_eq!(std::fs::read_to_string(root.join("downloads/logs (1)/one.log")).unwrap(), "1\n");
