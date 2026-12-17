@@ -401,6 +401,10 @@ impl ViewState {
     }
 }
 
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
 /// A Log Space in the sidebar, read or not.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SpaceEntry {
@@ -467,6 +471,14 @@ pub struct SpaceEntry {
     /// file, and `clock_offsets` stays as set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub raw_time: bool,
+    /// Its Row Order (openspec `row-order`). None: the default of its kind,
+    /// Received for a Live Log Space and Auto for a Static one; see
+    /// [`SpaceEntry::row_order`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_order: Option<log_core::row_order::RowOrder>,
+    /// Which way the numbers of a Rotation Chain count in this Log Space.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub rotation_numbering: log_core::row_order::RotationNumbering,
     /// Its lines, while a tab shows it.
     #[serde(skip)]
     pub loaded: Option<Arc<Space>>,
@@ -497,6 +509,8 @@ impl PartialEq for SpaceEntry {
             && self.made_by == o.made_by
             && self.clock_offsets == o.clock_offsets
             && self.raw_time == o.raw_time
+            && self.row_order == o.row_order
+            && self.rotation_numbering == o.rotation_numbering
     }
 }
 
@@ -508,7 +522,17 @@ impl std::fmt::Debug for SpaceEntry {
 
 impl SpaceEntry {
     pub fn new(id: u64, name: String, kind: SpaceKind, view: ViewState) -> Self {
-        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), highlights: SpaceHighlights::default(), bookmarks: Vec::new(), format: None, file_formats: BTreeMap::new(), live_file_formats: BTreeMap::new(), file_formats_kept: true, made_by: None, clock_offsets: BTreeMap::new(), raw_time: false, loaded: None }
+        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), highlights: SpaceHighlights::default(), bookmarks: Vec::new(), format: None, file_formats: BTreeMap::new(), live_file_formats: BTreeMap::new(), file_formats_kept: true, made_by: None, clock_offsets: BTreeMap::new(), raw_time: false, row_order: None, rotation_numbering: Default::default(), loaded: None }
+    }
+
+    /// The Row Order in force: the one chosen, or the default of its kind
+    /// when it is not valid for it.
+    pub fn row_order(&self) -> log_core::row_order::RowOrder {
+        let live = self.kind == SpaceKind::Live;
+        match self.row_order {
+            Some(o) if o.allowed(live) => o,
+            _ => log_core::row_order::RowOrder::default_for(live),
+        }
     }
 
     /// File `j` leaves the Log Space: its name, source, File View and Source

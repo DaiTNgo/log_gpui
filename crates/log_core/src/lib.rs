@@ -35,6 +35,7 @@ pub mod parser;
 pub mod remote;
 pub mod row_set;
 pub mod rotation_name;
+pub mod row_order;
 pub mod rows;
 pub mod search;
 pub mod search_color;
