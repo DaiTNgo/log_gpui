@@ -100,7 +100,7 @@ fn check_reach(w: Ws, key: &str, d: &Device) -> bool {
 
 /// A Port field's text as a port: digits only, from 1 to 65535. Anything else is 0, which the
 /// form refuses with its Port message (never a port the user did not type).
-fn port_of(s: &str) -> u16 {
+pub(super) fn port_of(s: &str) -> u16 {
     let s = s.trim();
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return 0;
@@ -134,7 +134,7 @@ fn field(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, get: fn(&Dev
 /// example of what goes in it; empty: none). A Name in the Add Device dialog and an SSH User have
 /// placeholders of their own.
 #[allow(clippy::too_many_arguments)]
-fn field_hint(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, placeholder: &str, get: fn(&Device) -> String, set: fn(&mut Device, &str)) -> View {
+pub(super) fn field_hint(w: Ws, name: &str, label: &str, id: &str, mono_font: bool, placeholder: &str, get: fn(&Device) -> String, set: fn(&mut Device, &str)) -> View {
     let n = name.to_string();
     let value = signal(draft(w, name).map(|d| get(&d)).unwrap_or_default());
     // The form body does not run again per keystroke, so the field follows
@@ -236,7 +236,7 @@ fn name_hint(w: Ws) -> String {
 }
 
 /// A segmented choice (`Sign in`, `Route`).
-fn segments(items: Vec<(String, bool, String, Box<dyn Fn()>)>) -> View {
+pub(super) fn segments(items: Vec<(String, bool, String, Box<dyn Fn()>)>) -> View {
     segments_of(items.into_iter().map(|(label, on, id, go)| (label, on, id, Some(go))).collect())
 }
 
@@ -888,6 +888,12 @@ fn route(v: View, w: Ws, n: &str, d: &Device) -> View {
                     edit(w, &k, |d| d.jump = None);
                 }))));
                 count += 1;
+                let k = kn.clone();
+                list = list.child(item("Add new Jump Server…".to_string(), "a new SSH Device".to_string(), "set-newjump-item".to_string(), false, Some(Box::new(move || {
+                    open.set(None);
+                    super::jump_new::open(w, &k);
+                }))));
+                count += 1;
             }
             for (o, why) in all.iter().zip(blocked.iter()) {
                 let at = hop_at(o);
@@ -959,7 +965,7 @@ fn route(v: View, w: Ws, n: &str, d: &Device) -> View {
         }
         row
     });
-    v.child(section("Route")).child(view().child(trigger).child(menu)).child(line)
+    v.child(section("Route")).child(view().child(trigger).child(menu)).child(line).child(super::jump_new::panel(w, n))
 }
 
 /// Default Logs: paths or globs ticked when the Device is opened without a path.
