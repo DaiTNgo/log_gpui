@@ -70,12 +70,41 @@ pub struct Pipe {
     pub input: mpsc::UnboundedSender<ShellIn>,
 }
 
+/// What `adb pair` came to when it worked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paired {
+    /// "Paired with 192.168.1.23".
+    pub said: String,
+    /// The address and port to connect to, found by mDNS (the server's `host:mdns:services`) once paired;
+    /// None: the device did not advertise it in time.
+    pub connect: Option<(String, u16)>,
+}
+
+/// What pairing came to when it did not work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairError {
+    /// The program is not the running server's version: this is the question to put first.
+    Ask(String),
+    Failed(String),
+}
+
 /// Everything the Device tab does over the network. The calls other than
 /// `connect` block: call them from `blocking`.
 pub trait Remote: Send + Sync {
     /// Starts connecting; what happens comes on `events`, ending with `Ready` or `Failed`.
     fn connect(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>);
     fn disconnect(&self, d: &Device);
+    /// Test, for a Device as the form holds it (saved or not): reaches it and
+    /// signs in (SSH, through its Jump Servers) or reads its state (ADB), runs
+    /// nothing and leaves nothing open or saved. Its questions (a host key, a
+    /// password or passphrase, never kept) come on `events` as in
+    /// [`Remote::connect`], which gets no `Ready` or `Failed` here. Ok: what
+    /// it found ("Signed in as pi", "Pixel 7 · device"); Err: the step that
+    /// failed ("No answer from 10.0.0.5:22"). Blocks: call it from `blocking`.
+    fn probe(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) -> Result<String, String> {
+        let _ = events;
+        Err(format!("{} cannot be tested", d.name))
+    }
     fn list(&self, d: &Device, dir: &str) -> Result<Vec<FileEntry>, String>;
     fn mkdir(&self, d: &Device, path: &str) -> Result<(), String>;
     fn delete(&self, d: &Device, path: &str, is_dir: bool) -> Result<(), String>;
@@ -174,8 +203,25 @@ pub trait Remote: Send + Sync {
         None
     }
 
+    /// Pairs with an Android device by `adb pair` (Wireless debugging's pairing code), then looks
+    /// the device up by mDNS for the address and port to connect to. `sure`: the question of
+    /// [`PairError::Ask`] was answered yes. Blocks: call it from `blocking`.
+    fn pair(&self, addr: &str, code: &str, sure: bool) -> Result<Paired, PairError> {
+        let _ = (addr, code, sure);
+        Err(PairError::Failed("This cannot pair with a device".into()))
+    }
+
     /// The apps installed on an ADB Device, third-party first.
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        Err(format!("{} has no apps to list", d.name))
+    }
+
+    /// The apps installed on an ADB Device as the form holds it (saved or not,
+    /// connected or not), third-party first: reads the device adb finds by its
+    /// serial or address, once, waiting for nothing, and leaves nothing open
+    /// or saved. Err: why the list could not be had ("adb sees no device").
+    /// Blocks: call it from `blocking`.
+    fn draft_packages(&self, d: &Device) -> Result<Vec<String>, String> {
         Err(format!("{} has no apps to list", d.name))
     }
 
@@ -473,6 +519,9 @@ impl Remote for NotBuilt {
         let _ = events.send(ConnEvent::Failed(not_built(d)));
     }
     fn disconnect(&self, _d: &Device) {}
+    fn probe(&self, d: &Device, _events: mpsc::UnboundedSender<ConnEvent>) -> Result<String, String> {
+        Err(not_built(d))
+    }
     fn list(&self, d: &Device, _dir: &str) -> Result<Vec<FileEntry>, String> {
         Err(not_built(d))
     }
@@ -502,6 +551,9 @@ impl Remote for Router {
     }
     fn disconnect(&self, d: &Device) {
         self.of(d).disconnect(d)
+    }
+    fn probe(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) -> Result<String, String> {
+        self.of(d).probe(d, events)
     }
     fn list(&self, d: &Device, dir: &str) -> Result<Vec<FileEntry>, String> {
         self.of(d).list(d, dir)
@@ -563,8 +615,14 @@ impl Remote for Router {
     fn discover(&self) -> Option<mpsc::UnboundedReceiver<Result<Vec<Found>, String>>> {
         self.adb.discover()
     }
+    fn pair(&self, addr: &str, code: &str, sure: bool) -> Result<Paired, PairError> {
+        self.adb.pair(addr, code, sure)
+    }
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
         self.of(d).packages(d)
+    }
+    fn draft_packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        self.of(d).draft_packages(d)
     }
     fn lost_signal(&self, d: &Device) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
         self.of(d).lost_signal(d)

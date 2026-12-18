@@ -1,13 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: Add Device mở dialog dùng chung form Settings
-Add Device… SHALL mở một dialog ở giữa cửa sổ, trên một lớp phủ mờ, từ mọi nơi có nó: nút Add Device của dock trái, menu ▾ của dock Devices, dock Devices khi chưa có Device, trang mở đầu và Command Palette (lệnh `devices.add` không kèm `name`). Dialog SHALL chứa đúng form của Device Settings, một form dùng chung cho tạo và sửa: cùng các mục (Connect with, Address, Sign in, Route, Browser, ADB, Default Logs, Variables, Tags, Agents), cùng các trường và cùng luật. Khác nhau chỉ ở khung: Dialog có đầu ghi "Add Device" và chân có Cancel và Add, SHALL NOT có Remove và SHALL NOT có mục Source / Refresh from config; Settings trong tab Device giữ Save / Revert, Source và Remove. Đầu và chân SHALL cố định, thân form SHALL cuộn.
+Add Device… SHALL mở một dialog ở giữa cửa sổ, trên một lớp phủ mờ, từ mọi nơi có nó: nút Add Device của dock trái, menu ▾ của dock Devices, dock Devices khi chưa có Device, trang mở đầu và Command Palette (lệnh `devices.add` không kèm `name`). Dialog SHALL chứa đúng form của Device Settings, một form dùng chung cho tạo và sửa: cùng các mục (Connect with, Address, Sign in, Route, Browser, ADB, Default Logs, Variables, Tags, Agents), cùng các trường và cùng luật. Khác nhau chỉ ở khung: Dialog có đầu ghi "Add Device" và chân có Cancel và Add, SHALL NOT có Remove và SHALL NOT có mục Source / Refresh from config; Settings trong tab Device giữ Save / Revert, Source và Remove. Đầu và chân SHALL cố định, thân form SHALL cuộn. Bên trái thân form SHALL có một mục lục các mục (cột hẹp, Connection · Sign in · Route · Default Logs · Variables · Tags · Agents; chỉ liệt kê các mục mà kiểu đang chọn có, Browser và ADB có mục riêng của chúng): bấm một mục SHALL cuộn thân form tới mục đó, mục đang nằm trong khung nhìn SHALL được đánh dấu bằng màu nhấn và đổi theo khi thân form cuộn; không mục nào bị ẩn hay thu gọn. Settings của Device (tab Device) SHALL có cùng mục lục ở bên trái form; thẻ rộng thêm bằng cột đó (680 + 140 pt) và co lại theo cửa sổ hẹp.
 
 Dialog SHALL mở với SSH được chọn và Name để trống; "Connect with" đổi kiểu ngay trong dialog (Serial và Telnet vẫn mờ "not built yet"). Danh sách máy adb đang thấy, "Pair with code…" và các nút Open a browser, Test của Browser SHALL dùng được trong dialog như trong Settings. Bấm một dòng máy adb đang thấy SHALL điền serial, và điền Name chỉ khi Name đang trống.
 
 Dialog SHALL NOT ghi gì vào danh sách Device, `servers.json` hay `devices.json` cho tới khi bấm Add. Add SHALL kiểm tra và lưu Device, đóng dialog, báo "Added <tên>", và SHALL NOT mở tab hay kết nối. Dòng của Device mới trong dock Devices SHALL được làm nổi bằng màu nhấn trong khoảng 1,5 giây rồi trở lại như các dòng khác, nó SHALL hiện trong dock (bộ lọc đang che nó SHALL được xoá), và việc làm nổi SHALL NOT mở tab của Device. Nếu không lưu được, dialog SHALL ở lại và ghi lý do (ví dụ "Enter an address", "Enter a user", "A Device is already called …") ở một dòng ngay trên chân, cạnh nút Add; sửa bất kỳ trường nào SHALL xoá dòng đó. Nút Add SHALL luôn bấm được.
 
-Esc và Cancel SHALL đóng dialog và bỏ mọi thứ đã nhập. Bấm vào lớp phủ SHALL đóng dialog chỉ khi form còn nguyên như lúc mở; đã sửa gì thì bấm lớp phủ không làm gì. Enter trong ô một dòng và ⌘ hoặc Ctrl + Enter SHALL là Add; trong ô Variables Enter xuống dòng. Con trỏ ban đầu SHALL ở ô Name. Mở Add Device khi dialog đang mở SHALL giữ dialog như đang có, không đặt lại form. Mở dialog SHALL đóng Open picker và Command Palette nếu đang mở.
+Chân SHALL có thêm nút phụ "Add and Connect" (giữa Cancel và Add; Add vẫn là nút chính). Add and Connect SHALL lưu đúng như Add (cùng kiểm tra, cùng dòng lỗi, cùng việc làm nổi dòng và xoá bộ lọc), rồi kết nối như khi bấm đúp dòng của Device: mở tab của Device và kết nối (SSH: Shell; ADB: Logcat; Browser: các tab của nó). Lưu không được thì dialog ở lại và không kết nối gì; lưu được mà kết nối hỏng thì Device vẫn được lưu và lỗi hiện trong tab của nó. Phím tắt của nó là ⌘ hoặc Ctrl + Shift + Enter.
+
+Esc và Cancel SHALL đóng dialog và bỏ mọi thứ đã nhập. Bấm vào lớp phủ SHALL đóng dialog chỉ khi form còn nguyên như lúc mở; đã sửa gì thì bấm lớp phủ không làm gì. Enter trong ô một dòng và ⌘ hoặc Ctrl + Enter SHALL là Add; trong ô Variables Enter xuống dòng. Con trỏ ban đầu SHALL ở ô Name, nằm trên một hàng riêng ngay dưới "Connect with" và trên các trường địa chỉ; Name để trống khi bấm Add SHALL lấy tên mặc định của Device (SSH và Telnet: Host; Browser: `browser-<port>`; ADB: serial hoặc địa chỉ), thêm số nếu đã có; Name đã gõ SHALL NOT bị thay. Settings của Device đã lưu vẫn từ chối Name bị xoá trống. Mở Add Device khi dialog đang mở SHALL giữ dialog như đang có, không đặt lại form. Mở dialog SHALL đóng Open picker và Command Palette nếu đang mở.
 
 Lệnh `devices.add` kèm `name` (agent hoặc script) SHALL vẫn lưu ngay không qua dialog. Dòng mô tả dưới Add Device ở trang mở đầu và ở menu ▾ SHALL ghi "SSH, ADB or Browser".
 
@@ -20,6 +22,14 @@ Lỗi lưu của Device Settings trong tab Device SHALL hiện cùng một dòng
 #### Scenario: Add thành công
 - **WHEN** người dùng điền Name "lab-1", Host "10.0.0.5", User "pi" rồi bấm Add
 - **THEN** dialog đóng, dock có dòng "lab-1" được làm nổi bằng màu nhấn, status báo "Added lab-1", không có tab nào mở và "lab-1" chưa kết nối
+
+#### Scenario: Add and Connect
+- **WHEN** người dùng điền Name "lab-4", Host "10.0.0.9", User "pi" rồi bấm Add and Connect (hoặc ⌘ Shift Enter)
+- **THEN** dialog đóng, "lab-4" được lưu như khi bấm Add, tab của "lab-4" mở với Shell và Device kết nối
+
+#### Scenario: Add and Connect không lưu được
+- **WHEN** form chưa hợp lệ và người dùng bấm Add and Connect
+- **THEN** dialog ở lại với dòng lý do trên chân, không có Device nào được lưu và không có tab nào mở
 
 #### Scenario: Dòng mới hết nổi
 - **WHEN** "lab-1" vừa được Add và đã qua 1,5 giây
@@ -39,11 +49,19 @@ Lỗi lưu của Device Settings trong tab Device SHALL hiện cùng một dòng
 
 #### Scenario: Chọn ADB
 - **WHEN** người dùng chọn ADB trong dialog và adb thấy "Pixel 7" (serial R58N)
-- **THEN** các mục Address, Sign in, Route của SSH ẩn đi; danh sách máy adb và "Pair with code…" hiện; bấm "Pixel 7" điền serial R58N và Name "Pixel 7" khi Name đang trống
+- **THEN** các mục Address, Sign in, Route của SSH ẩn đi; danh sách máy adb đứng đầu, ngay dưới Name, rồi "Enter by hand" (serial USB hoặc địa chỉ và cổng Wi-Fi, không cả hai) và "Pair with code…" hiện; bấm "Pixel 7" điền serial R58N, đánh dấu dòng đó và Name "Pixel 7" khi Name đang trống
+
+#### Scenario: Name để trống
+- **WHEN** người dùng để Name trống, điền Host "bench-host", User "pi" rồi bấm Add (hoặc Add and Connect)
+- **THEN** Device được lưu với tên "bench-host" (ô Name hiện sẵn tên này mờ trong lúc đang trống), nếu tên đó đã có thì "bench-host 2"; Browser lấy `browser-<port>`, ADB lấy serial (hoặc địa chỉ Wi-Fi); Add and Connect mở tab của đúng tên đã lưu; form chưa có gì để đặt tên (Host trống) thì vẫn báo lỗi của trường thiếu ("Enter an address"), không phải "A Device needs a name"
 
 #### Scenario: Name đã gõ
 - **WHEN** người dùng đã gõ Name "bench-phone" rồi bấm một dòng máy adb đang thấy
 - **THEN** serial được điền và Name vẫn là "bench-phone"
+
+#### Scenario: Mục lục các mục
+- **WHEN** dialog Add Device mở với SSH được chọn
+- **THEN** cột bên trái thân form liệt kê Connection, Sign in, Route, Default Logs, Variables, Tags, Agents với Connection được đánh dấu; bấm "Sign in" cuộn thân form tới mục Sign in và đánh dấu nó; cuộn thân form tới cuối thì Agents được đánh dấu; đổi sang Browser thì cột chỉ còn Connection, Browser, Tags, Agents; Settings của một Device SSH có cùng cột ở bên trái form
 
 #### Scenario: Cancel
 - **WHEN** người dùng đã gõ vài trường rồi bấm Cancel hoặc Esc
@@ -81,11 +99,11 @@ Tab Device SHALL có mục "Connect with" với năm lựa chọn SSH, ADB, Seri
 - **THEN** chỉ còn host, cổng (9222), đường dẫn trình duyệt và nút "Open a browser"
 
 #### Scenario: Cổng theo kiểu mới
-- **WHEN** người dùng đang ở SSH với cổng 22 chưa sửa và chọn ADB
-- **THEN** ô Port là 5555
+- **WHEN** người dùng đang ở SSH với cổng 22 chưa sửa, chọn ADB và mở "Enter by hand" › Wi-Fi
+- **THEN** ô Port là 5555 (qua USB không có ô Port)
 
 #### Scenario: Cổng đã sửa được giữ
-- **WHEN** người dùng đã đổi cổng SSH thành 2222 rồi chọn ADB
+- **WHEN** người dùng đã đổi cổng SSH thành 2222 rồi chọn ADB và mở "Enter by hand" › Wi-Fi
 - **THEN** ô Port vẫn là 2222
 
 ### Requirement: Menu chuột phải của dòng Device

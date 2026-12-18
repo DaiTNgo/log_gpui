@@ -545,6 +545,78 @@ fn hops_of(
     Ok(hops)
 }
 
+/// What picking a `Host` of the config fills into the Add Device form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostFill {
+    /// The `Host` alias, which names the source.
+    pub alias: String,
+    /// `HostName`, or the alias when the entry has none.
+    pub host: String,
+    /// `User`, or the local user name.
+    pub user: String,
+    pub port: u16,
+    /// The first `IdentityFile` that exists (not an agent's key).
+    pub key_file: Option<String>,
+    /// The `ProxyJump` when it is one entry and `devices` has a Device of that name.
+    pub jump: Option<String>,
+}
+
+/// One [`HostFill`] per concrete `Host` of the config, in file order; `devices` are the names of the
+/// SSH Devices a `ProxyJump` may name.
+pub fn host_fills(fs: &dyn ConfigFs, env: &Env, devices: &[String]) -> Vec<HostFill> {
+    let Some(parsed) = read_config(fs, env) else { return Vec::new() };
+    parsed
+        .hosts
+        .iter()
+        .map(|host| {
+            let key_file = match auth_for(host, fs, &mut Vec::new()) {
+                AuthMethod::Key { path } => Some(path),
+                _ => None,
+            };
+            let jump = host
+                .proxy_jump
+                .as_deref()
+                .map(str::trim)
+                .filter(|entry| !entry.contains(','))
+                .and_then(|entry| devices.iter().find(|d| d.as_str() == entry).cloned());
+            HostFill {
+                alias: host.alias.clone(),
+                host: host.host_name.clone().unwrap_or_else(|| host.alias.clone()),
+                user: host.user.clone().unwrap_or_else(|| env.local_user.clone()),
+                port: host.port.unwrap_or(22),
+                key_file,
+                jump,
+            }
+        })
+        .collect()
+}
+
+/// [`host_fills`] of this computer's `~/.ssh/config`.
+pub fn config_host_fills(devices: &[String]) -> Vec<HostFill> {
+    host_fills(&RealFs, &Env::current(), devices)
+}
+
+/// The private keys of `~/.ssh` named `id_*` that have a `.pub` beside them, as full paths.
+pub fn identity_files(fs: &dyn ConfigFs, env: &Env) -> Vec<String> {
+    let dir = env.ssh_dir();
+    let names = fs.list(&dir);
+    names
+        .iter()
+        .filter(|n| n.starts_with("id_") && !n.ends_with(".pub") && names.contains(&format!("{n}.pub")))
+        .map(|n| join_like(&dir, n))
+        .collect()
+}
+
+/// [`identity_files`] of this computer's `~/.ssh`.
+pub fn config_identity_files() -> Vec<String> {
+    identity_files(&RealFs, &Env::current())
+}
+
+/// This computer's `~/.ssh` folder.
+pub fn config_ssh_dir() -> String {
+    Env::current().ssh_dir()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -924,5 +996,56 @@ mod tests {
         apply_changes(&mut server, find(&now, "db"), &["port"], &store);
         assert_eq!(server.port, 2222);
         assert!(store.by_name("old").is_some());
+    }
+
+    #[test]
+    fn a_host_fills_user_port_key_and_a_jump_that_is_a_device() {
+        let (_, fs) = parse(
+            "Host db\n  HostName 10.0.1.9\n  User dba\n  Port 2222\n  IdentityFile ~/.ssh/id_db\n  ProxyJump bastion\nHost plain\n",
+            &[("/home/me/.ssh/id_db", "k")],
+        );
+        let devices = vec!["bastion".to_string()];
+        let fills = host_fills(&fs, &env(), &devices);
+        assert_eq!(
+            fills[0],
+            HostFill {
+                alias: "db".into(),
+                host: "10.0.1.9".into(),
+                user: "dba".into(),
+                port: 2222,
+                key_file: Some("/home/me/.ssh/id_db".into()),
+                jump: Some("bastion".into()),
+            }
+        );
+        assert_eq!(
+            fills[1],
+            HostFill { alias: "plain".into(), host: "plain".into(), user: "me".into(), port: 22, key_file: None, jump: None }
+        );
+        assert_eq!(host_fills(&fs, &env(), &[])[0].jump, None, "a ProxyJump that is no Device is not filled");
+    }
+
+    #[test]
+    fn a_chain_of_jumps_is_not_filled() {
+        let (_, fs) = parse("Host db\n  ProxyJump a,b\n", &[]);
+        let devices = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(host_fills(&fs, &env(), &devices)[0].jump, None);
+    }
+
+    #[test]
+    fn no_config_gives_no_hosts() {
+        assert!(host_fills(&MapFs::default(), &env(), &[]).is_empty());
+    }
+
+    #[test]
+    fn only_private_keys_with_a_public_half_are_offered() {
+        let fs = MapFs::with(&[
+            ("/home/me/.ssh/id_ed25519", "k"),
+            ("/home/me/.ssh/id_ed25519.pub", "p"),
+            ("/home/me/.ssh/id_rsa", "k"),
+            ("/home/me/.ssh/id_old.pub", "p"),
+            ("/home/me/.ssh/deploy", "k"),
+            ("/home/me/.ssh/deploy.pub", "p"),
+        ]);
+        assert_eq!(identity_files(&fs, &env()), vec!["/home/me/.ssh/id_ed25519".to_string()]);
     }
 }

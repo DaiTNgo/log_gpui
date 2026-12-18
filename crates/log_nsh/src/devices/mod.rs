@@ -16,7 +16,9 @@ pub mod dock;
 pub mod edit;
 pub mod files;
 pub mod files_view;
+mod form_index;
 pub mod settings;
+mod ssh_fill;
 pub mod tab;
 pub mod xfer;
 
@@ -59,6 +61,16 @@ pub enum DPanel {
     #[default]
     Files,
     Transfers,
+}
+
+/// A line the form of a Device says about a refusal ("Enter an address").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormError {
+    /// The form it is said for: a saved Device's name, or `settings::ADDING`.
+    pub key: String,
+    pub text: String,
+    /// The id of the field it is about, which is outlined in the error color.
+    pub field: Option<&'static str>,
 }
 
 /// An upload or a download: one file, or a folder's files together.
@@ -339,12 +351,14 @@ pub struct Devs {
     pub fview: Signal<files_view::FilesView>,
     /// The Device whose row in the dock asks "Delete …?" (its menu's Delete Device…).
     pub deleting: Signal<Option<String>>,
+    /// The form whose Jump Server menu is open (a saved Device's name, or `settings::ADDING`).
+    pub route_menu: Signal<Option<String>>,
     /// The Add Device dialog: `Some` while it shows. Its draft is `drafts[settings::ADDING]`;
     /// nothing of it is in `list` or in the files until Add.
     pub adding: Signal<Option<Adding>>,
-    /// Why the last Save (Device Settings) or Add (the dialog) failed, with the key of the form
-    /// it was said for (a saved Device's name, or `settings::ADDING`); an edit of that draft clears it.
-    pub form_error: Signal<Option<(String, String)>>,
+    /// Why the last Save (Device Settings), Add (the dialog) or Test failed; an edit of that
+    /// draft clears it.
+    pub form_error: Signal<Option<FormError>>,
     /// The Device just added: its row in the dock shows an accent for a moment.
     pub just_added: Signal<Option<String>>,
     /// The "Follow output of a program…" card of This Computer's row (`this_computer`).
@@ -366,6 +380,7 @@ impl Devs {
             next_transfer: signal(1),
             fview: signal(files_view::FilesView::load()),
             deleting: signal(None),
+            route_menu: signal(None),
             adding: signal(None),
             form_error: signal(None),
             just_added: signal(None),

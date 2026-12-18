@@ -85,6 +85,15 @@ pub struct FakeRemote {
     /// Each file followed with a place to read on from (`resume`), and
     /// whether it was still the same file, oldest first.
     pub resumed: Mutex<Vec<(String, bool)>>,
+    /// Every Device [`Remote::probe`] tested, as the form held it, oldest first.
+    pub probed: Mutex<Vec<Device>>,
+    /// Every `address` and `code` [`Remote::pair`] was asked to pair with, oldest first.
+    pub paired: Mutex<Vec<(String, String)>>,
+    /// Every Device [`Remote::draft_packages`] listed the apps of, as the form held it, oldest first.
+    pub listed: Mutex<Vec<Device>>,
+    /// What [`Remote::probe`] says for a host (an ADB Device: its serial, or its `host:port`), set
+    /// by [`FakeRemote::probe_says`]; the others are told as `host` and `serial` words say.
+    probe_says: Mutex<HashMap<String, Result<String, String>>>,
 }
 
 /// What a [`FakeRemote`] says as adb. An ADB Device connects by its serial:
@@ -104,6 +113,8 @@ struct FakeAdb {
     info: Mutex<HashMap<String, AdbInfo>>,
     /// The Logcats a followed Logcat was told to read instead, oldest first.
     replaced: Mutex<Vec<LogcatSpec>>,
+    /// The hosts that pair, with the connect endpoint mDNS finds for each ([`FakeRemote::adb_pairs`]).
+    pairing: Mutex<HashMap<String, Option<(String, u16)>>>,
 }
 
 /// One Terminal shell a [`FakeRemote`] runs: its pid, and whether it was
@@ -635,6 +646,12 @@ impl FakeRemote {
         log_core::adb::Found { serial: serial.into(), state, model: Some(model.into()), product: None, transport_id: None, reach: log_core::adb::Reach::of_serial(serial) }
     }
 
+    /// The device at `host` pairs (Pair with code), and mDNS then finds `connect` for it (None:
+    /// not advertised); any other host fails to pair. Every pairing asked is in [`FakeRemote::paired`].
+    pub fn adb_pairs(&self, host: &str, connect: Option<(&str, u16)>) {
+        self.adb.pairing.lock().unwrap().insert(host.to_string(), connect.map(|(h, p)| (h.to_string(), p)));
+    }
+
     /// The apps every ADB Device lists.
     pub fn adb_apps(&self, apps: &[&str]) {
         *self.adb.apps.lock().unwrap() = apps.iter().map(|a| a.to_string()).collect();
@@ -645,6 +662,29 @@ impl FakeRemote {
         let mut v: Vec<LogcatSpec> = self.follows.lock().unwrap().iter().filter_map(|f| if let Follow::Logcat(s) = &f.what { Some(s.clone()) } else { None }).collect();
         v.extend(self.adb.replaced.lock().unwrap().iter().cloned());
         v
+    }
+
+    /// What a Test of the Device at `host` (an ADB Device: its serial, or `host:port`) says, in
+    /// place of what its words say.
+    pub fn probe_says(&self, host: &str, result: Result<String, String>) {
+        self.probe_says.lock().unwrap().insert(host.to_string(), result);
+    }
+
+    /// The Test of an ADB Device: as its serial says (see [`FakeAdb`]), naming the model adb lists.
+    fn probe_adb(&self, d: &Device) -> Result<String, String> {
+        let key = if d.adb_serial.trim().is_empty() { format!("{}:{}", d.host.trim(), d.port) } else { d.adb_serial.trim().to_string() };
+        if key.contains("gone") {
+            return Err("Not plugged in, or USB debugging is off (Settings › Developer options)".into());
+        }
+        let ready = self.adb.allowed.lock().unwrap().contains(&key);
+        if key.contains("unauth") && !ready {
+            return Err("unauthorized: accept the prompt on the phone".into());
+        }
+        if key.contains("offline") && !ready {
+            return Err("offline: unplug it and plug it back, or restart Wireless debugging".into());
+        }
+        let model = self.adb.found.lock().unwrap().as_ref().and_then(|r| r.as_ref().ok()).and_then(|l| l.iter().find(|f| f.serial == key).map(|f| f.display_model())).unwrap_or(key);
+        Ok(format!("{model} · device"))
     }
 
     /// The device of `serial` is allowed (USB debugging) or back from offline.
@@ -695,10 +735,28 @@ impl Remote for FakeRemote {
         Some(rx)
     }
 
+    fn pair(&self, addr: &str, code: &str, _sure: bool) -> Result<Paired, PairError> {
+        self.paired.lock().unwrap().push((addr.to_string(), code.to_string()));
+        let host = addr.trim().rsplit_once(':').map_or(addr.trim(), |(h, _)| h).to_string();
+        match self.adb.pairing.lock().unwrap().get(&host) {
+            Some(connect) => Ok(Paired { said: format!("Paired with {host}"), connect: connect.clone() }),
+            None => Err(PairError::Failed(format!("Failed to pair to {addr}: no such device"))),
+        }
+    }
+
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
         if d.kind != Kind::Adb {
             return Err(format!("{} has no apps to list", d.name));
         }
+        Ok(self.adb.apps.lock().unwrap().clone())
+    }
+
+    fn draft_packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        if d.kind != Kind::Adb {
+            return Err(format!("{} has no apps to list", d.name));
+        }
+        self.listed.lock().unwrap().push(d.clone());
+        self.probe_adb(d)?;
         Ok(self.adb.apps.lock().unwrap().clone())
     }
 
@@ -762,6 +820,41 @@ impl Remote for FakeRemote {
             }
             let _ = events.send(ConnEvent::Ready(Some(38)));
         });
+    }
+
+    fn probe(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) -> Result<String, String> {
+        self.probed.lock().unwrap().push(d.clone());
+        let key = match d.kind {
+            Kind::Adb if !d.adb_serial.trim().is_empty() => d.adb_serial.trim().to_string(),
+            Kind::Adb => format!("{}:{}", d.host.trim(), d.port),
+            _ => d.host.clone(),
+        };
+        if let Some(said) = self.probe_says.lock().unwrap().get(&key).cloned() {
+            return said;
+        }
+        if d.kind == Kind::Adb {
+            return self.probe_adb(d);
+        }
+        if self.down.load(Ordering::SeqCst) || d.host.contains("down") {
+            return Err(format!("No answer from {}:{}", d.host, d.port));
+        }
+        if d.host.contains("newkey") && !self.trusted.lock().unwrap().contains(&d.name) {
+            let (reply, answer) = oneshot::channel();
+            let _ = events.send(ConnEvent::HostKey { fingerprint: format!("SHA256:fake-{}", d.host), reply });
+            if !answer.blocking_recv().unwrap_or(false) {
+                return Err("Host key refused".into());
+            }
+            self.trusted.lock().unwrap().insert(d.name.clone());
+        }
+        if d.host.contains("pw") {
+            let (reply, answer) = oneshot::channel();
+            let _ = events.send(ConnEvent::Ask { title: format!("{} asks for a password", d.name), prompts: vec![("Password".into(), false)], reply });
+            match answer.blocking_recv().ok().flatten() {
+                Some(v) if v.first().is_some_and(|c| !c.is_empty()) => {}
+                _ => return Err("Cancelled".into()),
+            }
+        }
+        Ok(format!("Signed in as {}", d.user))
     }
 
     fn disconnect(&self, d: &Device) {

@@ -1,13 +1,14 @@
 //! The Add Device dialog: a card over the window in the style of the Open
 //! picker, holding the Device Settings form (`settings::sections`) with
 //! its own head ("Add Device") and foot (the reason a save failed, Cancel,
-//! Add). Nothing is written until Add: the draft is
+//! Add and Connect, Add). Nothing is written until Add: the draft is
 //! `drafts[settings::ADDING]`, which is neither in the Devices list nor in
 //! the files. Duplicate opens it filled from a Device.
 
 use super::Adding;
+use super::form_index::{INDEX_W, Nav};
 use super::settings::{self, ADDING, Mode};
-use crate::device::{Device, Kind};
+use crate::device::{Device, Kind, Store};
 use crate::kit::*;
 use crate::picker_ui::{DIALOG_RADIUS, DIALOG_TOP, DIALOG_W};
 use crate::state::*;
@@ -16,6 +17,8 @@ use nsh_core::prelude::*;
 
 /// The card keeps this share of the window's height (a long form scrolls inside it).
 const DIALOG_H: f32 = 0.85; // token-ok: the dialog's own share of the window's height
+/// The card is the picker's width for the form, and the section index's beside it.
+const CARD_W: f32 = DIALOG_W + INDEX_W;
 /// How long the new Device's row in the dock keeps its accent.
 const FLASH_MS: u64 = 1500; // token-ok: the new row's accent lasts a moment
 
@@ -41,6 +44,7 @@ pub fn open_empty(w: Ws) {
 
 /// Closes the dialog and drops the draft.
 fn close(w: Ws) {
+    w.dev.route_menu.set(None);
     w.dev.adding.set(None);
     w.dev.form_error.set(None);
     w.dev.drafts.update(|m| {
@@ -53,6 +57,15 @@ pub fn cancel(w: Ws) {
     close(w);
 }
 
+/// Esc: the Jump Server menu, while it is open, takes it first.
+fn escape(w: Ws) {
+    if w.dev.route_menu.with_untracked(|m| m.is_some()) {
+        w.dev.route_menu.set(None);
+    } else {
+        cancel(w);
+    }
+}
+
 /// Whether the form is not as it was opened.
 fn changed(w: Ws) -> bool {
     let seed = w.dev.adding.with_untracked(|a| a.as_ref().map(|a| a.seed.clone()));
@@ -62,7 +75,28 @@ fn changed(w: Ws) -> bool {
 /// Add (Enter in a one-line field, ⌘/Ctrl+Enter): saves the Device. When it cannot be saved the
 /// dialog stays and says why on its foot.
 pub fn add(w: Ws) {
-    let Some(d) = settings::draft(w, ADDING) else { return };
+    save(w);
+}
+
+/// Add and Connect (⌘/Ctrl+Shift+Enter): saves as Add does, then connects as a double click on the row
+/// does. A save that fails connects nothing; a connect that fails leaves the Device saved and says so in its tab.
+pub fn add_and_connect(w: Ws) {
+    if let Some(name) = save(w) {
+        super::open(w, &name);
+    }
+}
+
+/// The save both buttons share: the saved Device's final name (the default when none was typed), or
+/// `None` with the reason on the dialog's foot.
+fn save(w: Ws) -> Option<String> {
+    let mut d = settings::draft(w, ADDING)?;
+    // An empty Name takes the Device's default; one typed is never replaced.
+    if d.name.trim().is_empty() {
+        d.name = Store::load().default_name(&d);
+    }
+    if !settings::check(w, ADDING, &d) {
+        return None;
+    }
     let from = w.dev.adding.with_untracked(|a| a.as_ref().and_then(|a| a.from.clone()));
     match super::cmds::save_device_from(w, ADDING, &d, false, from.as_deref()) {
         Ok(()) => {
@@ -84,8 +118,12 @@ pub fn add(w: Ws) {
                 })
             });
             w.say(format!("Added {name}"));
+            Some(name)
         }
-        Err(e) => w.dev.form_error.set(Some((ADDING.to_string(), e))),
+        Err(e) => {
+            w.dev.form_error.set(Some(super::FormError { key: ADDING.to_string(), text: e, field: None }));
+            None
+        }
     }
 }
 
@@ -93,8 +131,9 @@ pub fn add(w: Ws) {
 pub fn overlay(w: Ws) -> impl IntoElement {
     when(move || w.dev.adding.with(|a| a.is_some()), move || {
         let always = KeyOptions { when: When::Always, ..KeyOptions::default() };
-        on_key_with("escape", always, move |_| cancel(w));
+        on_key_with("escape", always, move |_| escape(w));
         on_key_with("mod+enter", always, move |_| add(w));
+        on_key_with("mod+shift+enter", always, move |_| add_and_connect(w));
         view()
             .absolute()
             .top(px(0.0))
@@ -114,10 +153,67 @@ pub fn overlay(w: Ws) -> impl IntoElement {
     })
 }
 
-/// The card: head, the form (it scrolls), foot.
-fn card(w: Ws) -> View {
+/// The height of the fade over an edge of the card's body while more of it lies beyond.
+const FADE_H: f32 = 20.0; // token-ok: the height of the body's edge fade
+
+/// `content` in a scroll view that fills the space left, with a fade over its top and bottom edge
+/// while there is more above or below: the foot's divider and the head's are not the only sign.
+/// The fades take no clicks and hold no room.
+fn faded_scroll(nav: &Nav, content: View) -> View {
+    let (view_h, content_h, at) = (signal(0.0f32), signal(0.0f32), signal(0.0f32));
+    let (seen, sized, filled) = (nav.clone(), nav.clone(), nav.clone());
     view()
-        .w(px(DIALOG_W))
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .relative()
+        .child(
+            scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .test_id("add-dialog-body")
+                .element_ref(&nav.scroller())
+                .on_layout(move |b: &Bounds<Points>| {
+                    view_h.set(b.size.height.0);
+                    sized.viewport(b.size.height.0);
+                })
+                .on_scroll(move |e: &ScrollEvent| {
+                    seen.scrolled(e);
+                    at.set(e.offset.y.0);
+                    view_h.set(e.size.height.0);
+                    content_h.set(e.content_size.height.0);
+                })
+                .child(content.on_layout(move |b: &Bounds<Points>| {
+                    content_h.set(b.size.height.0);
+                    filled.content(b.size.height.0);
+                })),
+        )
+        .child(fade(true, move || at.get() > 1.0))
+        .child(fade(false, move || content_h.get() - view_h.get() - at.get() > 1.0))
+}
+
+/// One edge's fade: the card's ground, opaque at the edge and clear towards the body, shown while `shown`.
+fn fade(top: bool, shown: impl Fn() -> bool + 'static) -> View {
+    let ground = pal::BG.get();
+    let v = view()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .h(px(FADE_H))
+        .pointer_events(PointerEvents::None)
+        .gradient_from(rgb(ground))
+        .gradient_to(rgba(ground << 8))
+        .opacity(move || if shown() { 1.0f32 } else { 0.0 });
+    if top { v.top(px(0.0)).bg_linear_to_b() } else { v.bottom(px(0.0)).bg_linear_to_t() }
+}
+
+/// The card: head, the section index at the left of the form (it scrolls), foot.
+fn card(w: Ws) -> View {
+    let nav = Nav::new(0.0);
+    view()
+        .w(px(CARD_W))
+        // A window narrower than the card (the index makes it wider than the picker) shrinks it.
+        .max_w(percentage(0.9))
         // A height, not a max height: the form scrolls inside a card of known height, and its foot (Add)
         // stays in view. With only a max, the scroll's basis of 0 collapsed the form to nothing.
         .h(percentage(DIALOG_H))
@@ -136,7 +232,14 @@ fn card(w: Ws) -> View {
                 .border_color(rgb(pal::LINE.get()))
                 .child(ui("Add Device").text_size(px(font::TITLE)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get()))),
         )
-        .child(scroll().flex_1().min_h(px(0.0)).child(view().px(px(sp::SECTION)).pb(px(sp::SECTION)).child(settings::sections(w, ADDING.to_string(), Mode::Create))))
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex_row()
+                .child(nav.index(w, ADDING))
+                .child(faded_scroll(&nav, view().px(px(sp::SECTION)).pb(px(sp::SECTION)).child(settings::sections(w, ADDING.to_string(), Mode::Create, &nav)))),
+        )
         .child(
             view()
                 .flex_none()
@@ -149,6 +252,7 @@ fn card(w: Ws) -> View {
                 .border_color(rgb(pal::LINE.get()))
                 .child(view().flex_1().min_w(px(0.0)).child(settings::error_line(w, ADDING, "add-dialog-error")))
                 .child(super::tab::button("Cancel", "add-dialog-cancel", false, move || cancel(w)))
+                .child(super::tab::button("Add and Connect", "add-dialog-add-connect", false, move || add_and_connect(w)))
                 .child(super::tab::button("Add", "add-dialog-add", true, move || add(w))),
         )
 }

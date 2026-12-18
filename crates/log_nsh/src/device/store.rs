@@ -7,10 +7,38 @@ use log_core::remote::ssh_config::{self, Env, RealFs};
 use std::path::PathBuf;
 
 
+/// What the form says when a Device cannot be saved: the line, and the id of the form field it is
+/// about (outlined in the error color), when there is one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invalid {
+    pub field: Option<&'static str>,
+    pub message: String,
+}
+
+impl Invalid {
+    fn at(field: &'static str, message: impl Into<String>) -> Self {
+        Invalid { field: Some(field), message: message.into() }
+    }
+}
+
+/// Said for a Port that is not digits only, or not from 1 to 65535.
+pub const PORT_MESSAGE: &str = "Port is a number from 1 to 65535";
+
+/// Said for an SSH Device with no host.
+pub const HOST_MESSAGE: &str = "Enter an address";
+
 /// Every saved Device: the Servers of `servers.json` and the rest of `devices.json`.
 pub struct Store {
     pub servers: ServerStore,
     pub extras: Vec<Extra>,
+}
+
+/// `base`, or `base 2`, `base 3`… the first that is not `taken`.
+pub fn free_name_by(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n.as_str())).unwrap()
 }
 
 fn servers_file() -> PathBuf {
@@ -102,10 +130,57 @@ impl Store {
 
     /// `base`, or `base 2`, `base 3`… when a Device has that name.
     pub fn free_name(&self, base: &str) -> String {
-        if !self.taken(base) {
-            return base.to_string();
+        free_name_by(base, |n| self.taken(n))
+    }
+
+    /// The name an Add takes for `d` when its Name is empty: what [`Device::default_name`] says,
+    /// made free (`10.0.0.5 2`…); empty when `d` has nothing to name it by yet.
+    pub fn default_name(&self, d: &Device) -> String {
+        let base = d.default_name();
+        if base.is_empty() { base } else { self.free_name(&base) }
+    }
+
+    /// Whether `d` (found by `old_name`) can be saved: a name not taken and not blank, and what
+    /// [`Store::validate_reach`] asks. The form asks this before it saves, to outline the field;
+    /// `put_from` asks it again, so no other way in saves what the form would not.
+    pub fn validate(&self, old_name: &str, d: &Device) -> Result<(), Invalid> {
+        if d.name != old_name && self.taken(&d.name) {
+            return Err(Invalid::at("set-name", format!("A Device is already called {}", d.name)));
         }
-        (2..).map(|i| format!("{base} {i}")).find(|n| !self.taken(n)).unwrap()
+        Self::validate_reach(d)?;
+        if d.name.trim().is_empty() {
+            return Err(Invalid::at("set-name", "A Device needs a name"));
+        }
+        Ok(())
+    }
+
+    /// Whether `d` says where to reach it, by its Connection Type: SSH, a host and a user; ADB, a
+    /// serial or an address; and a Port from 1 to 65535 for every type that has one (ADB: only over
+    /// Wi-Fi, with an address). A Test asks this alone: a Device with no name can be tested. An ADB
+    /// Device with neither is reported at the serial field; the form shows the Address instead when
+    /// it is entered over Wi-Fi.
+    pub fn validate_reach(d: &Device) -> Result<(), Invalid> {
+        if d.kind == Kind::Ssh {
+            if d.host.trim().is_empty() {
+                return Err(Invalid::at("set-host", HOST_MESSAGE));
+            }
+            if d.user.trim().is_empty() {
+                return Err(Invalid::at("set-user", "Enter a user"));
+            }
+        }
+        if d.kind == Kind::Adb && d.adb_serial.trim().is_empty() && d.host.trim().is_empty() {
+            return Err(Invalid::at("set-adb-serial", "Enter a serial (USB) or an address (Wi-Fi)"));
+        }
+        // An ADB Device over USB (a serial, no address) has no port to ask for.
+        let has_port = match d.kind {
+            Kind::Ssh | Kind::Telnet | Kind::Browser => true,
+            Kind::Adb => !d.host.trim().is_empty(),
+            Kind::Serial => false,
+        };
+        if has_port && d.port == 0 {
+            return Err(Invalid::at("set-port", PORT_MESSAGE));
+        }
+        Ok(())
     }
 
     /// Writes `d` (found by `old_name`), as Device Settings saves it.
@@ -118,22 +193,12 @@ impl Store {
     /// (keepalive…) taken from `from`'s. Its Server is its own: a new id, not imported, and no
     /// password or passphrase remembered (the Keychain keeps those by the original's id).
     pub fn put_from(&mut self, old_name: &str, d: &Device, from: Option<&str>) -> Result<(), String> {
-        if d.name.trim().is_empty() {
-            return Err("A Device needs a name".to_string());
-        }
-        if d.name != old_name && self.taken(&d.name) {
-            return Err(format!("A Device is already called {}", d.name));
-        }
+        self.validate(old_name, d).map_err(|e| e.message)?;
         // A Device whose kind changed moves between the two files.
         let old_server = self.servers.by_name(old_name).cloned();
         self.extras.retain(|e| e.name != old_name);
         if d.kind == Kind::Ssh {
-            let auth = match d.sign_in {
-                SignIn::Agent => AuthMethod::Agent { socket: Default::default(), preferred_key: None },
-                SignIn::Key => AuthMethod::Key { path: d.key_path.clone() },
-                SignIn::Password if d.asks => AuthMethod::KeyboardInteractive,
-                SignIn::Password => AuthMethod::Password,
-            };
+            let auth = d.auth();
             let copied = from.and_then(|f| self.servers.by_name(f)).cloned().map(|mut c| {
                 c.id = String::new();
                 c.origin = None;
@@ -144,8 +209,11 @@ impl Store {
             s.name = d.name.clone();
             s.host = d.host.clone();
             s.user = d.user.clone();
-            s.port = if d.port == 0 { 22 } else { d.port };
+            s.port = d.port;
             s.auth = auth;
+            if let Some(alias) = &d.imported {
+                s.origin = Some(Origin::SshConfig { alias: alias.clone() });
+            }
             s.needs_sign_in_prompt = d.asks;
             s.tags = d.tags.clone();
             s.jump_server_id = d.jump.as_ref().and_then(|j| self.servers.by_name(j)).map(|j| j.id.clone());
@@ -291,5 +359,70 @@ impl Store {
         self.servers.save(s).map_err(|e| e.message())?;
         self.save()?;
         Ok((name, path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> Store {
+        Store { servers: ServerStore::default(), extras: Vec::new() }
+    }
+
+    fn ssh(host: &str, user: &str, port: u16) -> Device {
+        let mut d = Device::new("prod", Kind::Ssh);
+        d.host = host.into();
+        d.user = user.into();
+        d.port = port;
+        d
+    }
+
+    #[test]
+    fn ssh_needs_host_user_and_a_port() {
+        let s = store();
+        assert_eq!(s.validate("", &ssh("", "ops", 22)), Err(Invalid::at("set-host", "Enter an address")));
+        assert_eq!(s.validate("", &ssh("10.0.0.9", " ", 22)), Err(Invalid::at("set-user", "Enter a user")));
+        assert_eq!(s.validate("", &ssh("10.0.0.9", "ops", 0)), Err(Invalid::at("set-port", PORT_MESSAGE)));
+        assert_eq!(s.validate("", &ssh("10.0.0.9", "ops", 22)), Ok(()));
+    }
+
+    #[test]
+    fn where_to_reach_it_is_asked_without_a_name() {
+        let mut d = ssh("10.0.0.9", "ops", 22);
+        d.name.clear();
+        assert_eq!(Store::validate_reach(&d), Ok(()), "a Test needs no name");
+        assert_eq!(store().validate("", &d), Err(Invalid::at("set-name", "A Device needs a name")));
+        assert_eq!(Store::validate_reach(&ssh("", "ops", 22)), Err(Invalid::at("set-host", HOST_MESSAGE)));
+        assert_eq!(Store::validate_reach(&ssh("10.0.0.9", "ops", 0)), Err(Invalid::at("set-port", PORT_MESSAGE)));
+    }
+
+    #[test]
+    fn adb_needs_a_serial_or_an_address() {
+        let s = store();
+        let mut d = Device::new("pixel", Kind::Adb);
+        assert_eq!(s.validate("", &d), Err(Invalid::at("set-adb-serial", "Enter a serial (USB) or an address (Wi-Fi)")));
+        d.adb_serial = "R58N".into();
+        assert_eq!(s.validate("", &d), Ok(()));
+        d.port = 0;
+        assert_eq!(s.validate("", &d), Ok(()), "over USB there is no port to ask for");
+        d.port = 5555;
+        d.adb_serial.clear();
+        d.host = "192.168.1.20".into();
+        assert_eq!(s.validate("", &d), Ok(()));
+        d.port = 0;
+        assert_eq!(s.validate("", &d), Err(Invalid::at("set-port", PORT_MESSAGE)));
+    }
+
+    #[test]
+    fn browser_needs_a_port_serial_does_not() {
+        let s = store();
+        let mut d = Device::new("chrome", Kind::Browser);
+        assert_eq!(s.validate("", &d), Ok(()));
+        d.port = 0;
+        assert_eq!(s.validate("", &d), Err(Invalid::at("set-port", PORT_MESSAGE)));
+        let mut board = Device::new("board", Kind::Serial);
+        board.port = 0;
+        assert_eq!(s.validate("", &board), Ok(()));
     }
 }

@@ -24,10 +24,10 @@ mod fake_shell;
 
 pub use adb::{AdbInfo, AdbRemote, LogcatSpec};
 pub use remote::{
-    CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, Pipe, Remote, ResumeFrom, Router, Shell, ShellIn, Wrote, beside, download_until, glob_newest, glob_picks, is_glob, local_meta, mode_to_set, remote, set_local_mtime, set_remote, write_tag,
+    CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, PairError, Paired, Pipe, Remote, ResumeFrom, Router, Shell, ShellIn, Wrote, beside, download_until, glob_newest, glob_picks, is_glob, local_meta, mode_to_set, remote, set_local_mtime, set_remote, write_tag,
 };
 pub use ssh::SshRemote;
-pub use store::Store;
+pub use store::{HOST_MESSAGE, Invalid, PORT_MESSAGE, Store, free_name_by};
 #[cfg(any(test, feature = "testing"))]
 pub use fake::FakeRemote;
 
@@ -208,6 +208,19 @@ impl Device {
         }
     }
 
+    /// The name Add gives this Device when its Name is empty, before it is made free: SSH and
+    /// Telnet the host, a Browser `browser-<port>`, ADB the serial (or, over Wi-Fi, the address),
+    /// Serial its port. Empty when there is nothing to name it by yet.
+    pub fn default_name(&self) -> String {
+        match self.kind {
+            Kind::Ssh | Kind::Telnet => self.host.trim().to_string(),
+            Kind::Browser if self.port == 0 => String::new(),
+            Kind::Browser => format!("browser-{}", self.port),
+            Kind::Adb => [self.adb_serial.trim(), self.host.trim()].into_iter().find(|s| !s.is_empty()).unwrap_or_default().to_string(),
+            Kind::Serial => self.serial_port.trim().to_string(),
+        }
+    }
+
     /// Changes the Connection Type, as the form's "Connect with" does: the port goes to the new
     /// kind's usual one (22, 23, 5555, 9222) while it still holds the old kind's usual one, so a
     /// port the user typed stays. Host and the other fields keep their text.
@@ -216,6 +229,17 @@ impl Device {
             self.port = Device::new("", kind).port;
         }
         self.kind = kind;
+    }
+
+    /// How an SSH Device signs in, as a Server keeps it.
+    pub fn auth(&self) -> log_core::remote::server::AuthMethod {
+        use log_core::remote::server::AuthMethod;
+        match self.sign_in {
+            SignIn::Agent => AuthMethod::Agent { socket: Default::default(), preferred_key: None },
+            SignIn::Key => AuthMethod::Key { path: self.key_path.clone() },
+            SignIn::Password if self.asks => AuthMethod::KeyboardInteractive,
+            SignIn::Password => AuthMethod::Password,
+        }
     }
 
     /// ADB: its default app (the Device Variable `package`) as written,
@@ -370,11 +394,6 @@ pub fn dir_of(path: &str) -> String {
 pub fn vars_text(vars: &[(String, String)]) -> String {
     vars.iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>().join("\n")
 }
-
-/// The names a Device Variable cannot have, as the Settings hint says them:
-/// `args` and names of only digits are what is typed after a command;
-/// `device` and `user` are the Device's own.
-pub const RESERVED_VARS: &str = "args, device, user or only digits";
 
 /// A line of the Variables field that is not kept, and why.
 #[derive(Clone, PartialEq, Debug)]
