@@ -401,7 +401,7 @@ fn settings(w: Ws) -> Value {
                     let value = match d.kind {
                         PrefKind::Switch(_) => json!(p.switch(d.key)),
                         PrefKind::Number { .. } => json!(p.number(d.key)),
-                        PrefKind::Choice { .. } | PrefKind::Theme | PrefKind::Folder { .. } | PrefKind::Path { .. } | PrefKind::Command { .. } => json!(p.choice(d.key)),
+                        PrefKind::Choice { .. } | PrefKind::Theme | PrefKind::Text { .. } | PrefKind::Folder { .. } | PrefKind::Path { .. } | PrefKind::Command { .. } => json!(p.choice(d.key)),
                     };
                     let mut o = json!({ "key": d.key, "label": d.label, "page": format!("{:?}", d.page).to_ascii_lowercase(), "value": value });
                     if crate::mcp::gate::blocked_pref(d.key) {

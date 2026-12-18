@@ -524,7 +524,7 @@ fn connected(w: Ws, name: String) -> View {
         .border_1()
         .border_color(rgb(pal::LINE.get()))
         .bg(rgb(pal::BG.get()))
-        .font_family(MONO)
+        .font_family(crate::kit::mono_family())
         .text_size(px(font::MD))
         .placeholder("localhost:3000/*")
         .label("URL Pattern")

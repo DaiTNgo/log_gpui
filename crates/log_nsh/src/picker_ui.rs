@@ -482,7 +482,7 @@ fn names_panel(w: Ws, now: IntoNow) -> View {
                         .rounded(px(radius::MD))
                         .border_1()
                         .border_color(move || rgb(if v1().bad { pal::ERROR_EDGE.get() } else { pal::LINE.get() }))
-                        .font_family(MONO)
+                        .font_family(crate::kit::mono_family())
                         .text_size(px(font::MONO))
                         .label(label_text)
                         .value(move || v2().value)
@@ -1522,7 +1522,7 @@ fn path_field(w: Ws) -> impl IntoElement {
     let (pk_q, o) = (w.pk.q, w.pk.opt);
     input()
         .flex_1()
-        .font_family(MONO)
+        .font_family(crate::kit::mono_family())
         .text_size(px(font::LG))
         // Quick Connect: what to type, in place of a line saying it.
         .placeholder(move || if o.quick.get() { "user@host[:port][:/path]".to_string() } else { "Open a file, folder, *.log or user@host:/path".to_string() })

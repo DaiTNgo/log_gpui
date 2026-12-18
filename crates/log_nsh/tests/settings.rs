@@ -162,6 +162,44 @@ fn a_switch_and_a_number_are_kept_for_the_next_start() {
 }
 
 #[test]
+fn the_data_font_and_its_size_are_kept_and_a_size_out_of_range_is_refused() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let mut app = app();
+        app.press("id:settings").unwrap();
+        settle(&mut app, 300);
+        app.press("id:set-page-look").unwrap();
+        settle(&mut app, 300);
+        assert_eq!(app.screen().input_text("id:set-dataFontSize-input").unwrap(), Some("12"));
+        retype(&mut app, "id:set-dataFont-input", "JetBrains Mono");
+        app.submit("id:set-dataFont-input").unwrap();
+        retype(&mut app, "id:set-dataFontSize-input", "14");
+        app.submit("id:set-dataFontSize-input").unwrap();
+        settle(&mut app, 300);
+        // Out of range: said in place, the field shows the size that stays.
+        retype(&mut app, "id:set-dataFontSize-input", "99");
+        app.submit("id:set-dataFontSize-input").unwrap();
+        settle(&mut app, 200);
+        assert!(texts(&app).iter().any(|x| x.starts_with("“99” is not a whole number from 8 to 32")), "{:?}", texts(&app));
+        assert_eq!(app.screen().input_text("id:set-dataFontSize-input").unwrap(), Some("14"));
+    }
+    let kept = std::fs::read_to_string(dir().join("config/settings.tsv")).unwrap();
+    assert!(kept.contains("dataFont\tJetBrains Mono") && kept.contains("dataFontSize\t14"), "{kept}");
+
+    let mut app = app();
+    app.press("id:settings").unwrap();
+    settle(&mut app, 300);
+    app.press("id:set-page-look").unwrap();
+    settle(&mut app, 300);
+    assert_eq!(app.screen().input_text("id:set-dataFont-input").unwrap(), Some("JetBrains Mono"), "kept across a new app");
+    app.press("id:reset-dataFont").unwrap();
+    app.press("id:reset-dataFontSize").unwrap();
+    settle(&mut app, 200);
+    let kept = std::fs::read_to_string(dir().join("config/settings.tsv")).unwrap();
+    assert!(kept.is_empty(), "{kept}");
+}
+
+#[test]
 fn a_bad_template_says_why_and_closing_with_changes_asks() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut app = app();

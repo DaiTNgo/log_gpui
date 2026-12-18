@@ -193,7 +193,7 @@ fn card_line(w: Ws, c: Card, row: usize, dim: bool, can_x: bool) -> View {
         .test_id(&format!("bm-{k}-line-{num}"))
         .on_press(move || w.show_line(row))
         .child(mono(spaced(num)).w(px(LINE_NO_W)).pr(px(sp::LG)).text_right().text_size(px(font::CAP)).text_color(rgb(pal::GHOST.get())))
-        .child(view().flex_1().min_w(px(0.0)).overflow_hidden().child(crate::marks::painted(&line, font::MONO, &paint).truncate()))
+        .child(view().flex_1().min_w(px(0.0)).overflow_hidden().child(crate::marks::painted(&line, crate::kit::data_font::size(), &paint).truncate()))
         .child(when(move || can_x, move || {
             view()
                 .w(px(size::BTN_XS))

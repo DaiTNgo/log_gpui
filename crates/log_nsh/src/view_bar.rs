@@ -143,7 +143,7 @@ pub fn go_to_field(w: Ws) -> View {
             input()
                 .flex_1()
                 .min_w(px(0.0))
-                .font_family(MONO)
+                .font_family(crate::kit::mono_family())
                 .text_size(px(font::MD))
                 .placeholder("Go to time")
                 .label("Go to time")
@@ -390,7 +390,7 @@ pub fn search_field(w: Ws) -> View {
     };
     let on_enter = step.clone();
     let field_input = input()
-        .font_family(MONO)
+        .font_family(crate::kit::mono_family())
         .text_size(px(FIELD_TEXT))
         .placeholder(move || {
             if regex.get() {
