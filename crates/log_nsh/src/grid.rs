@@ -474,7 +474,14 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
         .cursor_pointer()
         .label("Click, drag or Shift-click to select lines")
         .row_id(|| format!("{pre}gutter-{}", n + 1))
-        .on_press(move |e: &PressEvent| g.press(w, at, n, e.modifiers.shift, e.modifiers.cmd || e.modifiers.ctrl))
+        .on_press(move |e: &PressEvent| {
+            let (m, p) = (e.modifiers, crate::picker::Platform::current());
+            // ⌃-click on a Mac opens the lines' menu: the selection stays as it is.
+            if p.is_secondary_click(m.cmd, m.ctrl) {
+                return;
+            }
+            g.press(w, at, n, m.shift, p.adds_to_selection(m.cmd, m.ctrl))
+        })
         // A drag: the moves come to the gutter it started on; the rows passed are the distance over the row height.
         .on_touch(move |e: &TouchEvent| {
             let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };

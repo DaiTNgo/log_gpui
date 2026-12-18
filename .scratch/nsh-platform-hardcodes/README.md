@@ -26,6 +26,9 @@ Windows 11 Cloud PC (no GPU), besides macOS.
 - 06 Title bar ignores the window controls on the right (Windows, Linux) — **gear and ⌘K under the caption buttons**
 - 07 Title shows the launch folder's name when no `.logviewer/` is found
 - 08 `com.example.lognsh` app id on Windows and Linux
+- 09 Ctrl-click adds lines to the selection on macOS (log grid) — added 2026-12-18
+- 10 Live tail on Windows never says "replaced" — added 2026-12-18
+- 11 nsh CI checks the wrong nsh version and has no Linux job — added 2026-12-18
 
 ## Title bar per platform (added 2026-12-14)
 
@@ -41,3 +44,16 @@ above this custom bar: check then). Heights: 34 pt bar, controls centered by nsh
 Not a target: `main.rs` refuses to build anywhere but macOS/Windows/Linux. If iOS/Android ever is one,
 the list starts with: the bar ignores `safe_area` (it would sit under the status bar / notch), the UI
 leans on hover and keyboard, `Platform::current()` maps everything not macOS/Windows to Linux paths.
+
+## Same on every OS (review 2026-12-18)
+
+Decision: keep each OS's own conventions (Finder/Explorer/Folder, This Mac/PC/Computer, ⌘ vs Ctrl labels,
+⌘[ ⌘] ⌘R on the Mac vs Alt+← Alt+→ F5 elsewhere in the Devices list, ⌃C in the Terminal, PowerShell vs
+`tee` sample, config folders), and fix only what breaks them: tickets 09–11.
+
+Looked at and left as is:
+- `ctrl+g` (Go to Time), `ctrl+l` (Clear), `ctrl+shift+l` (`/launch`) are ⌃ on the Mac too: ⌃G is
+  Go to Line in common Mac editors, ⌃L clears a terminal there; ⌘G stays free for Find Next.
+- Owner-only modes (`0o700` cache, `0o600` MCP token) are Unix-only; on Windows `%APPDATA%` and
+  `%LOCALAPPDATA%` are already per-user by their ACLs.
+- `process_limit()` is a fixed 8192 on Windows: it has no small per-process handle limit.

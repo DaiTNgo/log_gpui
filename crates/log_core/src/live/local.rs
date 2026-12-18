@@ -106,11 +106,28 @@ pub(crate) fn is_unlinked(file: &File) -> bool {
     file.metadata().is_ok_and(|m| std::os::unix::fs::MetadataExt::nlink(&m) == 0)
 }
 
-/// Windows tells no link count through std: a new file at the path is
-/// always "rotated".
+/// Windows tells no link count through std: the handle's standard info does.
+/// A file deleted while open is delete-pending (it keeps its name until the
+/// last handle closes) unless POSIX delete semantics removed the name at
+/// once (no link left): either way it has no name to come back to.
 #[cfg(windows)]
-pub(crate) fn is_unlinked(_file: &File) -> bool {
-    false
+pub(crate) fn is_unlinked(file: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileStandardInfo, GetFileInformationByHandleEx, FILE_STANDARD_INFO,
+    };
+    // SAFETY: the handle is valid for the life of `file`; the struct is plain
+    // data, and the size given is its own.
+    unsafe {
+        let mut info: FILE_STANDARD_INFO = std::mem::zeroed();
+        let ok = GetFileInformationByHandleEx(
+            file.as_raw_handle() as _,
+            FileStandardInfo,
+            (&mut info as *mut FILE_STANDARD_INFO).cast(),
+            std::mem::size_of::<FILE_STANDARD_INFO>() as u32,
+        );
+        ok != 0 && (info.DeletePending != 0 || info.NumberOfLinks == 0)
+    }
 }
 
 impl LocalFileSource {
@@ -309,7 +326,8 @@ fn drain(current: &mut Open, splitter: &mut LineSplitter, events: &Sender<Source
 
 #[cfg(test)]
 mod identity_tests {
-    use super::is_rotated;
+    use super::{is_rotated, is_unlinked};
+    use std::fs::File;
 
     #[test]
     fn two_different_known_identities_are_a_rotation() {
@@ -322,5 +340,21 @@ mod identity_tests {
         assert!(!is_rotated(None, None));
         assert!(!is_rotated(None, Some(3)));
         assert!(!is_rotated(Some(3), None));
+    }
+
+    /// Renamed away: the open file keeps a name. Deleted: it has none. The
+    /// same answer on every platform (Windows: delete-pending or no link).
+    #[test]
+    fn unlinked_only_when_the_open_file_lost_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.log");
+        std::fs::write(&path, "a\n").unwrap();
+        let file = File::open(&path).unwrap();
+        assert!(!is_unlinked(&file));
+        let moved = dir.path().join("app.log.1");
+        std::fs::rename(&path, &moved).unwrap();
+        assert!(!is_unlinked(&file), "renamed away is not unlinked");
+        std::fs::remove_file(&moved).unwrap();
+        assert!(is_unlinked(&file), "deleted while open is unlinked");
     }
 }
