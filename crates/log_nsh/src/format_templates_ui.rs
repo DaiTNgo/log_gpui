@@ -15,14 +15,12 @@
 //! Agent Tabs that followed the Template keep its rules as their own lists, and
 //! the status bar says so with an Undo that gives it back, `Undo::TemplateDeleted`).
 //!
-//! Entry points for others: [`open_templates_of`] (Settings ▸ Log Formats with
-//! a format's entry first), [`follower_counts`].
+//! Entry point for others: [`follower_counts`].
 
 use crate::formats;
 use crate::hl_template::{FormatKey, Template, TemplateId};
 use crate::hl_template_store as store;
 use crate::kit::*;
-use crate::prefs::SetPage;
 use crate::state::*;
 use nsh_core::element::{ElementRef, input};
 use nsh_core::keymap::When;
@@ -36,7 +34,7 @@ const RULES_INDENT: f32 = size::ICON + sp::MD;
 /// What the page keeps while it is open: one field of `SettingsState`.
 #[derive(Clone, Copy)]
 pub struct TemplatesState {
-    /// The format whose entry was asked for ([`open_templates_of`]): listed first, with a ground.
+    /// The format whose entry was asked for (`focus`): listed first, with a ground.
     pub focus: Signal<Option<FormatKey>>,
     /// The Templates shown opened (their rules read).
     pub open: Signal<Vec<TemplateId>>,
@@ -91,12 +89,6 @@ pub fn follower_counts(w: Ws) -> BTreeMap<TemplateId, usize> {
 }
 
 // ─── Entry point ─────────────────────────────────────────────────────────────
-
-/// Shows Settings ▸ Log Formats with the entry of `key` first and marked (for "Quản lý mẫu của ‹format›…" in a Log Space's Highlights).
-pub fn open_templates_of(w: Ws, key: FormatKey) {
-    w.set.tpl.focus.set(Some(key));
-    crate::settings::open(w, SetPage::Formats);
-}
 
 // ─── Changing a Template from the page ───────────────────────────────────────
 
@@ -343,14 +335,6 @@ fn template_row(w: Ws, key: &FormatKey, format_name: &str, t: &Template, is_defa
 /// The text of the Auto-detect entry and of an entry whose format is gone, as `(name, tag, help)`.
 pub(crate) fn auto_detect_text() -> (&'static str, &'static str, &'static str) {
     ("Auto-detect", "not editable", "Lines of files that no Log Format reads. It has no template of its own: it only holds Highlight Templates.")
-}
-
-/// The entry's name in sentences: a Log Format's, or Auto-detect.
-pub(crate) fn name_of(key: &FormatKey) -> String {
-    match key {
-        FormatKey::AutoDetect => auto_detect_text().0.to_string(),
-        FormatKey::Format(id) => formats::library().into_iter().find(|f| f.id == *id).map(|f| f.name).unwrap_or_else(|| id.clone()),
-    }
 }
 
 /// Formats that have Highlight Templates but are not in the library (a deleted Log Format): their Templates stay, to be found and removed.
