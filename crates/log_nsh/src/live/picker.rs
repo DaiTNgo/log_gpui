@@ -928,7 +928,7 @@ const OPT_FIELD_SM_W: f32 = 150.0; // token-ok: a file name, glob or time field
 
 /// A mono field of Options, `w_px` wide.
 fn opt_field(w_px: f32, label: &'static str, id: &'static str) -> nsh_core::element::Input {
-    input().w(px(w_px)).h(px(size::BTN)).px(px(sp::SM)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).font_family(MONO).text_size(px(font::MONO)).label(label).test_id(id)
+    input().w(px(w_px)).h(px(size::BTN)).px(px(sp::SM)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).font_family(crate::kit::mono_family()).text_size(px(font::MONO)).label(label).test_id(id)
 }
 
 /// The folder and the file name (or glob) apart: each edits the typed path.

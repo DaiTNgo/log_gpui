@@ -156,6 +156,88 @@ pub(crate) const MONO: &str = "IBM Plex Mono, Menlo, Consolas, monospace";
 /// The UI font: IBM Plex Sans, built in (`fonts`).
 pub(crate) const SANS: &str = "IBM Plex Sans, system-ui";
 
+/// The data font the user chose (Settings › Appearance › Data Font and Data
+/// Font Size): the family of the log rows and of every monospace text, and
+/// the size of the log rows. Process-wide, like [`pal`]: it is set when the
+/// setting changes (`settings::apply`), and the windows build their content
+/// again to show it.
+pub(crate) mod data_font {
+    use nsh_core::prelude::SharedString;
+    use std::sync::RwLock;
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    /// The size the log rows have unless the user sets one (pt).
+    pub const DEFAULT_SIZE: f32 = super::font::MONO;
+    /// The family the app brings (the first of [`super::MONO`]).
+    pub const BUILT_IN: &str = "IBM Plex Mono";
+
+    static SIZE: AtomicU32 = AtomicU32::new(DEFAULT_SIZE.to_bits());
+    static FAMILY: RwLock<String> = RwLock::new(String::new());
+
+    /// Use `family` (empty: the built-in one) and `size` (pt) from now on.
+    pub fn apply(family: &str, size: f32) {
+        SIZE.store(size.to_bits(), Relaxed);
+        *FAMILY.write().unwrap_or_else(|e| e.into_inner()) = family.trim().to_string();
+    }
+
+    /// The size of the log rows, in pt.
+    pub fn size() -> f32 {
+        f32::from_bits(SIZE.load(Relaxed))
+    }
+
+    /// The family list monospace text is drawn with: the one the user chose,
+    /// then the built-in stack, so a name that is not installed falls back.
+    pub fn family() -> SharedString {
+        stack(&FAMILY.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// [`family`] for the name `chosen`.
+    fn stack(chosen: &str) -> SharedString {
+        if chosen.is_empty() || chosen.eq_ignore_ascii_case(BUILT_IN) {
+            SharedString::from(super::MONO)
+        } else {
+            SharedString::from(format!("{chosen}, {}", super::MONO))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_chosen_family_comes_first_and_the_built_in_stack_stays_behind_it() {
+            assert_eq!(stack("").as_str(), crate::kit::MONO);
+            assert_eq!(stack("ibm plex mono").as_str(), crate::kit::MONO);
+            assert_eq!(stack("JetBrains Mono").as_str(), format!("JetBrains Mono, {}", crate::kit::MONO));
+        }
+
+        #[test]
+        fn rows_keep_their_height_at_the_default_size_and_grow_above_it() {
+            assert_eq!(row_scale(DEFAULT_SIZE), 1.0);
+            assert_eq!(row_scale(8.0), 1.0);
+            assert_eq!(row_scale(24.0), 2.0);
+        }
+    }
+
+    /// About the width of one character of a log row, from its size: Plex
+    /// Mono's advance, which other monospace fonts come near (the `+ 1`
+    /// character a width leaves covers the difference).
+    pub fn char_w() -> f32 {
+        size() * (super::font::MONO_CHAR_W / super::font::MONO)
+    }
+
+    /// `size` as a multiple of the default one, never below 1: what the rows'
+    /// height grows by, so a larger font keeps its room.
+    pub fn row_scale(size: f32) -> f32 {
+        (size / DEFAULT_SIZE).max(1.0)
+    }
+}
+
+/// The family monospace text is drawn with now ([`data_font::family`]).
+pub(crate) fn mono_family() -> SharedString {
+    data_font::family()
+}
+
 // ----- length & alpha tokens -------------------------------------------------
 // Every length, font weight and opacity of the UI comes from these, as every
 // color comes from `pal`: `sp` for gaps and padding, `radius` for corners,
@@ -398,7 +480,7 @@ pub(crate) fn icon(path: &'static str, size: f32) -> nsh_core::element::Svg {
 }
 
 pub(crate) fn mono(s: impl IntoReactive<SharedString>) -> Text {
-    text(s).font_family(MONO).text_size(px(font::MONO)).whitespace_nowrap()
+    text(s).font_family(mono_family()).text_size(px(data_font::size())).whitespace_nowrap()
 }
 
 pub(crate) fn ui(s: impl IntoReactive<SharedString>) -> Text {

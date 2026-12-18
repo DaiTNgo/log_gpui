@@ -37,7 +37,7 @@ impl SetPage {
 
     pub fn about(self) -> String {
         let text = match self {
-            SetPage::Appearance => "The colors of the whole app. Themes in Zed's format; add your own to the themes folder.",
+            SetPage::Appearance => "The colors and the font of the whole app. Themes in Zed's format; add your own to the themes folder.",
             SetPage::LogView => "How lines look in the view, the Focus Pane and the Inspector.",
             SetPage::Live => "How much of each remote file the app keeps and reads. One value for the whole app.",
             SetPage::Memory => "What the app keeps in memory for tabs you are not looking at, and on disk for large files.",
@@ -72,6 +72,8 @@ pub enum Kind {
     Choice { def: &'static str, opts: &'static [(&'static str, &'static str)] },
     /// A Theme by name (the list is read at run time: `theme_ui`); the default is "log_nsh Light".
     Theme,
+    /// Text typed and kept as it is (a font family); empty: `default` as said.
+    Text { default: &'static str },
     /// A folder of this computer, picked with the system's dialog; empty: `default` as said.
     Folder { default: &'static str },
     /// A program of this computer, picked with the system's dialog; empty:
@@ -106,8 +108,10 @@ pub const PERF_MONITOR_OPTS: &[(&str, &str)] = &[("off", "Off"), ("fps", "Frame 
 pub const DENSITY_OPTS: &[(&str, &str)] = &[("compact", "Compact"), ("comfortable", "Comfortable")];
 
 /// Every setting, page by page.
-pub const DEFS: [Def; 27] = [
+pub const DEFS: [Def; 29] = [
     def(SetPage::Appearance, "theme", "Theme", "all windows", "The colors of every window, light or dark. Moving through the list shows each one; Esc goes back.", Kind::Theme, true),
+    def(SetPage::Appearance, DATA_FONT, "Data Font", "log rows and code", "The font of the log lines and of all monospace text, by its family name as installed on this computer (JetBrains Mono, Consolas, Menlo). Empty, or a name this computer does not have: IBM Plex Mono, built into the app. A list of names works too (Fira Code, Menlo).", Kind::Text { default: "IBM Plex Mono" }, true),
+    def(SetPage::Appearance, DATA_FONT_SIZE, "Data Font Size", "log rows", "The size of the text of the log lines, from 8 to 32 pt. Rows and columns grow with it.", Kind::Number { def: 12, unit: "pt" }, true),
     def(SetPage::Appearance, "perfMonitor", "Performance Monitor", "all windows", "Measure how fast the app draws, to find what is slow. Frame rate: a small pill with the frames a second. Panel: the readings and the frame-cost trace. While on, the app's log gets one nsh::fps line a second. Off measures nothing. Starting with NSH_FPS set shows it whatever this says.", Kind::Choice { def: "off", opts: PERF_MONITOR_OPTS }, true),
     def(SetPage::LogView, "searchHighlight", "Search Highlight", "Focus Pane", "Paint what the Search above finds in the Focus Pane. Off, the pane only lists the lines.", Kind::Switch(true), true),
     def(SetPage::LogView, "syntaxColor", "Syntax Color", "", "Color timestamps, levels, numbers, strings, IDs and stack traces by kind. Text color only, never a background.", Kind::Switch(true), true),
@@ -165,10 +169,20 @@ pub const MCP_CONTROL: &str = "mcpControl";
 pub const MCP_DEVICES: &str = "mcpDevices";
 /// The port the MCP Server listens on (Settings › Agents).
 pub const MCP_PORT: &str = "mcpPort";
+/// The family of monospace text and the size of the log rows (Appearance).
+pub const DATA_FONT: &str = "dataFont";
+pub const DATA_FONT_SIZE: &str = "dataFontSize";
+/// The sizes the Data Font Size takes, in pt.
+pub const DATA_FONT_SIZE_MIN: u64 = 8;
+pub const DATA_FONT_SIZE_MAX: u64 = 32;
 
 /// The values a number setting takes, when not every whole number fits.
 pub fn range(key: &str) -> Option<std::ops::RangeInclusive<u64>> {
-    (key == MCP_PORT).then_some(1024..=65535)
+    match key {
+        MCP_PORT => Some(1024..=65535),
+        DATA_FONT_SIZE => Some(DATA_FONT_SIZE_MIN..=DATA_FONT_SIZE_MAX),
+        _ => None,
+    }
 }
 
 /// A number as Settings writes it: grouped (`100,000`), but a port as it is typed.
@@ -274,6 +288,7 @@ impl Prefs {
             Kind::Number { def, .. } => def.to_string(),
             Kind::Choice { def, .. } => def.to_string(),
             Kind::Theme => log_core::zed_theme::DEFAULT_THEME.to_string(),
+            Kind::Text { default } => default.to_string(),
             Kind::Folder { .. } | Kind::Path { .. } | Kind::Command { .. } => String::new(),
         };
         if value == default {
@@ -313,6 +328,7 @@ impl Prefs {
             (Some(v), _) => v.clone(),
             (None, Some(Kind::Choice { def, .. })) => def.to_string(),
             (None, Some(Kind::Theme)) => log_core::zed_theme::DEFAULT_THEME.to_string(),
+            (None, Some(Kind::Text { default })) => default.to_string(),
             (None, Some(Kind::Folder { .. } | Kind::Path { .. } | Kind::Command { .. })) => String::new(),
             _ => String::new(),
         }
@@ -325,9 +341,23 @@ impl Prefs {
         if range(MCP_PORT).is_some_and(|r| r.contains(&n)) { n as u16 } else { 47821 }
     }
 
-    /// The row height of the Parsed View at this Density.
+    /// The family of the Data Font: the name typed, trimmed (the built-in one when none).
+    pub fn data_font(&self) -> String {
+        self.choice(DATA_FONT).trim().to_string()
+    }
+
+    /// The size of the Data Font in pt: the setting, or its default when the
+    /// kept value is out of range (a hand-edited `settings.tsv`).
+    pub fn data_font_size(&self) -> f32 {
+        let n = self.number(DATA_FONT_SIZE);
+        if (DATA_FONT_SIZE_MIN..=DATA_FONT_SIZE_MAX).contains(&n) { n as f32 } else { crate::kit::data_font::DEFAULT_SIZE }
+    }
+
+    /// The row height of the Parsed View at this Density, grown with the
+    /// Data Font Size above its default so a larger font keeps its room.
     pub fn row_h(&self) -> f32 {
-        if self.choice("density") == "compact" { ROW_H_COMPACT } else { crate::grid::ROW_H }
+        let base = if self.choice("density") == "compact" { ROW_H_COMPACT } else { crate::grid::ROW_H };
+        (base * crate::kit::data_font::row_scale(self.data_font_size())).round()
     }
 }
 
@@ -341,7 +371,7 @@ pub fn default_text(d: &Def) -> String {
         Kind::Number { def, unit } => format!("Reset to {} {unit}", shown(d.key, def)).trim_end().to_string(),
         Kind::Choice { def, opts } => format!("Reset to {}", opts.iter().find(|o| o.0 == def).map_or(def, |o| o.1)),
         Kind::Theme => format!("Reset to {}", log_core::zed_theme::DEFAULT_THEME),
-        Kind::Folder { default } | Kind::Path { default } | Kind::Command { default } => format!("Reset to {default}"),
+        Kind::Text { default } | Kind::Folder { default } | Kind::Path { default } | Kind::Command { default } => format!("Reset to {default}"),
     }
 }
 
@@ -375,6 +405,34 @@ mod tests {
         assert!(!p.is_changed("archiveCache"));
         assert!(p.is_changed("syntaxColor") && !p.switch("syntaxColor"));
         assert_eq!(p.changed(), vec![("syntaxColor".to_string(), "false".to_string())]);
+    }
+
+    #[test]
+    fn the_data_font_is_a_name_and_a_size_that_stay_in_range() {
+        let mut p = Prefs::default();
+        assert_eq!(p.choice(DATA_FONT), "IBM Plex Mono");
+        assert_eq!(p.data_font(), "IBM Plex Mono");
+        assert_eq!(p.data_font_size(), 12.0);
+        assert_eq!(p.row_h(), crate::grid::ROW_H);
+        p.set(DATA_FONT, "  JetBrains Mono ".into());
+        assert!(p.is_changed(DATA_FONT) && p.page_changed(SetPage::Appearance));
+        assert_eq!(p.data_font(), "JetBrains Mono");
+        p.set(DATA_FONT_SIZE, "24".into());
+        assert_eq!(p.data_font_size(), 24.0);
+        // A larger font keeps its room: the row grows with it, Density still counts.
+        assert_eq!(p.row_h(), crate::grid::ROW_H * 2.0);
+        p.set("density", "compact".into());
+        assert_eq!(p.row_h(), ROW_H_COMPACT * 2.0);
+        // Back at the defaults, nothing is kept.
+        p.set(DATA_FONT, "IBM Plex Mono".into());
+        p.set(DATA_FONT_SIZE, "12".into());
+        p.set("density", "comfortable".into());
+        assert!(p.changed().is_empty());
+        // A size out of range in a hand-edited file is the default one.
+        let p = Prefs::from_text("dataFontSize\t500\n");
+        assert_eq!(p.data_font_size(), 12.0);
+        assert!(range(DATA_FONT_SIZE).is_some_and(|r| r.contains(&8) && r.contains(&32) && !r.contains(&33)));
+        assert_eq!(search("monospace").first().map(|d| d.key), Some(DATA_FONT));
     }
 
     #[test]

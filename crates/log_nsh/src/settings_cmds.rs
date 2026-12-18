@@ -59,7 +59,7 @@ fn value_for(key: &str, kind: Kind, v: &Value) -> Result<String, String> {
             .ok_or_else(|| format!("\"{key}\" is one of {}", opts.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(", "))),
         // Checked against the themes there are by "Theme: Select…".
         Kind::Theme => Ok(text),
-        Kind::Folder { .. } | Kind::Path { .. } | Kind::Command { .. } => Ok(text),
+        Kind::Text { .. } | Kind::Folder { .. } | Kind::Path { .. } | Kind::Command { .. } => Ok(text),
     }
 }
 
@@ -101,7 +101,7 @@ pub(crate) fn value_now(w: crate::state::Ws, key: &str) -> Value {
     w.set.prefs.with_untracked(|p| match d.kind {
         Kind::Switch(_) => json!(p.switch(key)),
         Kind::Number { .. } => json!(p.number(key)),
-        Kind::Choice { .. } | Kind::Theme | Kind::Folder { .. } | Kind::Path { .. } | Kind::Command { .. } => json!(p.choice(key)),
+        Kind::Choice { .. } | Kind::Theme | Kind::Text { .. } | Kind::Folder { .. } | Kind::Path { .. } | Kind::Command { .. } => json!(p.choice(key)),
     })
 }
 

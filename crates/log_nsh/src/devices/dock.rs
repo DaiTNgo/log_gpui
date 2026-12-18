@@ -141,7 +141,7 @@ pub fn add_menu(w: Ws, anchor: ElementRef) -> View {
                         .border_1()
                         .border_color(rgb(pal::ACCENT_BORDER.get()))
                         .bg(rgb(pal::BG.get()))
-                        .font_family(MONO)
+                        .font_family(crate::kit::mono_family())
                         .text_size(px(font::SM))
                         .placeholder("user@host[:port][:/path]")
                         .value(typed)

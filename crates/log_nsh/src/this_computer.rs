@@ -114,7 +114,7 @@ pub fn overlay(w: Ws) -> impl IntoElement {
                     .rounded(px(radius::MD))
                     .border_1()
                     .border_color(rgb(pal::ACCENT_BORDER.get()))
-                    .font_family(MONO)
+                    .font_family(crate::kit::mono_family())
                     .text_size(px(font::MONO))
                     .label("Log file")
                     .value(p.path)
@@ -132,7 +132,7 @@ pub fn overlay(w: Ws) -> impl IntoElement {
                     .p(px(sp::MD))
                     .rounded(px(radius::MD))
                     .bg(rgb(pal::CHROME.get()))
-                    .child(text(move || SharedString::from(command.get())).font_family(MONO).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())).flex_1().min_w(px(0.0)).test_id("prog-command"))
+                    .child(text(move || SharedString::from(command.get())).font_family(crate::kit::mono_family()).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())).flex_1().min_w(px(0.0)).test_id("prog-command"))
                     .child(crate::devices::tab::button("Copy", "prog-copy", false, move || copy(w))),
             )
             .child(text(program_log::BUFFER_HINT).font_family(SANS).text_size(px(font::CAP)).text_color(rgb(pal::HINT.get())).test_id("prog-hint"))

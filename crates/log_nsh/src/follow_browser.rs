@@ -233,7 +233,7 @@ pub fn overlay(w: Ws) -> impl IntoElement {
                 .rounded(px(radius::MD))
                 .border_1()
                 .border_color(rgb(pal::ACCENT_BORDER.get()))
-                .font_family(MONO)
+                .font_family(crate::kit::mono_family())
                 .text_size(px(font::MONO))
                 .label(name)
                 .placeholder(placeholder)

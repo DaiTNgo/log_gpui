@@ -38,6 +38,10 @@ _Avoid_: Stream, Stream Column (that is a Remote Command's stdout/stderr), file 
 The tab where every app-wide setting is changed, opened by the gear in the title bar or ⌘,. Its pages are Appearance, Log view, Live & remote, Memory, Agents, Keymap, Log Formats and Terminal commands. A change applies at once and is kept; a changed value can be put back to its default.
 _Avoid_: Preferences, options, config window.
 
+**Data Font**:
+The font of the log rows and of all monospace text, and the size of the log rows, both set on the Appearance page of Settings (Data Font: a family name as installed on this computer, empty or not found: the IBM Plex Mono the app brings; Data Font Size: 8 to 32 pt). Rows grow in height with the size, columns in width. The UI text (IBM Plex Sans) and the Terminal keep their own font.
+_Avoid_: Text size, editor font.
+
 
 **Keymap**:
 Which Shortcut runs which Command of the Command Palette, changed on the Keymap page of Settings and kept in `keymap.json` as the changed Commands only. A Command can have several Shortcuts; giving one a Shortcut another Command had moves it. A Shortcut without ⌘ or ⌥ works only while no text field has the cursor. The Fixed Keys (Esc, the arrow keys, ⌘C, ⌘1–⌘9, ⌘Tab) cannot be taken. The Focus Window keeps its own fixed keys.

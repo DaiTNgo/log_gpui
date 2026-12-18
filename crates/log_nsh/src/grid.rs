@@ -157,10 +157,9 @@ const DETECTED_TAG_W: f32 = 8.0 * 0.55 * font::XS;
 pub(crate) const FLOOR: f32 = 40.0;
 
 /// The text size the Main View's rows are drawn at now, which a Manual width
-/// follows (`ManualWidth::font`). This build has no Text Size setting: it is
-/// the mono size, and the one place to read when there is one.
+/// follows (`ManualWidth::font`): the Data Font Size setting.
 fn font_now(_w: Ws) -> f32 {
-    font::MONO
+    crate::kit::data_font::size()
 }
 
 /// What the widths of the columns remember while the window is open (none of
@@ -222,7 +221,7 @@ fn measure(w: Ws) -> (ColWidths, Basis) {
     let Some((key, max)) = found else { return (ColWidths::default(), basis) };
     let det: Vec<&ViewCol> = cols.iter().filter(|c| matches!(c, ViewCol::Field(_) | ViewCol::Detected(_))).collect();
     // A cell's padding (8 on each side), and a character to spare.
-    let fit = |chars: usize, name: &str, detected: bool| (2.0 * sp::MD + (chars as f32 + 1.0) * CHAR_W).max(header_width(name, detected)).max(FLOOR).ceil();
+    let fit = |chars: usize, name: &str, detected: bool| (2.0 * sp::MD + (chars as f32 + 1.0) * crate::kit::data_font::char_w()).max(header_width(name, detected)).max(FLOOR).ceil();
     let widths = w.width_memo.with(|memo| {
         if memo.look != look {
             memo.look = look;
@@ -728,14 +727,14 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         let hit_id = || if in_pane { format!("fp-{}", n + 1) } else { format!("hit-{n}") };
         let id = || if in_pane { format!("fp-msg-{}", n + 1) } else { format!("msg-{}", n + 1) };
         if msg.len() <= crate::search::PIECES_AFTER {
-            let body = painted_message(msg, font::MONO, &syn, hl, selected, hit_id, &marks(at, msg), finds);
+            let body = painted_message(msg, crate::kit::data_font::size(), &syn, hl, selected, hit_id, &marks(at, msg), finds);
             row = row.child(text_cell(message_cell(body).row_id(id), w, n, named("msg".into()), text, at));
         } else {
             // A long MESSAGE, whole, in pieces side by side: only the pieces in sight are drawn
             // (`search::painted_pieces`). Each is selectable on its own, at its place in the line.
             let base = at.resolve(r.raw.as_str(), msg);
             let mut cell_v = view().flex_none().h_full().flex_row().items_center().px(px(sp::MD)).row_id(id);
-            for (range, body) in crate::search::painted_pieces(msg, font::MONO, &syn, hl, selected, hit_id, &marks(at, msg), finds) {
+            for (range, body) in crate::search::painted_pieces(msg, crate::kit::data_font::size(), &syn, hl, selected, hit_id, &marks(at, msg), finds) {
                 let (shown, place) = match base {
                     Some(b) => (CellText::Of(r.raw.clone(), Cell::Line { at: (b + range.start) as u32, len: range.len() as u32 }), CellAt::At(b + range.start)),
                     None => (CellText::Name(msg[range].into()), CellAt::Outside),
@@ -1137,9 +1136,6 @@ pub(crate) fn col_rules(w: Ws, rows_h: impl Fn() -> f32 + 'static) -> View {
         }))
 }
 
-/// About the width of a character of the rows' monospace text (12 pt).
-const CHAR_W: f32 = font::MONO_CHAR_W;
-
 /// How wide the Main View's header and rows are, to scroll sideways: the
 /// columns shown, and MESSAGE as wide as the widest one, all of it (no
 /// cap: every character of every row can be scrolled into view, and a
@@ -1149,7 +1145,7 @@ pub(crate) fn content_width(w: Ws) -> f32 {
     let fixed = COL_GUTTER + w.view_cols().iter().map(|c| wd.of(c)).sum::<f32>();
     let widest = w.file.with(|f| f.as_ref().map_or(0, |f| f.space.widest_message())) as f32;
     // MESSAGE's padding (8 on each side), and a character to spare.
-    fixed + 2.0 * sp::MD + (widest + 1.0) * CHAR_W
+    fixed + 2.0 * sp::MD + (widest + 1.0) * crate::kit::data_font::char_w()
 }
 
 /// A scroll bar of the Main View, over what it scrolls, in the app's look
