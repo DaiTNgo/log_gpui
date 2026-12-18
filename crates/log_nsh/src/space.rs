@@ -831,6 +831,12 @@ impl Space {
         Some((own, m.parent_dist > 0))
     }
 
+    /// Row `n`'s level as the Line Index has it: nothing is read.
+    pub fn row_level(&self, n: usize) -> Option<log_core::model::LogLevel> {
+        let (f, line) = self.at(n)?;
+        Some(self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?.level())
+    }
+
     /// Row `n`'s text as stored, not copied (what Search matches).
     pub fn line_text(&self, n: usize) -> Option<log_core::text::Text> {
         let (f, line) = self.at(n)?;

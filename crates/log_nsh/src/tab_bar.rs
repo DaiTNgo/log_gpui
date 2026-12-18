@@ -136,24 +136,32 @@ fn tabs_row(w: Ws, names: Memo<Vec<String>>) -> View {
     for p in w.pages.get() {
         let on = current.as_ref() == Some(&p);
         let (show, close) = (p.clone(), p.clone());
+        // A Compare tab is named by its two Runs, and carries the Compare sign.
+        let name = match &p {
+            Page::Compare(id) => crate::compare::label(w, *id),
+            other => other.label(),
+        };
+        let mut tab = view()
+            .flex_row()
+            .items_center()
+            .gap(px(sp::SM))
+            .pl(px(sp::XL))
+            .pr(px(sp::MD))
+            .flex_none()
+            .cursor_pointer()
+            .bg(rgb(if on { pal::BG.get() } else { pal::CHROME.get() }))
+            .border_r(px(1.0))
+            .border_color(rgb(pal::LINE.get()))
+            .test_id(&format!("tab-{}", p.test_id()))
+            .on_press(move || {
+                w.follow_off();
+                w.show_page(show.clone())
+            });
+        if matches!(p, Page::Compare(_)) {
+            tab = tab.child(icon(ic::COMPARE, size::ICON_SM).text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })));
+        }
         row = row.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(sp::SM))
-                .pl(px(sp::XL))
-                .pr(px(sp::MD))
-                .flex_none()
-                .cursor_pointer()
-                .bg(rgb(if on { pal::BG.get() } else { pal::CHROME.get() }))
-                .border_r(px(1.0))
-                .border_color(rgb(pal::LINE.get()))
-                .test_id(&format!("tab-{}", p.test_id()))
-                .on_press(move || {
-                    w.follow_off();
-                    w.show_page(show.clone())
-                })
-                .child(ui(p.label()).max_w(px(TAB_NAME_MAX_W)).truncate().text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })))
+            tab.child(ui(name).max_w(px(TAB_NAME_MAX_W)).truncate().text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })))
                 .child(close_box("Close", format!("close-tab-{}", p.test_id()), move || w.close_page(&close))),
         );
     }
@@ -402,6 +410,7 @@ fn tab_menu(w: Ws, i: usize) {
     }
     items.push(MenuItem::new("Close Tab").on_select(move || w.close_tab(i)));
     if t.is_user() {
+        items.push(MenuItem::new("Compare…").on_select(move || crate::compare::picker::open(w, Some(t.space))));
         items.push(MenuItem::new("Close Other Tabs").on_select(move || w.close_other_tabs(i)));
     }
     let _ = popup_menu(items);

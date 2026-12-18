@@ -92,7 +92,7 @@ A command run on an SSH Device whose output, stdout and stderr, is read in a Liv
 _Avoid_: Remote script, Terminal Command (that is an action run from the Terminal), Log Command (that is Telnet's).
 
 **Run**:
-One execution of a Remote Command, from its start to its exit. A new Run starts a new Generation, except one resumed by time after the connection came back.
+One stretch of a log that starts at a line and ends where the next one starts. A Remote Command's execution is one, from its start to its exit: a new Run starts a new Generation, except one resumed by time after the connection came back. In Compare a Run is cut from a Log Space by a Start Keyword (see Compare), whatever the Log Space is.
 _Avoid_: Execution, process, session.
 
 **Remote File**:
@@ -437,6 +437,14 @@ _Avoid_: Pane search, sub-search.
 **Search History**:
 The conditions used last in a find field, kept for the whole app (every Log Space, every Focus Tab) and across restarts in `history.tsv`: one history for the Search field and a separate one for Focus Find. Each keeps the 20 newest entries, newest first; an entry is the text and its Regex Switch, so the same text with and without Regex is two entries, and using one again moves it to the top. An entry is written when Enter or ⇧Enter is pressed in the field, or when the field loses the keyboard focus, and only for a non-blank, valid Search Expression (a valid regex with Regex on), never while typing. The list opens only from the clock icon in the field (or the Keymap commands "Search: Show History" and "Focus Find: Show History", no Shortcut by default); using an entry puts its text and Regex in the field and runs it at once, leaving the Find Filter as it is. Each entry has a × and the list ends with "Clear history", which empties only that field's history.
 _Avoid_: Recent searches, saved search, autocomplete.
+
+**Compare**:
+A tab of its own, beside a Log Space's tab and a File View, that sets two Runs side by side like git diff (ADR-0036). Each side is a Log Space (the same one for both by default), a Start Keyword and one of the Runs that keyword makes there; it opens from "Compare…" in the right-click menu of a Log Space on the sidebar and of its tab, and from the Command Palette ("Compare: New…"). Lines are matched in order by Source File and message with UUIDs, hex of eight characters or more, numbers with their unit and times blanked out; a line on one side only is red, a value that differs is yellow, and three or more equal rows in a row fold into one. The top line says "Differs from +Δt" (the first difference), N and ⇧N go to the next and previous difference, "Only differences" hides the equal rows, ⏎ opens the line in its Log Space's tab (reused) and leaves Compare open, and "Swap sides" turns it around. A difference is a block of lines on one side only or a matched pair whose LEVEL differs; a value that differs is never one. Each side is the lines of its Run that pass the Filter of its Log Space, at most 10,000; a Live side is the lines it had when the tab opened, and "New lines · Update" reads them again. It has no row on the sidebar, is kept across restarts, closes when a Log Space it uses is removed and comes back when that is undone. Comparing two requests of one log written by several at once (needs a Follow ID), more than two sides and editing logs are out.
+_Avoid_: Diff, Split view, Side by side.
+
+**Start Keyword**:
+What the user types in Compare to cut a Log Space into Runs: every line that matches it starts a Run, which ends just before the next match or at the last line; the lines before the first match belong to no Run. Typed like Search (case-insensitive over the whole raw line, a regex with the Regex Switch on). Both sides share one by default and either can be changed; the last one used in a Log Space is filled in next time. There is no end keyword.
+_Avoid_: Delimiter, Run marker, boundary.
 
 **Find Filter**:
 A mode of Focus Find, switched on and off per Focus Tab with the funnel in the find bar or the Keymap command `focus_pane.toggle_find_filter`: while on and the find text is not empty, the Bottom View lists only the lines Focus Find finds among those Search and Filter selected, including lines appended later; the Find bar says how many of the listed lines it kept, and the tab's name has a funnel. With empty find text it narrows nothing. It is never remembered over a reopen: the app or the Log Space opens again with one Focus Tab, its find text empty and its Find Filter off.

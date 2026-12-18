@@ -57,6 +57,7 @@ fn page_json(p: &Page) -> Value {
         Page::LogFormat(n) => ("log_format", Some(n.clone())),
         Page::Device(n) => ("device", Some(n.clone())),
         Page::Command(n) => ("command", Some(n.clone())),
+        Page::Compare(id) => ("compare", Some(id.to_string())),
     };
     json!({ "kind": kind, "name": name, "title": p.label() })
 }

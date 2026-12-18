@@ -12,6 +12,7 @@ pub mod color_math;
 pub mod column;
 pub mod column_key;
 pub mod columns;
+pub mod compare;
 pub mod count;
 pub mod density;
 pub mod extract;

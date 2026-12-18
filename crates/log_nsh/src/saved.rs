@@ -467,9 +467,45 @@ pub struct SpaceEntry {
     /// file, and `clock_offsets` stays as set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub raw_time: bool,
+    /// The Start Keyword last used on it in Compare (and its Regex Switch),
+    /// filled in the next time (`compare-runs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compare_start: Option<StartKeyword>,
     /// Its lines, while a tab shows it.
     #[serde(skip)]
     pub loaded: Option<Arc<Space>>,
+}
+
+/// A Start Keyword as typed, with the Regex Switch it was typed with.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct StartKeyword {
+    pub text: String,
+    #[serde(default)]
+    pub regex: bool,
+}
+
+/// One side of a Compare tab: a Log Space cut into Runs by a Start Keyword,
+/// and the Run chosen (its place in the list, from 0).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct CompareSide {
+    pub space: u64,
+    pub keyword: StartKeyword,
+    pub run: usize,
+}
+
+/// A Compare tab as kept: the two sides.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct CompareSpec {
+    pub id: u64,
+    pub left: CompareSide,
+    pub right: CompareSide,
+}
+
+impl CompareSpec {
+    /// Whether it uses the Log Space `space`.
+    pub fn uses(&self, space: u64) -> bool {
+        self.left.space == space || self.right.space == space
+    }
 }
 
 impl PartialEq for SpaceEntry {
@@ -497,6 +533,7 @@ impl PartialEq for SpaceEntry {
             && self.made_by == o.made_by
             && self.clock_offsets == o.clock_offsets
             && self.raw_time == o.raw_time
+            && self.compare_start == o.compare_start
     }
 }
 
@@ -508,7 +545,7 @@ impl std::fmt::Debug for SpaceEntry {
 
 impl SpaceEntry {
     pub fn new(id: u64, name: String, kind: SpaceKind, view: ViewState) -> Self {
-        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), highlights: SpaceHighlights::default(), bookmarks: Vec::new(), format: None, file_formats: BTreeMap::new(), live_file_formats: BTreeMap::new(), file_formats_kept: true, made_by: None, clock_offsets: BTreeMap::new(), raw_time: false, loaded: None }
+        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), highlights: SpaceHighlights::default(), bookmarks: Vec::new(), format: None, file_formats: BTreeMap::new(), live_file_formats: BTreeMap::new(), file_formats_kept: true, made_by: None, clock_offsets: BTreeMap::new(), raw_time: false, compare_start: None, loaded: None }
     }
 
     /// File `j` leaves the Log Space: its name, source, File View and Source
@@ -712,6 +749,9 @@ pub struct SpacesFile {
     pub tabs: Vec<TabRef>,
     #[serde(default)]
     pub active: Option<usize>,
+    /// The Compare tabs open (`compare-runs`): they have no row on the sidebar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compares: Vec<CompareSpec>,
     /// What a version 1 file held: the Project's Highlight Rules, one list
     /// for every Log Space. Read to be moved ([`SpacesFile::migrate_highlights`],
     /// which leaves this empty), never written.
@@ -736,7 +776,7 @@ pub fn spaces_file() -> PathBuf {
 
 impl SpacesFile {
     pub fn empty() -> Self {
-        SpacesFile { version: SPACES_VERSION, spaces: Vec::new(), tabs: Vec::new(), active: None, rules: Vec::new() }
+        SpacesFile { version: SPACES_VERSION, spaces: Vec::new(), tabs: Vec::new(), active: None, compares: Vec::new(), rules: Vec::new() }
     }
 
     /// The biggest Highlight Rule id any Log Space holds in a list of its own
@@ -773,7 +813,7 @@ impl SpacesFile {
         let tabs: Vec<TabRef> = w.tabs.with_untracked(|v| v.iter().filter(|t| t.is_user()).copied().collect());
         let key = if user { w.view_key() } else { w.user_key() };
         let active = key.and_then(|(id, part)| tabs.iter().position(|t| t.space == id && t.part == part));
-        SpacesFile { version: SPACES_VERSION, spaces, tabs, active, rules: Vec::new() }
+        SpacesFile { version: SPACES_VERSION, spaces, tabs, active, compares: w.cmp.specs.get_untracked(), rules: Vec::new() }
     }
 
     pub fn to_json(&self) -> String {
@@ -983,6 +1023,8 @@ fn restore(w: Ws, f: SpacesFile, show: bool) {
     // (The Highlight Rules are each Log Space's, in its entry: `w.fh.rules` is worked out when a tab shows.)
     w.spaces.set(f.spaces);
     w.tabs.set(f.tabs);
+    // The Compare tabs come back as they were left, each read when shown.
+    crate::compare::restore(w, f.compares);
     if let (true, Some(i)) = (show, f.active) {
         w.activate_tab(i);
     }
@@ -1042,6 +1084,7 @@ pub fn install(w: Ws, show_active: bool) {
         // Bookmarks and their Notes: not in `w.spaces` until saved (kept_bookmarks `fold`).
         w.marks.kept.with(|_| ());
         w.tabs.with(|_| ());
+        w.cmp.specs.with(|_| ());
         w.file.with(|_| ());
         // (Not Search or the Focus Tabs: `spaces.json` does not keep them.)
         w.fh.filter.with(|_| ());
@@ -1329,7 +1372,7 @@ mod tests {
         let mut e = SpaceEntry::new(3, "auth".into(), SpaceKind::Static, ViewState::default());
         e.sources = vec![SourceSpec::Local("/x/auth.log".into())];
         e.names = vec!["auth.log".into()];
-        let f = SpacesFile { version: SPACES_VERSION, spaces: vec![e], tabs: vec![TabRef::user(3, None)], active: Some(0), rules: Vec::new() };
+        let f = SpacesFile { version: SPACES_VERSION, spaces: vec![e], tabs: vec![TabRef::user(3, None)], active: Some(0), compares: Vec::new(), rules: Vec::new() };
         let v: serde_json::Value = serde_json::from_str(&f.to_json()).unwrap();
         let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort();
@@ -1343,6 +1386,23 @@ mod tests {
         assert!(!space.contains_key("loaded"), "{space:?}");
         assert_eq!(space["sources"][0]["Local"], "/x/auth.log");
         assert_eq!(SpacesFile::from_json(&f.to_json()).unwrap(), f);
+    }
+
+    #[test]
+    fn compare_tabs_and_the_start_keyword_are_kept() {
+        let mut e = SpaceEntry::new(3, "auth".into(), SpaceKind::Static, ViewState::default());
+        e.compare_start = Some(StartKeyword { text: "START checkout".into(), regex: false });
+        let side = |run| CompareSide { space: 3, keyword: StartKeyword { text: "START checkout".into(), regex: true }, run };
+        let spec = CompareSpec { id: 7, left: side(1), right: side(2) };
+        let f = SpacesFile { version: SPACES_VERSION, spaces: vec![e], tabs: Vec::new(), active: None, compares: vec![spec.clone()], rules: Vec::new() };
+        let back = SpacesFile::from_json(&f.to_json()).unwrap();
+        assert_eq!(back, f);
+        assert_eq!(back.compares[0].right.run, 2);
+        assert!(back.compares[0].uses(3) && !back.compares[0].uses(4));
+        assert_eq!(back.spaces[0].compare_start.as_ref().map(|k| k.text.as_str()), Some("START checkout"));
+        // A file written before Compare has neither: it loads with none.
+        let old = SpacesFile::from_json(&SpacesFile::empty().to_json()).unwrap();
+        assert!(old.compares.is_empty());
     }
 
     /// A version 1 file: `n` Log Spaces and the Project's `rules` (what that version wrote).

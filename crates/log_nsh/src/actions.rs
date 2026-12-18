@@ -133,8 +133,20 @@ impl Ws {
         }));
     }
 
-    /// The menu of `t`, in the order it shows.
+    /// The menu of `t`, in the order it shows: Compare… first on a Log
+    /// Space's row (the Log Space is the left side of the picker).
     pub fn menu_items(self, t: Target) -> Vec<Item> {
+        let mut items = self.menu_items_of(t);
+        if let Target::Space(id) = t {
+            if let Some(first) = items.first_mut() {
+                first.sep = true;
+            }
+            items.insert(0, Item { sub: None, label: "Compare…", sep: false, run: Box::new(move || crate::compare::picker::open(self, Some(id))) });
+        }
+        items
+    }
+
+    fn menu_items_of(self, t: Target) -> Vec<Item> {
         // A Live Log Space has its own: Follow other files…, Reconnect, Open Device, Download…
         if let Some(items) = crate::live::ui::menu_items(self, t) {
             return items;

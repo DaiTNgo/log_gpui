@@ -53,6 +53,7 @@
 pub const APP_NAME: &str = "log_nsh";
 
 pub mod activity;
+pub mod compare;
 pub mod device;
 pub mod file;
 pub mod formats;
@@ -238,6 +239,7 @@ pub fn App() -> impl IntoElement {
     // read, unless a file from the command line is to show.
     // Before the saved Log Spaces are read: their files open through it.
     index_cache::install(w);
+    compare::install(w);
     saved::install(w, open_path().is_none());
     // Tabs left keep their lines within the Warm Tab Budget (rule 44).
     warm::install(w);
@@ -347,6 +349,7 @@ pub fn App() -> impl IntoElement {
             .child(col_resize::cursor_overlay())
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
+            .child(compare::picker::overlay(w))
             .child(devices::add_dialog::overlay(w))
             .child(this_computer::overlay(w))
             .child(follow_browser::overlay(w))
