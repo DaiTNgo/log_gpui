@@ -132,6 +132,7 @@ mod state;
 mod status_bar;
 mod tab_bar;
 mod theme_ui;
+mod font_ui;
 mod term_shell;
 mod terminal;
 mod time_delta;
@@ -375,6 +376,7 @@ pub fn App() -> impl IntoElement {
             }))
             .child(palette_ui::palette_overlay(w))
             .child(theme_ui::theme_overlay(w))
+            .child(font_ui::font_overlay(w))
             .child(palette_ui::palette_keys(w))
     };
     let mut bar = TitleBarOptions::default();

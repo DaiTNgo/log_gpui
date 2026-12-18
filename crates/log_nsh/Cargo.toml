@@ -40,6 +40,8 @@ env_logger = "0.11.13"
 log = "0.4.35"
 # Search's Regex switch (ADR-0019): linear time, with a size limit.
 regex = "1.13.2"
+# Settings › Appearance › Data Font lists the fonts of this computer (the version nsh-core's SVG text uses).
+fontdb = "0.24"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "sync", "macros", "io-util", "time"] }
 # Devices: `devices.json`, and files over SFTP (the versions log_core uses).
 serde = { version = "1.0.230", features = ["derive"] }
