@@ -36,6 +36,13 @@ const SUGGEST_MAX: usize = 8;
 const SUGGEST_WAIT_MS: u64 = 300;
 /// The suggestions' width at least: a folder name of about 24 letters.
 const SUGGEST_W: f32 = 200.0;
+/// How long the path field waits after losing focus before it turns back into the breadcrumb:
+/// a press on a suggestion takes the focus first and is only a press a moment later.
+const PATH_BLUR_WAIT_MS: u64 = 150;
+/// A press on a suggestion not let go within this long is given up.
+const PICK_ABORT_MS: u64 = 2000;
+/// The path's breadcrumb and its field are the same box: the same border, and the same space before the first letter.
+const PATH_PAD: f32 = sp::SM + sp::XXS;
 /// The floating dialogs of Files: their width, and how much the panel behind them dims.
 const DIALOG_W: f32 = 300.0;
 const SCRIM_ALPHA: u32 = 0x66;
@@ -50,6 +57,8 @@ mod tic {
     pub const NEW_FOLDER: &str = "M2 4.5h4.2l1.5 1.6H14v6.4H2z M8 7.5v3.5 M6.25 9.25h3.5";
     pub const DELETE: &str = "M3 4.5h10 M6 4.5V3h4v1.5 M4.5 4.5l.7 9h5.6l.7-9";
     pub const FOLLOW_CWD: &str = "M2 3h12v10H2z M4.5 6l2 2-2 2 M8 10.5h3.5";
+    /// An eye: Show hidden files.
+    pub const HIDDEN: &str = "M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z M8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z";
     pub const REFRESH: &str = "M13 8a5 5 0 1 1-1.5-3.6 M13 2.5v3h-3";
     pub const TRANSFERS: &str = "M5 13V3 M2.5 5.5L5 3l2.5 2.5 M11 3v10 M8.5 10.5L11 13l2.5-2.5";
     pub const UP: &str = "M8 13V3 M4 7l4-4 4 4";
@@ -369,6 +378,22 @@ fn toolbar(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
                     },
                 )
             })
+            .child({
+                let shown = devs.fview.get().hidden;
+                tool(
+                    tic::HIDDEN,
+                    if shown { "Hidden files show — click to hide them".to_string() } else { "Show hidden files (names starting with a dot)".to_string() },
+                    "dev-hidden",
+                    true,
+                    shown,
+                    move || {
+                        let mut v = devs.fview.get_untracked();
+                        v.hidden = !v.hidden;
+                        devs.fview.set(v);
+                        v.save();
+                    },
+                )
+            })
             .child(tool(tic::REFRESH, format!("Refresh  {}", crate::palette_ui::key_label(if apple_keys() { "mod+r" } else { "f5" })), "dev-refresh", true, false, move || super::refresh(w, &d)))
     })
 }
@@ -426,11 +451,13 @@ fn edit_path(name: &str) {
 }
 
 /// The folders a path being typed can go on with: those of its folder whose
-/// name starts with what follows the last `/`, any case.
-fn suggestions(typed: &str, folders: &[String]) -> Vec<String> {
+/// name starts with what follows the last `/`, any case. A hidden folder is
+/// suggested when hidden files show, or once a dot is typed.
+fn suggestions(typed: &str, folders: &[String], show_hidden: bool) -> Vec<String> {
     let dir = device::dir_of(typed);
     let part = typed[dir.len().min(typed.len())..].to_lowercase();
-    folders.iter().filter(|f| f.to_lowercase().starts_with(&part) && f.to_lowercase() != part).take(SUGGEST_MAX).cloned().collect()
+    let hidden_ok = show_hidden || part.starts_with('.');
+    folders.iter().filter(|f| (hidden_ok || !files_view::is_hidden(f)) && f.to_lowercase().starts_with(&part) && f.to_lowercase() != part).take(SUGGEST_MAX).cloned().collect()
 }
 
 /// The path: a breadcrumb whose parts go to their folder; a click on it or
@@ -455,6 +482,8 @@ fn path_row(w: Ws, name: &str) -> View {
     // The folders of another folder being typed, listed once it stops for a moment.
     let other: Signal<Option<(String, Vec<String>)>> = signal(None);
     let seq = signal(0u64);
+    // A suggestion is being pressed: the focus left the field for it, and the field stays until the press is done.
+    let picking = signal(false);
     let (n3, n5) = (n.clone(), n.clone());
     let nav = computed(move || devs.rt_with(&n5, |rt| (rt.dir.clone(), !rt.back.is_empty(), !rt.fwd.is_empty())));
     let nh = n.clone();
@@ -494,6 +523,7 @@ fn path_row(w: Ws, name: &str) -> View {
         move || {
             let before = devs.rt_with(&n, |rt| rt.path.clone());
             path_sig.set(before.clone());
+            picking.set(false);
             let shown = computed({
                 let n = n.clone();
                 move || {
@@ -509,14 +539,21 @@ fn path_row(w: Ws, name: &str) -> View {
                             other.with(|o| o.as_ref().filter(|o| o.0 == dir).map(|o| o.1.clone()).unwrap_or_default())
                         }
                     });
-                    suggestions(&s, &folders)
+                    suggestions(&s, &folders, devs.fview.get().hidden)
                 }
             });
+            let anchor = element_ref();
             let complete = {
                 let typed = typed.clone();
+                let anchor = anchor.clone();
                 move |pick: &str| {
                     let s = path_sig.get_untracked();
                     typed(&format!("{}{pick}/", device::dir_of(&s)));
+                    // A press on a suggestion took the focus: the field has it back, the caret at the end, to go on typing.
+                    picking.set(false);
+                    anchor.focus();
+                    let end = path_sig.get_untracked().encode_utf16().count() as u32;
+                    anchor.set_selection(end, end);
                 }
             };
             // Tab takes the first folder suggested.
@@ -528,17 +565,18 @@ fn path_row(w: Ws, name: &str) -> View {
                     }
                 }
             });
-            let anchor = element_ref();
             let (na, nb, nc, nd) = (n.clone(), n.clone(), n.clone(), n.clone());
             let typed2 = typed.clone();
             let before2 = before.clone();
+            let np = n.clone();
             view()
                 .flex_1()
+                .min_w(px(0.0))
                 .child(
                     input()
                         .element_ref(&anchor)
                         .h(px(size::ROW_H))
-                        .px(px(sp::MD))
+                        .px(px(PATH_PAD))
                         .rounded(px(radius::MD))
                         .border_1()
                         .border_color(rgb(pal::ACCENT_BORDER.get()))
@@ -556,7 +594,13 @@ fn path_row(w: Ws, name: &str) -> View {
                         })
                         .on_blur(move || {
                             super::set_path_focus(&nb, false);
-                            editing.set(false);
+                            // Later, and not while a suggestion is pressed: its press would find it gone.
+                            let nb = nb.clone();
+                            set_timeout(std::time::Duration::from_millis(PATH_BLUR_WAIT_MS), move || {
+                                if !picking.get_untracked() && !super::path_focus(&nb) {
+                                    editing.set(false);
+                                }
+                            });
                         })
                         .on_change(move |s: &str| {
                             // Only edits made while the field has focus count: the
@@ -585,6 +629,7 @@ fn path_row(w: Ws, name: &str) -> View {
                         return view();
                     }
                     let complete = complete.clone();
+                    let np = np.clone();
                     view().child(
                         overlay().anchor(&anchor).placement(Placement::Bottom).align(Align::Start).offset(Points(sp::XXS)).child(
                             view()
@@ -598,11 +643,24 @@ fn path_row(w: Ws, name: &str) -> View {
                                 .children(v.into_iter().enumerate().map(move |(i, f)| {
                                     let complete = complete.clone();
                                     let f2 = f.clone();
+                                    let np = np.clone();
                                     row_btn()
                                         .h(px(size::ROW_H))
                                         .gap(px(sp::SM))
                                         .px(px(sp::LG))
+                                        .focusable(false)
                                         .test_id(&format!("dev-suggest-{f}"))
+                                        .on_press_down(move || {
+                                            picking.set(true);
+                                            // A press let go elsewhere picks nothing: the field then goes back to the breadcrumb.
+                                            let np = np.clone();
+                                            set_timeout(std::time::Duration::from_millis(PICK_ABORT_MS), move || {
+                                                if picking.get_untracked() && !super::path_focus(&np) {
+                                                    picking.set(false);
+                                                    editing.set(false);
+                                                }
+                                            });
+                                        })
                                         .on_press(move || complete(&f2))
                                         .child(icon(ic::FOLDER, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
                                         .child(mono(format!("{f}/")).flex_1().text_size(px(font::SM)).text_color(rgb(pal::FG.get())))
@@ -626,7 +684,7 @@ fn path_row(w: Ws, name: &str) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(sp::XXS))
-                .px(px(sp::SM))
+                .px(px(PATH_PAD - sp::XXS))
                 .rounded(px(radius::MD))
                 .border_1()
                 .border_color(rgb(pal::LINE.get()))
@@ -1291,6 +1349,9 @@ fn listing(w: Ws, name: &str, files: Memo<Rt>) -> impl IntoElement {
                 let rows: Vec<&FileEntry> = files_view::sorted(entries, fv).into_iter().filter(|e| files_view::kept(&e.name, &filter)).collect();
                 if entries.is_empty() {
                     v = v.child(text("This folder is empty.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())).px(px(sp::XL)).py(px(sp::SM)));
+                } else if rows.is_empty() && filter.trim().is_empty() && !fv.hidden {
+                    // Everything here is hidden: say so, so the folder does not look empty.
+                    v = v.child(text("Only hidden files here. Press the eye in the toolbar to show them.").font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())).px(px(sp::XL)).py(px(sp::SM)).test_id("dev-files-only-hidden"));
                 } else if rows.is_empty() {
                     v = v.child(text(format!("No names contain “{}”", filter.trim())).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::FAINT.get())).px(px(sp::XL)).py(px(sp::SM)).test_id("dev-files-filter-none"));
                 }
