@@ -19,7 +19,7 @@ Two rules existed only to keep this model working: the tab row column was an anc
 - In the left or right edge band of any column's body, the group becomes a new column beside that column.
 - In the middle of a body nothing happens.
 
-The overlay names the action ("Join tabs", "Split left", "Split right") and covers what the group will take. Nothing changes until the drop. That rule comes from change `bottom-view-drop-preview` and stays, because Native Shell ends a drag when its source leaves the tree.
+The overlay covers what the group will take; it names the action for a split ("Split left", "Split right") and says nothing for a join, where its frame and the insertion line on the tab row are enough. The faint edge bands are not drawn over a join, nor on the column where the group is alone. Nothing changes until the drop. That rule comes from change `bottom-view-drop-preview` and stays, because Native Shell ends a drag when its source leaves the tree.
 
 **The places menu** offers Split Left, Split Right (a new column beside the current one; dimmed when the group is alone in it), Move to ▸ (each other column, named by its groups) and Open in new window. The Command Palette's Inspector and Terminal commands become Split Left, Split Right, Move to the First Column and Move to a New Window. They keep the old ids, so shortcuts the user bound still work.
 
