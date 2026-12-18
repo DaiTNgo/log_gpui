@@ -550,7 +550,7 @@ pub fn apply_file(w: Ws, id: u64, from_device: &str, from_path: &str, device: &s
         return Err(format!("{path} is already in {space}"));
     }
     let window = super::limits(w).window;
-    let handle = device::remote().follow_from(&d, &new, window, start.as_deref()).map_err(|e| format!("Could not follow {device}:{path}: {e}"))?;
+    let handle = device::remote().follow_from(&d, &new, window, start.as_deref(), None).map_err(|e| format!("Could not follow {device}:{path}: {e}"))?;
     let same = device == from_device && path == from_path;
     let was = if same {
         super::with_space(id, |ls| ls.reread(i, handle));
@@ -560,7 +560,7 @@ pub fn apply_file(w: Ws, id: u64, from_device: &str, from_path: &str, device: &s
         let lib = crate::formats::library();
         let name = crate::live_sources::suggest_name(&base, &crate::os_words::shown_device_here(device), &names);
         let own = crate::formats::format_for(&lib, std::path::Path::new(&base));
-        let f = LiveFile::new(name, device.to_string(), new.clone(), handle, super::options_for(&lib, &base), window).with_own(own);
+        let f = super::cached(LiveFile::new(name, device.to_string(), new.clone(), handle, super::options_for(&lib, &base), window).with_own(own), id, window);
         super::with_space(id, |ls| ls.swap(i, f)).flatten()
     };
     // The Log Space follows the new values when it opens again, in the same place among its sources.
@@ -617,12 +617,12 @@ pub fn apply_glob(w: Ws, id: u64, old: &GlobSpec, new: &GlobSpec, plan: GlobPlan
     let mut failed = Vec::new();
     for p in &plan.add {
         let base = base_of(p);
-        match device::remote().follow_from(&d, &Follow::File(p.clone()), window, None) {
+        match device::remote().follow_from(&d, &Follow::File(p.clone()), window, None, None) {
             Ok(handle) => {
                 let name = crate::live_sources::suggest_name(&base, &crate::os_words::shown_device_here(&new.device), &names);
                 names.push((name.clone(), crate::os_words::shown_device_here(&new.device)));
                 let own = crate::formats::format_for(&lib, std::path::Path::new(&base));
-                files.push(LiveFile::new(name, new.device.clone(), Follow::File(p.clone()), handle, super::options_for(&lib, &base), window).with_own(own));
+                files.push(super::cached(LiveFile::new(name, new.device.clone(), Follow::File(p.clone()), handle, super::options_for(&lib, &base), window).with_own(own), id, window));
                 joined.push(p.clone());
             }
             Err(e) => failed.push(format!("{base}: {e}")),

@@ -1,6 +1,7 @@
 //! What goes over the network: the [`Remote`] trait, its values, and the
 //! one the app uses ([`set_remote`], [`remote`]).
 
+pub use log_core::live::remote::ResumeFrom;
 use super::*;
 use log_core::glob::{self, Glob};
 use log_core::live::SourceHandle;
@@ -146,9 +147,12 @@ pub trait Remote: Send + Sync {
 
     /// Like [`Remote::follow`], a Remote File read from its Starting Time
     /// `start` (a span such as `1h`, or a time on the file's clock; None:
-    /// its newest lines). A command has none.
-    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
-        let _ = start;
+    /// its newest lines). A command has none. `resume`: where the lines the
+    /// app keeps in its Remote Cache end; the file is read on from there when
+    /// it is still the same file, else as a new one below a Break
+    /// (live-remote-cache decision 6).
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>, resume: Option<ResumeFrom>) -> Result<SourceHandle, String> {
+        let _ = (start, resume);
         self.follow(d, what, window)
     }
 
@@ -535,8 +539,8 @@ impl Remote for Router {
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
         self.of(d).follow(d, what, window)
     }
-    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
-        self.of(d).follow_from(d, what, window, start)
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>, resume: Option<ResumeFrom>) -> Result<SourceHandle, String> {
+        self.of(d).follow_from(d, what, window, start, resume)
     }
     fn stat_many(&self, d: &Device, paths: &[String]) -> Result<Vec<Option<FileStat>>, String> {
         self.of(d).stat_many(d, paths)

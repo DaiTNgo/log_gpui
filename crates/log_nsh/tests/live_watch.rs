@@ -164,7 +164,8 @@ fn watch_and_the_warm_tab_budget() {
     fake.grow(APP, &line(3, "INFO"));
     choose(&mut app, a);
     until(&mut app, "prod-2 read again", |a| has(a, "4 lines") && has(a, "api line 3"));
-    assert_eq!(starts(&fake, APP), before + 1, "followed again from its sources");
+    assert_eq!(starts(&fake, APP), before, "read on from its Remote Cache, not started over");
+    assert!(fake.resumed.lock().unwrap().iter().any(|(p, same)| p == APP && *same), "resumed from its checkpoint");
     until(&mut app, "prod-3 Dormant", |_| fake.told(DB).contains(&SourceCommand::Close));
 
     // ---- Watch from the tab's menu: it reads on while another shows, and counts its new ERRORs.

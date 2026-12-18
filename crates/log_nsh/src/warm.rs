@@ -7,8 +7,11 @@
 //! app opened (`Ws::open_entry`). The same for Static and Live Log Spaces.
 //!
 //! What a Log Space keeps is estimated, not measured: [`LINE_BYTES`] per
-//! line of its Line Index (the merged rows), plus, for a Live one, the text
-//! of its lines, which it holds in memory (`live::held_bytes`).
+//! line of its Line Index (the merged rows), plus the text a Live one holds
+//! in memory (`live::held_bytes`): only a Local Live File's (and a Browser
+//! Console's or a Logcat's). A Remote File's and a Remote Command's text is
+//! on disk in its Remote Cache (rule 43), so such a tab counts as a Static
+//! one of as many lines (live-remote-cache decision 9).
 //!
 //! A Log Space that reads now (`live::reads_now`: shown, on Watch, with a
 //! Remote Command, an Agent Tab being called) is never Warm. Warm is per

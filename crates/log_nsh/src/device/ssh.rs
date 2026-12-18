@@ -565,10 +565,10 @@ impl Remote for SshRemote {
     }
 
     fn follow(&self, d: &Device, what: &Follow, window: usize) -> Result<SourceHandle, String> {
-        self.follow_from(d, what, window, None)
+        self.follow_from(d, what, window, None, None)
     }
 
-    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>) -> Result<SourceHandle, String> {
+    fn follow_from(&self, d: &Device, what: &Follow, window: usize, start: Option<&str>, resume: Option<ResumeFrom>) -> Result<SourceHandle, String> {
         let server_id = d.server_id.clone().ok_or("Not an SSH Device")?;
         let servers = Arc::new(Mutex::new(Store::load().servers));
         let hub = self.hub.clone();
@@ -582,7 +582,7 @@ impl Remote for SshRemote {
                 window,
                 start_time: start.filter(|t| !t.trim().is_empty()).map(str::to_string),
                 glob_inodes: None,
-                resume: None,
+                resume,
             }
             .spawn(),
             Follow::Tab(_) | Follow::UrlPattern(_) => return Err(format!("{} is not a browser: a tab's console is read from a Device Browser", d.name)),
