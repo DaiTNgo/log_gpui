@@ -1887,6 +1887,11 @@ impl LiveSpace {
         f.first = old.next_seq();
         f.swapped = true;
         let old = std::mem::replace(old, f);
+        let (name, uid) = (old.name.clone(), old.uid);
+        // Another file now: the old one's Remote Cache goes.
+        old.forget_cache();
+        // The new file has a uid of its own, so its lines start fresh; the old file's go.
+        self.forget(uid);
         self.rebuild = true;
         self.apply_format();
         Some(name)
