@@ -105,7 +105,7 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
 
 ## 6. Đo, tài liệu, kiểm cuối
 
-- [ ] 6.1 Đo theo decision 10 (FakeRemote, release build của test probe nếu có sẵn; không `cargo build` riêng):
+- [x] 6.1 Đo theo decision 10 (FakeRemote, release build của test probe nếu có sẵn; không `cargo build` riêng):
   - RSS của Live Log Space 1.000.000 dòng, trước (`Text::Memory`) và sau;
   - thời gian index lại khi cắt và khi chèn, với Live Window 100.000 và 1.000.000;
   - thời gian mở lại Dormant Tab.
@@ -131,7 +131,7 @@ Build: không chạy `cargo build`/`check`/`run` (AGENTS.md). Mỗi nhóm chỉ 
 **Quyết định khi làm (cần người dùng xem):**
 - **Space có file giữ text trong RAM không ngủ.** `LiveSpace::can_sleep()` chỉ đúng khi mọi file đi qua Remote Cache. Space có Local Live File, Browser Console hoặc Logcat thành Dormant như cũ (bỏ hết, follow lại khi chọn lại), và thư mục cache của các Remote File trong nó bị xoá. Design không nói tới trường hợp này.
 - **Dòng sau Checkpoint đếm bằng một bộ đếm** (`since_checkpoint`: dòng Tail/Append từ Checkpoint cuối), không bằng `.lens`: `server_end` không cho biết dòng cuối đang giữ kết thúc ở đâu. Generation mới chưa có Checkpoint thì không resume được: cache bị xoá và file đọc lại từ Starting Time.
-- **Index lại khi thức dậy chạy trên UI thread** (`live::wake_space` rồi `tick_space(first)`), không trên worker như design: đơn giản hơn và dòng hiện ngay. Cần số đo 6.1 để biết với 1.000.000 dòng có phải chuyển sang worker không.
+- **Index lại khi thức dậy chạy trên UI thread** (`live::wake_space` rồi `tick_space(first)`), không trên worker như design: đơn giản hơn và dòng hiện ngay. Số đo 6.1: 28 ms với 1.010.000 dòng, nên giữ trên UI thread.
 - **Test 3.8 nằm ở binary riêng** `tests/live_dormant_cache.rs` (Warm Tab Budget 0 là setting của cả tiến trình; `live_rule44` cần Warm). Phần 4.4 cho `live_edit`/`remove_space` là unit test trong `held.rs` (`a_file_leaving_its_log_space_takes_its_remote_cache_with_it`); `stop` được kiểm bằng đóng tab cuối trong `live_dormant_cache`.
 - **Chưa có test:** "Không có Checkpoint" và "Starting Time không áp lại" ở GUI (FakeRemote luôn gửi Checkpoint; `fake.starts` không đổi khi resume đã cho thấy không follow lại từ Starting Time), và Live Glob có file Gone khi thức dậy.
 - **Load more sau khi cửa sổ bị cắt** (đọc code, chưa kiểm bằng test): source đếm cả các dòng app đã bỏ ở `keep_window`, nên Load more có vẻ đọc phía trên dòng cũ nhất *source* đã gửi và để lại một khoảng trống. FakeRemote làm vậy; với source thật có thể đã có từ trước change này. Test 3.8 tránh trường hợp này.

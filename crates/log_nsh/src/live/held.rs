@@ -2749,4 +2749,80 @@ mod tests {
         assert_eq!(shown(&mut s).0, before[..5].to_vec());
         assert_eq!(s.files[0].first, 0, "places kept");
     }
+
+    /// Task 6.1 of live-remote-cache: memory and timings of a Live File of
+    /// `PROBE_LINES` lines (default 1.000.000) with a Live Window of
+    /// `PROBE_WINDOW` (default 100.000), its text in memory or (`PROBE_CACHE=1`)
+    /// in a Remote Cache. Run one at a time:
+    /// `PROBE_CACHE=1 cargo test --lib probe_remote_cache -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn probe_remote_cache() {
+        fn rss_mb() -> f64 {
+            let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().unwrap_or(0.0) / 1024.0
+        }
+        let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let (total, window) = (env("PROBE_LINES", 1_000_000), env("PROBE_WINDOW", 100_000));
+        let cache = std::env::var("PROBE_CACHE").is_ok_and(|v| v == "1");
+        let root = TempDir::new("probe");
+        let limits = Limits { window, step: window, full: total * 2 };
+        let (f, tx, _rx) = if cache { cached_fake(window, &root.0) } else { fake(window) };
+        let mut s = LiveSpace::new("probe".into(), limits);
+        s.add(f);
+        let start_rss = rss_mb();
+        let t = std::time::Instant::now();
+        let (mut end, mut cuts, mut cut_ms) = (0u64, 0usize, Vec::new());
+        let batch = 10_000;
+        for at in (0..total).step_by(batch) {
+            let l = lines(at, (at + batch).min(total));
+            let lens: Vec<u32> = l.iter().map(|x| x.len() as u32 + 1).collect();
+            end += lens.iter().map(|&n| u64::from(n)).sum::<u64>();
+            tx.try_send(SourceEvent::Tail { lines: l, generation: 0, bytes: lens, end_offset: end }).unwrap();
+            tx.try_send(SourceEvent::Checkpoint { generation: 0, inode: Some(3), server_end: end, head_hash: 1, tail_hash: 2 }).unwrap();
+            let before = s.files[0].held();
+            let p = std::time::Instant::now();
+            s.pump();
+            if s.files[0].held() < before + batch {
+                cuts += 1;
+                cut_ms.push(p.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        let fill = t.elapsed();
+        let _ = s.build(64, 8);
+        let held_rss = rss_mb();
+        let worst = cut_ms.iter().cloned().fold(0.0, f64::max);
+        let mean = if cut_ms.is_empty() { 0.0 } else { cut_ms.iter().sum::<f64>() / cut_ms.len() as f64 };
+        println!(
+            "probe {} lines={total} window={window}: held={} fill={:.0} ms, cuts={cuts} (pump with cut: mean {mean:.0} ms, worst {worst:.0} ms), rss {start_rss:.0} -> {held_rss:.0} MB (+{:.0}), held_bytes={}",
+            if cache { "cache" } else { "memory" },
+            s.files[0].held(),
+            fill.as_secs_f64() * 1000.0,
+            held_rss - start_rss,
+            s.files[0].held_bytes()
+        );
+        if cache {
+            let t = std::time::Instant::now();
+            s.sleep();
+            let slept = t.elapsed();
+            let asleep_rss = rss_mb();
+            let t = std::time::Instant::now();
+            s.wake(|_, _| {
+                let (_tx, events) = async_channel::unbounded();
+                let (commands, _rx) = async_channel::unbounded();
+                Ok(SourceHandle { events, commands })
+            });
+            let woke = t.elapsed();
+            let t = std::time::Instant::now();
+            let built = s.build(64, 8).map(|b| b.len()).unwrap_or(0);
+            let build = t.elapsed();
+            println!(
+                "probe cache sleep {:.0} ms (rss {asleep_rss:.0} MB), wake (index again) {:.0} ms, first build {:.0} ms of {built} rows, rss {:.0} MB",
+                slept.as_secs_f64() * 1000.0,
+                woke.as_secs_f64() * 1000.0,
+                build.as_secs_f64() * 1000.0,
+                rss_mb()
+            );
+        }
+    }
 }
