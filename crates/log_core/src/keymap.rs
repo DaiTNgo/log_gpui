@@ -35,6 +35,8 @@ pub enum Command {
     ToggleValueColors,
     GoNextError,
     GoPrevError,
+    GoNextWarning,
+    GoPrevWarning,
     GoNextMarker,
     GoPrevMarker,
     GoNextBookmark,
@@ -70,7 +72,7 @@ pub enum Command {
 
 impl Command {
     /// In the order the Command Palette and the Keymap settings list them.
-    pub const ALL: [Command; 52] = [
+    pub const ALL: [Command; 54] = [
         Command::ToggleSearch,
         Command::NextMatch,
         Command::PrevMatch,
@@ -92,6 +94,8 @@ impl Command {
         Command::ToggleValueColors,
         Command::GoNextError,
         Command::GoPrevError,
+        Command::GoNextWarning,
+        Command::GoPrevWarning,
         Command::GoNextMarker,
         Command::GoPrevMarker,
         Command::GoNextBookmark,
@@ -170,11 +174,15 @@ impl Command {
             Command::GoPrevError => ("navigate.prev_error", "Navigate: Jump to Previous Error", &["cmd-shift-e"]),
             Command::GoNextMarker => ("navigate.next_marker", "Navigate: Jump to Next Marker", &["cmd-alt-down"]),
             Command::GoPrevMarker => ("navigate.prev_marker", "Navigate: Jump to Previous Marker", &["cmd-alt-up"]),
-            // No default Shortcut: M, H and B are taken, and no pair has proved itself yet.
-            Command::GoNextBookmark => ("navigate.next_bookmark", "Navigate: Next Bookmark", &[]),
-            Command::GoPrevBookmark => ("navigate.prev_bookmark", "Navigate: Previous Bookmark", &[]),
-            Command::GoNextBreak => ("navigate.next_break", "Navigate: Next Break", &[]),
-            Command::GoPrevBreak => ("navigate.prev_break", "Navigate: Previous Break", &[]),
+            // One letter, Shift for the other way (lnav's `u`/`U`, `w`/`W`); they run only
+            // where no text is typed (the Main View and the Bottom View), as M, H and B do.
+            Command::GoNextWarning => ("navigate.next_warning", "Navigate: Next Warning", &["w"]),
+            Command::GoPrevWarning => ("navigate.prev_warning", "Navigate: Previous Warning", &["shift-w"]),
+            Command::GoNextBookmark => ("navigate.next_bookmark", "Navigate: Next Bookmark", &["u"]),
+            Command::GoPrevBookmark => ("navigate.prev_bookmark", "Navigate: Previous Bookmark", &["shift-u"]),
+            // `r` for rotated / reconnected: no precedent in lnav, the user can change it.
+            Command::GoNextBreak => ("navigate.next_break", "Navigate: Next Break", &["r"]),
+            Command::GoPrevBreak => ("navigate.prev_break", "Navigate: Previous Break", &["shift-r"]),
             Command::GoToLine => ("navigate.go_to_line", "Navigate: Go to Line…", &["cmd-l"]),
             Command::ZoomIn => ("view.zoom_in", "View: Larger Text", &["cmd-=", "cmd-+", "cmd-shift-="]),
             Command::ZoomOut => ("view.zoom_out", "View: Smaller Text", &["cmd--"]),
@@ -359,7 +367,13 @@ impl Keymap {
     pub fn shortcuts(&self, command: Command) -> Vec<Shortcut> {
         match self.changed.get(command.id()) {
             Some(list) => list.clone(),
-            None => command.default_shortcuts().iter().filter_map(|s| Shortcut::parse(s)).collect(),
+            // A default the user gave to another Command is theirs: it stays with that one.
+            None => command
+                .default_shortcuts()
+                .iter()
+                .filter_map(|s| Shortcut::parse(s))
+                .filter(|s| !self.changed.values().any(|list| list.contains(s)))
+                .collect(),
         }
     }
 
@@ -404,5 +418,75 @@ impl Keymap {
         list.push(shortcut);
         self.set(command, list);
         Ok(previous)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sc(text: &str) -> Shortcut {
+        Shortcut::parse(text).unwrap()
+    }
+
+    #[test]
+    fn no_two_commands_have_the_same_default_shortcut() {
+        let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+        for c in Command::ALL {
+            for s in c.default_shortcuts() {
+                let key = Shortcut::parse(s).unwrap().text();
+                if let Some(other) = seen.insert(key, c.id()) {
+                    panic!("{s} is the default of {other} and of {}", c.id());
+                }
+                assert!(!Shortcut::parse(s).unwrap().is_fixed(), "{s} of {} is a Fixed Key", c.id());
+            }
+        }
+    }
+
+    #[test]
+    fn the_jumps_have_a_letter_and_shift_for_the_other_way() {
+        let keymap = Keymap::default();
+        for (next, prev, key) in [
+            (Command::GoNextBookmark, Command::GoPrevBookmark, "u"),
+            (Command::GoNextBreak, Command::GoPrevBreak, "r"),
+            (Command::GoNextWarning, Command::GoPrevWarning, "w"),
+        ] {
+            assert_eq!(keymap.shortcuts(next), vec![sc(key)], "{}", next.id());
+            assert_eq!(keymap.shortcuts(prev), vec![sc(&format!("shift-{key}"))], "{}", prev.id());
+        }
+        assert_eq!(Command::GoNextWarning.id(), "navigate.next_warning");
+        assert_eq!(Command::GoPrevWarning.id(), "navigate.prev_warning");
+        assert!(Command::ALL.contains(&Command::GoNextWarning) && Command::ALL.contains(&Command::GoPrevWarning));
+    }
+
+    #[test]
+    fn a_key_the_user_gave_to_another_command_is_not_taken_back_by_a_new_default() {
+        // A keymap.json from before the defaults: `u` and `shift-w` belong to the user's choices.
+        let dir = std::env::temp_dir().join(format!("log_core_keymap_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("keymap.json");
+        std::fs::write(
+            &path,
+            r#"{"shortcuts":{"view.zoom_in":["u","cmd-="],"view.zoom_out":["shift-w"]}}"#,
+        )
+        .unwrap();
+        let keymap = Keymap::load(&path).unwrap();
+        assert_eq!(keymap.shortcuts(Command::ZoomIn), vec![sc("u"), sc("cmd-=")]);
+        assert!(keymap.shortcuts(Command::GoNextBookmark).is_empty(), "`u` stays with the user's Command");
+        assert!(keymap.shortcuts(Command::GoPrevWarning).is_empty(), "so does ⇧W");
+        // The others keep theirs, and `u` runs the user's Command, once.
+        assert_eq!(keymap.shortcuts(Command::GoPrevBookmark), vec![sc("shift-u")]);
+        assert_eq!(keymap.shortcuts(Command::GoNextWarning), vec![sc("w")]);
+        assert_eq!(keymap.command_for(&sc("u")), Some(Command::ZoomIn));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn giving_a_default_letter_to_another_command_takes_it_from_the_jump() {
+        let mut keymap = Keymap::default();
+        let lost = keymap.add(Command::ZoomIn, sc("r")).unwrap();
+        assert_eq!(lost, Some(Command::GoNextBreak));
+        assert!(keymap.shortcuts(Command::GoNextBreak).is_empty());
+        assert_eq!(keymap.command_for(&sc("r")), Some(Command::ZoomIn));
     }
 }

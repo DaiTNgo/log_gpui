@@ -40,7 +40,7 @@ _Avoid_: Preferences, options, config window.
 
 
 **Keymap**:
-Which Shortcut runs which Command of the Command Palette, changed on the Keymap page of Settings and kept in `keymap.json` as the changed Commands only. A Command can have several Shortcuts; giving one a Shortcut another Command had moves it. A Shortcut without ⌘ or ⌥ works only while no text field has the cursor. The Fixed Keys (Esc, the arrow keys, ⌘C, ⌘1–⌘9, ⌘Tab) cannot be taken. The Focus Window keeps its own fixed keys.
+Which Shortcut runs which Command of the Command Palette, changed on the Keymap page of Settings and kept in `keymap.json` as the changed Commands only. A Command can have several Shortcuts; giving one a Shortcut another Command had moves it, and a default Shortcut the user already gave to another Command stays with that one (a new default never takes a key back). The jumps have one letter by default, ⇧ for the other way: `u` Bookmark, `w` Warning, `r` Break. A Shortcut without ⌘ or ⌥ works only while no text field has the cursor. The Fixed Keys (Esc, the arrow keys, ⌘C, ⌘1–⌘9, ⌘Tab) cannot be taken. The Focus Window keeps its own fixed keys.
 _Avoid_: Keybindings, hotkeys.
 
 **Command Palette**:
