@@ -150,3 +150,9 @@ Việc đọc hàng và quét tìm của tool SHALL chạy ngoài luồng UI. M�
 - **WHEN** agent gọi `search_rows` trên Log Space 2 triệu hàng trong khi người dùng đang cuộn Main View
 - **THEN** Main View vẫn cuộn, và tool trả kết quả khi quét xong
 
+### Requirement: get_state cho biết Row Order
+`get_state` SHALL ghi Row Order của mỗi Log Space đang mở (`received`, `time`, `file` hoặc `auto`), để agent biết các hàng `read_rows` trả về có theo thứ tự thời gian hay không.
+
+#### Scenario: Live Log Space ở Received
+- **WHEN** agent gọi `get_state` lúc Live Log Space "api-prod" đang ở Received
+- **THEN** mục của "api-prod" có `row_order: "received"`
