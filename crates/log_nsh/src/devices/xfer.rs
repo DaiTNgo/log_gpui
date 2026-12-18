@@ -27,6 +27,8 @@ struct Job {
     remote: String,
     /// Its size when known beforehand (a folder's files): the row's total.
     size: u64,
+    /// Install APK…: `local` is installed on the Device, not copied (`remote` is not used).
+    install: bool,
 }
 
 #[derive(Default)]
@@ -112,7 +114,17 @@ fn job(tid: u64, up: bool, local: PathBuf, remote: String, size: u64) -> Job {
         s.set(v + 1);
         v
     });
-    Job { tid, seq, up, local, remote, size }
+    Job { tid, seq, up, local, remote, size, install: false }
+}
+
+/// What a failed install says: the device's reason, then the hint for a
+/// reason a setting of the phone causes (`INSTALL_FAILED_USER_RESTRICTED`:
+/// Xiaomi's "Install via USB"), none for the others.
+fn install_words(reason: &str) -> String {
+    match log_core::adb::install::hint(reason) {
+        Some(hint) => format!("{reason} — {hint}"),
+        None => reason.to_string(),
+    }
 }
 
 /// Starts waiting files while fewer than [`at_once`] run.
@@ -157,7 +169,7 @@ fn start(w: Ws, name: &str, j: Job) {
             }
         });
         spawn(async move {
-            let Job { up, local, remote: remote_path, .. } = j;
+            let Job { up, local, remote: remote_path, install, .. } = j;
             let (l2, r2) = (local.clone(), remote_path.clone());
             let r = blocking(move || {
                 // About ten writes a second at most: each one wakes every reader of `w.dev.rt`,
@@ -174,13 +186,22 @@ fn start(w: Ws, name: &str, j: Job) {
                 };
                 let remote = device::remote();
                 // Ok(true): written in place (no `.part` file could be made beside it).
-                if up { remote.upload(&d, &l2, &r2, &progress, &stop).map(|w| w == device::Wrote::InPlace) } else { device::download_until(&*remote, &d, &r2, &l2, &progress, &stop).map(|()| false) }
+                if install {
+                    // The word it ends with ("Installed") is the row's own: only a refusal is kept.
+                    remote.install(&d, &l2, &progress, &stop).map(|_| false)
+                } else if up {
+                    remote.upload(&d, &l2, &r2, &progress, &stop).map(|w| w == device::Wrote::InPlace)
+                } else {
+                    device::download_until(&*remote, &d, &r2, &l2, &progress, &stop).map(|()| false)
+                }
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
+            // The device's reason, with the hint a setting of the phone calls for.
+            let r = if install { r.map_err(|e| if e == device::CANCELLED { e } else { install_words(&e) }) } else { r };
             if let Err(e) = &r {
                 if e != device::CANCELLED {
-                    let op = if up { "upload" } else { "download" };
+                    let op = if install { "install" } else if up { "upload" } else { "download" };
                     log::warn!("{op} file failed: {remote_path} (Device {name}, local {}): {e}", local.display());
                 }
             }
@@ -193,7 +214,8 @@ fn start(w: Ws, name: &str, j: Job) {
                 });
             }
             let r = r.map(|_| ());
-            if r.as_ref().is_err_and(|e| e != device::CANCELLED) {
+            // An install is not copied again by Retry: the files are not copies.
+            if !install && r.as_ref().is_err_and(|e| e != device::CANCELLED) {
                 FAILED.with(|f| f.borrow_mut().entry(tid).or_default().files.push((up, local, remote_path, size)));
             }
             file_ended(w, &name, tid, seq, size, r);
@@ -377,6 +399,41 @@ pub fn file(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, th
     };
     let tid = add_row(w, name, up, what, None, 0, local.clone(), Box::new(then));
     queue(w, name, vec![job(tid, up, local, remote_path, 0)]);
+}
+
+/// Install APK…: each `.apk` of `paths` (files of this computer) is its own
+/// Transfer row "Install shop.apk", its progress the bytes sent, ending
+/// "Installed" or the device's reason. Cancel stops it. Over ADB only.
+pub fn install(w: Ws, name: &str, paths: Vec<PathBuf>) {
+    let Some(d) = w.dev.get(name) else { return };
+    if d.kind != Kind::Adb {
+        w.say(format!("{name} cannot install apps"));
+        return;
+    }
+    let (apks, others): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("apk")));
+    if !others.is_empty() {
+        let names: Vec<String> = others.iter().map(|p| base(&p.display().to_string())).collect();
+        w.say(format!("Install APK… takes .apk files: not {}", names.join(", ")));
+    }
+    for local in apks {
+        let file = base(&local.display().to_string());
+        let (n, f) = (name.to_string(), file.clone());
+        let done: Done = Box::new(move |r| match r {
+            Ok(_) => w.say(format!("Installed {f} on {n}")),
+            Err(e) if e == device::CANCELLED => {}
+            Err(e) => w.say(format!("Could not install {f} on {n}: {e}")),
+        });
+        let total = std::fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
+        let tid = add_row(w, name, true, format!("Install {file}"), None, total, local.clone(), done);
+        w.dev.update(name, |rt| {
+            if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == tid) {
+                t.install = true;
+            }
+        });
+        let mut j = job(tid, true, local, String::new(), 0);
+        j.install = true;
+        queue(w, name, vec![j]);
+    }
 }
 
 /// A folder's files, as one Transfer row: `files` are (local, remote, size).
@@ -847,4 +904,18 @@ pub fn stop_delete(name: &str) {
             s.store(true, Ordering::SeqCst);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::install_words;
+
+    #[test]
+    fn a_failed_install_says_the_reason_then_its_hint_when_there_is_one() {
+        assert_eq!(
+            install_words("INSTALL_FAILED_USER_RESTRICTED: Install canceled by user"),
+            "INSTALL_FAILED_USER_RESTRICTED: Install canceled by user — On Xiaomi, turn on Developer options \u{203a} Install via USB"
+        );
+        assert_eq!(install_words("INSTALL_FAILED_OLDER_SDK: Requires newer sdk"), "INSTALL_FAILED_OLDER_SDK: Requires newer sdk");
+    }
 }

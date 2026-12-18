@@ -141,6 +141,16 @@ pub trait Remote: Send + Sync {
         // No flush to disk: a copy that can be read again.
         log_core::fs_util::write_whole_with(local, |out| self.read_file(d, remote, out, progress).map_err(std::io::Error::other)).map_err(|e: std::io::Error| e.to_string())
     }
+    /// Install APK…: installs the app `local` (an `.apk` of this computer)
+    /// on the Device, over an app already there (the data stays). The file
+    /// is streamed to the Device; `progress` gets the bytes sent and the
+    /// total. `stop` turned on (Cancel) ends it soon with "Cancelled".
+    /// Ok: the word the Transfer ends with ("Installed"); Err: the
+    /// Device's own reason (`INSTALL_FAILED_VERSION_DOWNGRADE: …`).
+    fn install(&self, d: &Device, local: &Path, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<String, String> {
+        let _ = (local, progress, stop);
+        Err(format!("{} cannot install apps", d.name))
+    }
     fn shell(&self, d: &Device, cols: u32, rows: u32) -> Result<Shell, String>;
     /// The folder the shell `pid` is in.
     fn shell_cwd(&self, d: &Device, pid: u32) -> Option<String>;
@@ -575,6 +585,9 @@ impl Remote for Router {
     }
     fn download(&self, d: &Device, remote: &str, local: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
         self.of(d).download(d, remote, local, progress)
+    }
+    fn install(&self, d: &Device, local: &Path, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<String, String> {
+        self.of(d).install(d, local, progress, stop)
     }
     fn shell(&self, d: &Device, cols: u32, rows: u32) -> Result<Shell, String> {
         self.of(d).shell(d, cols, rows)

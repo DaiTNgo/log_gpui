@@ -34,6 +34,8 @@ const TAG_X: f32 = 9.0;
 const HINT_LINE_H: f32 = 17.0;
 /// The Variables field shows about three `name = value` lines before it grows.
 const VARS_MIN_H: f32 = 64.0;
+/// The form scrolls to a part once it is laid out.
+const REVEAL_WAIT_MS: u64 = 30;
 
 /// The key of the Add Device dialog's draft in `w.dev.drafts`. A saved Device cannot have it:
 /// `Store::put` refuses a blank name, so `w.dev.get(ADDING)` is always `None`.
@@ -1473,6 +1475,16 @@ fn pair_section(v: View, w: Ws, n: &str, by: Signal<By>, hand: Signal<bool>) -> 
     v.child(section_help("Pair with code", "For Wireless debugging (Android 11 and newer): on the phone, Wireless debugging › Pair device with pairing code. Once paired, its Address and Port are filled in.")).child(body)
 }
 
+thread_local! {
+    /// "Logcat settings…" of Files asked for the form to show its Logcat part when it is built.
+    static REVEAL_LOGCAT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The next form built scrolls to its Logcat part ("Logcat settings…" of the Logcat row in Files).
+pub(super) fn reveal_logcat_when_built() {
+    REVEAL_LOGCAT.with(|r| r.set(true));
+}
+
 /// The Logcat's defaults: the buffers a Logcat reads when none are chosen
 /// (at least one ticked), and the default app.
 fn logcat_defaults(v: View, w: Ws, n: &str) -> View {
@@ -1512,7 +1524,13 @@ fn logcat_defaults(v: View, w: Ws, n: &str) -> View {
         }
         row
     });
-    v.child(section_help("Logcat", "Logcat shows only these apps' lines when opened. Leave empty for every app.")).child(ticks).child(view().pt(px(sp::MD)).child(default_app(w, n)))
+    // Where "Logcat settings…" of Files brings the page to.
+    let at = element_ref();
+    if REVEAL_LOGCAT.with(|r| r.replace(false)) {
+        let at = at.clone();
+        set_timeout(std::time::Duration::from_millis(REVEAL_WAIT_MS), move || at.reveal(nsh_core::RevealOptions::default().vertical(nsh_core::ScrollAlignment::Nearest).animated(false)));
+    }
+    v.child(section_help("Logcat", "Logcat shows only these apps' lines when opened. Leave empty for every app.").element_ref(&at).test_id("set-adb-logcat")).child(ticks).child(view().pt(px(sp::MD)).child(default_app(w, n)))
 }
 
 /// How many of the device's apps the Default app field offers at once.

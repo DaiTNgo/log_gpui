@@ -953,7 +953,12 @@ fn folder_files(w: Ws) -> View {
 /// Start from (Follow), or Rotated (Copy).
 fn start_row(w: Ws) -> impl IntoElement {
     let o = w.pk.opt;
+    // An ADB Device's files have no Starting Time and no Rotated Files (openspec adb-files): the row is not there.
+    let adb = computed(move || w.dev.get(&typed_parts(w).0).is_some_and(|d| d.kind == device::Kind::Adb));
     dynamic(move || {
+        if adb.get() {
+            return view();
+        }
         if o.copy.get() {
             let rot = o.rot.get();
             let (_, _, _) = typed_parts(w);

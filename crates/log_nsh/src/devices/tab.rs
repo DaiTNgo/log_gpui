@@ -56,8 +56,8 @@ pub fn center(w: Ws, name: String) -> View {
         if !d.supported() {
             return Mode::Unsupported;
         }
-        // Only SSH and ADB have a Shell: Serial, Telnet and Browser show what to read in its place,
-        // and print their connecting steps and errors there.
+        // Only SSH and ADB have a Shell (and Device Files): Serial, Telnet and Browser show what
+        // to read in its place, and print their connecting steps and errors there.
         if !d.kind.has_shell() {
             return Mode::Reads;
         }
@@ -238,16 +238,15 @@ pub(crate) fn sign_in(w: Ws, name: String) -> View {
 }
 
 /// What to read from a Device with no Shell and no Device Files: the port
-/// (Serial), the Log Command (Telnet) or the tabs (Browser, `browser::tab`). The
+/// (Serial), the Log Command (Telnet) or the tabs (Browser, `browser::tab`).
+/// An ADB Device is not here: it has Device Files beside a Device Shell, as
+/// SSH does (Logcat is the first row of its Files). The
 /// part takes the whole tab: no Shell, no dock, no Transfers. Each type fills
 /// it when it is built; until then it says what is there.
 fn reads(w: Ws, name: String) -> View {
     let kind = w.dev.get(&name).map(|d| d.kind).unwrap_or(Kind::Serial);
     if kind == Kind::Browser {
         return super::browser::tab(w, name);
-    }
-    if kind == Kind::Adb {
-        return super::adb_tab::tab(w, name);
     }
     let n = name.clone();
     centered(

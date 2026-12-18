@@ -1,11 +1,16 @@
-//! ADB Devices in the Devices dock (openspec adb-logcat, 7.2; headless,
-//! `nsh-testing`) over a `FakeRemote`: Add Device offers ADB; Settings
-//! lists what adb sees and a press fills the serial; a double press
-//! connects and shows what to read (Logcat, a command); a phone asking
-//! "Allow USB debugging" connects with no press once allowed; an offline
-//! device waits; one not plugged in fails with its words; Serial keeps its
-//! "not built yet" card. Its own test binary: the config folder and the fake
-//! are per process.
+//! ADB Devices in the Devices dock (openspec adb-logcat 7.2 and adb-files
+//! 5.2; headless, `nsh-testing`) over a `FakeRemote`: Add Device offers ADB;
+//! Settings lists what adb sees and a press fills the serial; a double press
+//! connects and shows Device Files beside the Device Shell, as for SSH (no
+//! what-to-read panel); a phone asking "Allow USB debugging" connects with no
+//! press once allowed; an offline device waits; one not plugged in fails with
+//! its words; Serial keeps its "not built yet" card. Files start at
+//! `/sdcard/` with the `logcat` row first and its App field; a name with a
+//! quote and a semicolon is deleted alone; Install APK… ends "Installed" or
+//! the device's reason with its hint, and a dropped `.apk` is only uploaded;
+//! an unreadable folder says so instead of showing nothing; a ticked logcat
+//! and Follow reads the Logcat. Its own test binary: the config folder and
+//! the fake are per process.
 
 use log_core::adb::DeviceState;
 use log_nsh::device::{self, Device, FakeRemote, Kind, Store};
@@ -14,6 +19,7 @@ use nsh_core::geometry::{Points, Size};
 use nsh_core::platform::{Environment, Idiom, Os};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,6 +55,18 @@ fn top_of(app: &Headless, id: &str) -> f32 {
     app.screen().layout(&format!("id:add-dialog >> id:{id}")).unwrap().unwrap_or_else(|| panic!("{id} is not shown")).bounds.origin.y.0
 }
 
+fn uri(p: &Path) -> String {
+    format!("file://{}", p.display())
+}
+
+/// Index of the first text that is exactly `t` (the order the rows are drawn in).
+fn at(app: &Headless, t: &str) -> Option<usize> {
+    texts(app).iter().position(|x| x == t)
+}
+
+/// A name a shell would split and run if the path were pasted into a command line.
+const QUOTED: &str = "it's; rm -rf x.txt";
+
 fn adb(name: &str, serial: &str) -> Device {
     let mut d = Device::new(name, Kind::Adb);
     d.adb_serial = serial.into();
@@ -64,7 +82,18 @@ fn adb_devices_in_the_dock() {
     unsafe {
         std::env::set_var("LOG_NSH_CONFIG_DIR", root.join("cfg"));
         std::env::set_var("LOG_NSH_DOWNLOAD_DIR", root.join("downloads"));
+        // What Install APK… "picks" in a test: the paths listed in this file, one a line (written before each press).
+        std::env::set_var("LOG_NSH_APK_PICK", root.join("pick.txt"));
     }
+    let apks = root.join("apks");
+    std::fs::create_dir_all(&apks).unwrap();
+    for f in ["shop.apk", "other.apk", "dropped.apk"] {
+        std::fs::write(apks.join(f), vec![7u8; 2048]).unwrap();
+    }
+    let pick = |names: &[&str]| {
+        let lines: Vec<String> = names.iter().map(|n| apks.join(n).display().to_string()).collect();
+        std::fs::write(root.join("pick.txt"), lines.join("\n")).unwrap();
+    };
     let mut store = Store::load();
     for d in [adb("pixel", "R58Nunauth"), adb("tablet", "T1offline"), adb("old", "gone1"), adb("spare", "S0spare")] {
         store.put(&d.name.clone(), &d).unwrap();
@@ -77,6 +106,19 @@ fn adb_devices_in_the_dock() {
     let fake = FakeRemote::new();
     fake.adb_found(Ok(vec![FakeRemote::adb_device("R58Nunauth", "Pixel_7", DeviceState::Unauthorized), FakeRemote::adb_device("emulator-5554", "sdk_gphone64_arm64", DeviceState::Device)]));
     fake.adb_apps(&["com.example.maps", "com.example.mail"]);
+    // The phone's storage: Files of an ADB Device starts at /sdcard/.
+    for f in ["/sdcard/notes.txt", "/sdcard/DCIM/a.jpg", "/sdcard/Android/readme.txt"] {
+        fake.put(f, "x");
+    }
+    let quoted = format!("/sdcard/Download/{QUOTED}");
+    // Names a shell would make of the quoted one, were it split: none of them may go with it.
+    let neighbours = ["/sdcard/Download/keep.txt", "/sdcard/Download/x.txt", "/sdcard/Download/it", "/sdcard/Download/rm", "/sdcard/Download/-rf"];
+    fake.put(&quoted, "q");
+    for f in neighbours {
+        fake.put(f, "n");
+    }
+    // A folder adb may not read.
+    fake.unreadable("/data/");
     device::set_remote(fake.clone() as Arc<dyn device::Remote>);
 
     log_nsh::set_open_path(None);
@@ -222,18 +264,88 @@ fn adb_devices_in_the_dock() {
     app.press("id:dev-pixel").unwrap();
     until(&mut app, "asks to allow", |a| has_part(a, "Allow USB debugging on the phone"));
     fake.allow("R58Nunauth");
-    until(&mut app, "connected", |a| shows(a, "id:dev-adb-logcat") && shows(a, "id:dev-adb-command"));
-    assert!(shows(&app, "id:dev-adb-buffer-main") && shows(&app, "id:dev-adb-follow-logcat"), "{:?}", texts(&app));
-    // Its apps, found as typed.
-    app.type_text("id:dev-adb-app", "mai").unwrap();
+    // Device Files beside the Device Shell, as for SSH: no what-to-read panel.
+    until(&mut app, "connected", |a| shows(a, "id:dev-shell") && shows(a, "id:dev-files-panel") && shows(a, "id:dev-logcat"));
+    assert!(!shows(&app, "id:dev-reads") && !shows(&app, "id:dev-adb-logcat") && !shows(&app, "id:dev-adb-command"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:dev-install"), "Install APK… is on an ADB Device's Files: {:?}", texts(&app));
+
+    // ---- Files starts at /sdcard/, the logcat row first of the folder.
+    until(&mut app, "/sdcard/ listed", |a| shows(a, "id:dev-file-Download") && shows(a, "id:dev-file-notes.txt"));
+    assert!(!shows(&app, "id:dev-file-a.jpg"), "a.jpg is in DCIM/");
+    let (logcat, first_dir) = (at(&app, "logcat"), at(&app, "Android/"));
+    assert!(logcat.is_some() && first_dir.is_some() && logcat < first_dir, "logcat before every file: {:?}", texts(&app));
+    assert!(has_part(&app, "main, system, crash"), "what it reads: {:?}", texts(&app));
+    assert!(!shows(&app, "id:dev-newfile"), "no New file over adb");
+    // Its App field: the apps of the phone, found as typed.
+    app.type_text("id:dev-logcat-app", "mai").unwrap();
     until(&mut app, "only the apps that match", |a| has_part(a, "com.example.mail") && !has_part(a, "com.example.maps"));
+    app.clear("id:dev-logcat-app").unwrap();
+    // Its menu: Follow in a Log Space and Logcat settings…, no Open a copy.
+    app.press("id:dev-more-logcat").unwrap();
+    until(&mut app, "its menu", |a| shows(a, "id:dev-m-logcat-follow") && shows(a, "id:dev-m-logcat-settings"));
+    assert!(!shows(&app, "id:dev-m-copy"), "{:?}", texts(&app));
+    app.press_key("escape").unwrap();
+    until(&mut app, "its menu closed", |a| !shows(a, "id:dev-m-logcat-follow"));
+
+    // ---- A name with a quote and a semicolon is deleted alone.
+    app.press("id:dev-path").unwrap();
+    app.clear("id:dev-path").unwrap();
+    app.type_text("id:dev-path", "/sdcard/Download/").unwrap();
+    app.submit("id:dev-path").unwrap();
+    until(&mut app, "Download/ listed", |a| shows(a, "id:dev-file-keep.txt") && shows(a, &format!("id:dev-file-{QUOTED}")));
+    assert!(at(&app, "logcat").is_some(), "logcat is first in every folder: {:?}", texts(&app));
+    app.press(&format!("id:dev-more-{QUOTED}")).unwrap();
+    settle(&mut app, 150);
+    app.press("id:dev-m-delete").unwrap();
+    until(&mut app, "asks", |a| shows(a, "id:dev-delete-go"));
+    app.press("id:dev-delete-go").unwrap();
+    until(&mut app, "deleted", |a| !fake.has(&quoted) && !shows(a, &format!("id:dev-file-{QUOTED}")));
+    for f in neighbours {
+        assert!(fake.has(f), "{f} must stay: only the quoted path goes");
+    }
+
+    // ---- Install APK…: each picked file is a Transfer "Install <name>", ending "Installed".
+    pick(&["shop.apk"]);
+    app.press("id:dev-install").unwrap();
+    app.press("id:dev-panel-transfers").unwrap();
+    until(&mut app, "installed", |a| has_part(a, "Install shop.apk") && has_part(a, "Installed"));
+    assert_eq!(fake.installs(), vec![("pixel".to_string(), "shop.apk".to_string())]);
+    // The phone refuses: its reason, then the hint of what to turn on.
+    fake.set_install("pixel", Err("INSTALL_FAILED_USER_RESTRICTED".into()));
+    app.press("id:dev-panel-files").unwrap();
+    pick(&["other.apk"]);
+    app.press("id:dev-install").unwrap();
+    app.press("id:dev-panel-transfers").unwrap();
+    until(&mut app, "refused with its hint", |a| has_part(a, "INSTALL_FAILED_USER_RESTRICTED \u{2014} On Xiaomi, turn on Developer options \u{203a} Install via USB"));
+    assert_eq!(fake.installs().len(), 2, "{:?}", fake.installs());
+    assert!(!(1..400).any(|i| shows(&app, &format!("id:dev-x-retry-{i}"))), "an install has no Retry: its files are not copies");
+
+    // ---- A dropped .apk is uploaded like any file, not installed.
+    app.press("id:dev-panel-files").unwrap();
+    app.drop_files("id:dev-drop-target", vec![uri(&apks.join("dropped.apk"))]).unwrap();
+    until(&mut app, "uploaded", |_| fake.has("/sdcard/Download/dropped.apk"));
+    settle(&mut app, 200);
+    assert_eq!(fake.installs().len(), 2, "a drop does not install: {:?}", fake.installs());
+
+    // ---- A folder adb may not read says so, not an empty list.
+    app.press("id:dev-path").unwrap();
+    app.clear("id:dev-path").unwrap();
+    app.type_text("id:dev-path", "/data/").unwrap();
+    app.submit("id:dev-path").unwrap();
+    until(&mut app, "the sentence", |a| shows(a, "id:dev-list-error") && has_part(a, "pixel does not let adb read /data/"));
+    assert!(shows(&app, "id:dev-logcat"), "the logcat row is there in every folder: {:?}", texts(&app));
+    app.press("id:dev-path").unwrap();
+    app.clear("id:dev-path").unwrap();
+    app.type_text("id:dev-path", "/sdcard/").unwrap();
+    app.submit("id:dev-path").unwrap();
+    until(&mut app, "readable again", |a| shows(a, "id:dev-file-notes.txt") && !shows(a, "id:dev-list-error"));
 
     // ---- Offline: waits, and connects once back.
     app.press("id:dev-tablet").unwrap();
     app.press("id:dev-tablet").unwrap();
     until(&mut app, "waits while offline", |a| has_part(a, "offline: waiting"));
     fake.allow("T1offline");
-    until(&mut app, "back", |a| shows(a, "id:dev-adb-logcat"));
+    until(&mut app, "back", |a| shows(a, "id:dev-shell") && shows(a, "id:dev-files-panel"));
 
     // ---- Not plugged in: fails with its words.
     app.press("id:dev-old").unwrap();
@@ -244,4 +356,13 @@ fn adb_devices_in_the_dock() {
     app.press("id:dev-uart").unwrap();
     app.press("id:dev-uart").unwrap();
     until(&mut app, "Serial's card", |a| shows(a, "id:dev-unsupported"));
+
+    // ---- Back on the phone: the Logcat row ticked, Follow reads the Logcat in one Live Log Space.
+    app.press("id:dev-pixel").unwrap();
+    app.press("id:dev-pixel").unwrap();
+    until(&mut app, "pixel's Files", |a| shows(a, "id:dev-logcat") && shows(a, "id:dev-file-notes.txt"));
+    app.press("id:dev-logcat").unwrap();
+    until(&mut app, "Follow logcat", |a| has_part(a, "Follow logcat"));
+    app.press("id:dev-follow").unwrap();
+    until(&mut app, "the Logcat followed", |_| fake.logcats().len() == 1);
 }

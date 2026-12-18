@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// `'text'` with every quote inside made safe for a shell.
-pub(crate) fn shell_quote(text: &str) -> String {
+pub fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 

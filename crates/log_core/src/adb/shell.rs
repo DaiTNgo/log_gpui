@@ -3,7 +3,8 @@
 //! `shell:` where the device lacks `shell_v2` (everything is stdout and there
 //! is no exit status).
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 
 use super::wire::{AdbError, AdbServer};
@@ -75,9 +76,20 @@ impl AdbExec {
         Self::open(server, serial, &service, v2).await
     }
 
-    /// An interactive shell in a terminal on the device (v2 only).
+    /// An interactive shell in a terminal on the device (v2 only), 80 x 24.
     pub async fn start_pty(server: &AdbServer, serial: &str) -> Result<AdbExec, AdbError> {
-        Self::open(server, serial, "shell,v2,pty,TERM=xterm-256color:", true).await
+        Self::start_login(server, serial, true, 80, 24).await
+    }
+
+    /// An interactive shell: with `v2`, `shell,v2,pty,TERM=xterm-256color:`
+    /// and, right after its OKAY, a window size packet of `cols` x `rows`;
+    /// without v2 the plain `shell:` of a fixed size (the size is ignored and
+    /// `resize` does nothing).
+    pub async fn start_login(server: &AdbServer, serial: &str, v2: bool, cols: u32, rows: u32) -> Result<AdbExec, AdbError> {
+        let service = if v2 { "shell,v2,pty,TERM=xterm-256color:" } else { "shell:" };
+        let mut exec = Self::open(server, serial, service, v2).await?;
+        exec.resize(cols, rows).await?;
+        Ok(exec)
     }
 
     async fn open(server: &AdbServer, serial: &str, service: &str, v2: bool) -> Result<AdbExec, AdbError> {
@@ -86,60 +98,127 @@ impl AdbExec {
         Ok(AdbExec { stream: conn.into_stream(), v2, reader: PacketReader::default(), ended: false })
     }
 
+    /// Splits into a reading half and a writing half, so a task can read the
+    /// output while another writes input and window sizes. The command ends
+    /// when both are dropped.
+    pub fn split(self) -> (ExecReader, ExecWriter) {
+        let (read, write) = self.stream.into_split();
+        (ExecReader { read, v2: self.v2, reader: self.reader, ended: self.ended }, ExecWriter { write, v2: self.v2 })
+    }
+
     /// The next piece of output, then `Exited`, then `None`. A v1 command,
     /// or a v2 one whose socket closed without an exit packet, ends with
     /// `Exited(None)`.
     pub async fn next(&mut self) -> Option<ExecEvent> {
-        if self.ended {
-            return None;
-        }
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            if self.v2 {
-                while let Some(p) = self.reader.next() {
-                    match p.id {
-                        STDOUT => return Some(ExecEvent::Stdout(p.data)),
-                        STDERR => return Some(ExecEvent::Stderr(p.data)),
-                        EXIT => {
-                            self.ended = true;
-                            return Some(ExecEvent::Exited(p.data.first().map(|&c| c as u32)));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            match self.stream.read(&mut buf).await {
-                Ok(0) | Err(_) => {
-                    self.ended = true;
-                    return Some(ExecEvent::Exited(None));
-                }
-                Ok(n) if self.v2 => self.reader.push(&buf[..n]),
-                Ok(n) => return Some(ExecEvent::Stdout(buf[..n].to_vec())),
-            }
-        }
+        next_event(&mut self.stream, self.v2, &mut self.reader, &mut self.ended).await
     }
 
     pub async fn write_stdin(&mut self, bytes: &[u8]) -> Result<(), AdbError> {
-        let out = if self.v2 { encode(STDIN, bytes) } else { bytes.to_vec() };
-        self.stream.write_all(&out).await.map_err(|e| AdbError::Io(e.to_string()))
+        write_stdin(&mut self.stream, self.v2, bytes).await
     }
 
     /// End of input (v2); a v1 shell has no way to say it.
     pub async fn close_stdin(&mut self) -> Result<(), AdbError> {
-        if !self.v2 {
-            return Ok(());
-        }
-        self.stream.write_all(&encode(CLOSE_STDIN, &[])).await.map_err(|e| AdbError::Io(e.to_string()))
+        close_stdin(&mut self.stream, self.v2).await
     }
 
     /// The terminal's size changed (v2 PTY): `rows x cols, 0 x 0` as adb sends it.
     pub async fn resize(&mut self, cols: u32, rows: u32) -> Result<(), AdbError> {
-        if !self.v2 {
-            return Ok(());
-        }
-        let text = format!("{}x{},0x0\0", rows.max(1), cols.max(1));
-        self.stream.write_all(&encode(WINDOW_SIZE, text.as_bytes())).await.map_err(|e| AdbError::Io(e.to_string()))
+        resize(&mut self.stream, self.v2, cols, rows).await
     }
+}
+
+/// The reading half of an [`AdbExec`] (see [`AdbExec::split`]).
+pub struct ExecReader {
+    read: OwnedReadHalf,
+    v2: bool,
+    reader: PacketReader,
+    ended: bool,
+}
+
+impl ExecReader {
+    /// As [`AdbExec::next`]: the output (a PTY's arrives as stdout packets),
+    /// then `Exited`, then `None`.
+    pub async fn next(&mut self) -> Option<ExecEvent> {
+        next_event(&mut self.read, self.v2, &mut self.reader, &mut self.ended).await
+    }
+}
+
+/// The writing half of an [`AdbExec`] (see [`AdbExec::split`]).
+pub struct ExecWriter {
+    write: OwnedWriteHalf,
+    v2: bool,
+}
+
+impl ExecWriter {
+    pub async fn write_stdin(&mut self, bytes: &[u8]) -> Result<(), AdbError> {
+        write_stdin(&mut self.write, self.v2, bytes).await
+    }
+
+    /// End of input (v2); a v1 shell has no way to say it.
+    pub async fn close_stdin(&mut self) -> Result<(), AdbError> {
+        close_stdin(&mut self.write, self.v2).await
+    }
+
+    /// The terminal's size changed (v2 PTY); nothing is sent without v2.
+    pub async fn resize(&mut self, cols: u32, rows: u32) -> Result<(), AdbError> {
+        resize(&mut self.write, self.v2, cols, rows).await
+    }
+}
+
+async fn next_event<R: AsyncRead + Unpin>(read: &mut R, v2: bool, reader: &mut PacketReader, ended: &mut bool) -> Option<ExecEvent> {
+    if *ended {
+        return None;
+    }
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        if v2 {
+            while let Some(p) = reader.next() {
+                match p.id {
+                    STDOUT => return Some(ExecEvent::Stdout(p.data)),
+                    STDERR => return Some(ExecEvent::Stderr(p.data)),
+                    EXIT => {
+                        *ended = true;
+                        return Some(ExecEvent::Exited(p.data.first().map(|&c| c as u32)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        match read.read(&mut buf).await {
+            Ok(0) | Err(_) => {
+                *ended = true;
+                return Some(ExecEvent::Exited(None));
+            }
+            Ok(n) if v2 => reader.push(&buf[..n]),
+            Ok(n) => return Some(ExecEvent::Stdout(buf[..n].to_vec())),
+        }
+    }
+}
+
+async fn write_stdin<W: AsyncWrite + Unpin>(write: &mut W, v2: bool, bytes: &[u8]) -> Result<(), AdbError> {
+    let out = if v2 { encode(STDIN, bytes) } else { bytes.to_vec() };
+    write.write_all(&out).await.map_err(|e| AdbError::Io(e.to_string()))
+}
+
+async fn close_stdin<W: AsyncWrite + Unpin>(write: &mut W, v2: bool) -> Result<(), AdbError> {
+    if !v2 {
+        return Ok(());
+    }
+    write.write_all(&encode(CLOSE_STDIN, &[])).await.map_err(|e| AdbError::Io(e.to_string()))
+}
+
+/// A window size packet: `rows x cols, 0 x 0` (pixels unknown), as adb sends it.
+fn window_packet(cols: u32, rows: u32) -> Vec<u8> {
+    let text = format!("{}x{},0x0\0", rows.max(1), cols.max(1));
+    encode(WINDOW_SIZE, text.as_bytes())
+}
+
+async fn resize<W: AsyncWrite + Unpin>(write: &mut W, v2: bool, cols: u32, rows: u32) -> Result<(), AdbError> {
+    if !v2 {
+        return Ok(());
+    }
+    write.write_all(&window_packet(cols, rows)).await.map_err(|e| AdbError::Io(e.to_string()))
 }
 
 /// What a short command printed and its exit status.
@@ -195,6 +274,13 @@ mod tests {
                 Packet { id: EXIT, data: vec![3] },
             ]
         );
+    }
+
+    #[test]
+    fn window_size_is_rows_x_cols() {
+        let mut want = vec![WINDOW_SIZE, 10, 0, 0, 0];
+        want.extend_from_slice(b"24x80,0x0\0");
+        assert_eq!(window_packet(80, 24), want);
     }
 
     #[test]

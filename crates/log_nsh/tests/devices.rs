@@ -344,7 +344,7 @@ fn devices_dock_and_device_tab() {
     until(&mut app, "stg-db disconnected", |_| fake.disconnected.lock().unwrap().iter().any(|d| d == "stg-db"));
     assert!(!shows(&app, "id:tab-page-device-stg-db"));
 
-    // ---- ADB: listed and set up; a click opens its Settings (ADB is built: it is not a stub).
+    // ---- ADB: listed and set up; a click opens its Settings, the gear its tab (not connected: Connect).
     app.press("id:dev-pixel-7").unwrap();
     settle(&mut app, 200);
     assert!(has(&app, "Not connected") && !has(&app, "ADB · not built yet"), "{:?}", texts(&app));

@@ -115,6 +115,12 @@ struct FakeAdb {
     replaced: Mutex<Vec<LogcatSpec>>,
     /// The hosts that pair, with the connect endpoint mDNS finds for each ([`FakeRemote::adb_pairs`]).
     pairing: Mutex<HashMap<String, Option<(String, u16)>>>,
+    /// What `install` answers, by Device (none set: `Ok("Installed")`).
+    install_answers: Mutex<HashMap<String, Result<String, String>>>,
+    /// Every `install` asked: the Device and the NAME of the local file, oldest first.
+    installs: Mutex<Vec<(String, String)>>,
+    /// Folders adb is not let read (`Android/data`), as `list` is asked for them.
+    unreadable: Mutex<std::collections::HashSet<String>>,
 }
 
 /// One Terminal shell a [`FakeRemote`] runs: its pid, and whether it was
@@ -687,6 +693,27 @@ impl FakeRemote {
         Ok(format!("{model} · device"))
     }
 
+    /// What [`Remote::install`] answers on the Device `device` from now on:
+    /// `Ok("Installed")` (the default) or `Err` with the device's reason
+    /// (`INSTALL_FAILED_VERSION_DOWNGRADE: …`).
+    pub fn set_install(&self, device: &str, answer: Result<String, String>) {
+        self.adb.install_answers.lock().unwrap().insert(device.to_string(), answer);
+    }
+
+    /// Every [`Remote::install`] asked so far, oldest first: the Device's
+    /// name and the name of the local file (not its folder).
+    pub fn installs(&self) -> Vec<(String, String)> {
+        self.adb.installs.lock().unwrap().clone()
+    }
+
+    /// [`Remote::list`] of the folder `dir` fails from now on: on an ADB
+    /// Device with "<device> does not let adb read <dir>" (the folder need
+    /// not exist), on another with "Permission denied".
+    pub fn unreadable(&self, dir: &str) {
+        let dir = if dir.ends_with('/') { dir.to_string() } else { format!("{dir}/") };
+        self.adb.unreadable.lock().unwrap().insert(dir);
+    }
+
     /// The device of `serial` is allowed (USB debugging) or back from offline.
     pub fn allow(&self, serial: &str) {
         self.adb.allowed.lock().unwrap().insert(serial.to_string());
@@ -862,9 +889,12 @@ impl Remote for FakeRemote {
         self.drop_shells();
     }
 
-    fn list(&self, _d: &Device, dir: &str) -> Result<Vec<FileEntry>, String> {
+    fn list(&self, d: &Device, dir: &str) -> Result<Vec<FileEntry>, String> {
         if self.down.load(Ordering::SeqCst) {
             return Err("Connection lost".into());
+        }
+        if self.adb.unreadable.lock().unwrap().contains(dir) {
+            return Err(if d.kind == Kind::Adb { super::adb::not_readable(&d.name, dir) } else { format!("Permission denied: {dir}") });
         }
         let dirs = self.dirs.lock().unwrap();
         if dir != "/" && !dirs.iter().any(|d| d == dir) {
@@ -1050,6 +1080,37 @@ impl Remote for FakeRemote {
         }
         progress(n, n);
         Ok(if self.in_place.lock().unwrap().contains(remote) { Wrote::InPlace } else { Wrote::Whole })
+    }
+
+    /// Notes the call ([`FakeRemote::installs`]), then calls `progress` with
+    /// 0, half and all of the local file's size (at least 1), a pause
+    /// between (as long as an upload takes, split in two; a Cancel ends it
+    /// soon with "Cancelled"), and answers what [`FakeRemote::set_install`]
+    /// said (`Ok("Installed")` when nothing was).
+    fn install(&self, d: &Device, local: &Path, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<String, String> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err("Connection lost".into());
+        }
+        let name = local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.adb.installs.lock().unwrap().push((d.name.clone(), name));
+        let total = std::fs::metadata(local).map(|m| m.len()).unwrap_or(0).max(1);
+        let pause = std::time::Duration::from_millis(self.upload_ms.load(Ordering::SeqCst) / 2);
+        for (i, done) in [0, total / 2, total].into_iter().enumerate() {
+            if stop.load(Ordering::SeqCst) {
+                return Err(CANCELLED.into());
+            }
+            progress(done, total);
+            if i < 2 {
+                let until = std::time::Instant::now() + pause;
+                while std::time::Instant::now() < until {
+                    if stop.load(Ordering::SeqCst) {
+                        return Err(CANCELLED.into());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+        }
+        self.adb.install_answers.lock().unwrap().get(&d.name).cloned().unwrap_or_else(|| Ok("Installed".into()))
     }
 
     /// Half of the file, then (unless [`FakeRemote::cut_reads`] drops the

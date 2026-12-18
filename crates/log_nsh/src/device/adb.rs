@@ -1,22 +1,22 @@
 //! ADB through the adb server on this computer (`log_core::adb`, ADR-0033).
 //!
-//! Until Device Files (openspec `adb-files`) an ADB Device reads its Logcat
-//! and Remote Commands, and runs Terminal Commands (`exec`); Files, Transfers
-//! and the Shell say they come with Device Files.
+//! An ADB Device reads its Logcat and Remote Commands, runs Terminal
+//! Commands (`exec`), and has Device Files (`sync:` list, push and pull;
+//! mkdir and delete are short commands whose names are always quoted),
+//! Transfers, Install APK… (a streamed `pm install`), a Device Shell on a
+//! pseudo-terminal, and Remote Files followed with `tail -F`.
 
 use super::*;
 use log_core::adb::{self, AdbExec, AdbPlace, AdbServer, AdbSession, Found, Target};
 use log_core::live::{LineSource, SourceHandle};
-use log_core::remote::{ExecEvent, PresetFields};
+use log_core::adb::sync::{ListError, SyncEntry};
+use log_core::remote::{ExecEvent, PresetFields, shell_quote};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
-
-/// What Files, Transfers and the Shell of an ADB Device answer for now.
-pub const FILES_LATER: &str = "Files, Transfers and the Shell of an ADB Device come with Device Files (not built yet)";
 
 /// How often a running [`Remote::exec`] looks at its `stop` while the
 /// command prints nothing.
@@ -45,6 +45,9 @@ pub struct AdbRemote {
     server: AdbServer,
     sessions: Arc<Mutex<HashMap<String, Arc<AdbSession>>>>,
     info: Arc<Mutex<HashMap<String, AdbInfo>>>,
+    /// What each device says it can do (`ls_v2`, `abb_exec`, …), read once
+    /// when it connected, by Device.
+    features: Arc<Mutex<HashMap<String, Vec<String>>>>,
 }
 
 impl Default for AdbRemote {
@@ -61,7 +64,7 @@ impl AdbRemote {
             .enable_all()
             .build()
             .expect("the adb runtime starts");
-        AdbRemote { rt, server: AdbServer::from_env(), sessions: Arc::default(), info: Arc::default() }
+        AdbRemote { rt, server: AdbServer::from_env(), sessions: Arc::default(), info: Arc::default(), features: Arc::default() }
     }
 
     pub fn handle(&self) -> tokio::runtime::Handle {
@@ -90,6 +93,80 @@ impl AdbRemote {
         self.info.lock().unwrap().get(&d.name).cloned()
     }
 
+    /// What `d` said it can do when it connected (empty when not known).
+    fn features(&self, d: &Device) -> Vec<String> {
+        self.features.lock().unwrap().get(&d.name).cloned().unwrap_or_default()
+    }
+
+    /// Runs `command` (a short one, its names quoted) on `d` and checks it: a
+    /// failure is the device's own words.
+    fn run_checked(&self, d: &Device, command: &str) -> Result<(), String> {
+        let s = self.session(d)?;
+        let out = self.rt.block_on(adb::shell::run(&s.server, &s.serial, command, s.v2)).map_err(|e| e.to_string())?;
+        command_result(&out)
+    }
+}
+
+/// `mkdir -p -- '<path>'`: every part of the name quoted, none run as a command.
+fn mkdir_command(path: &str) -> String {
+    format!("mkdir -p -- {}", shell_quote(trim_slash(path)))
+}
+
+/// `rm -f -- '<path>'` for a file, `rmdir -- '<path>'` for a folder (which
+/// the device deletes only when it is empty).
+fn delete_command(path: &str, is_dir: bool) -> String {
+    format!("{} -- {}", if is_dir { "rmdir" } else { "rm -f" }, shell_quote(trim_slash(path)))
+}
+
+/// `path` without the `/` at its end (`/` itself stays).
+fn trim_slash(path: &str) -> &str {
+    let t = path.trim_end_matches('/');
+    if t.is_empty() { path } else { t }
+}
+
+/// What a command that prints nothing when it works says of itself: Ok, or
+/// the device's own words (its stderr, else its stdout when stderr is mixed
+/// into it, else `exit N`).
+fn command_result(out: &adb::Output) -> Result<(), String> {
+    let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
+    let (err, plain) = (text(&out.stderr), text(&out.stdout));
+    let words = if err.is_empty() { plain } else { err };
+    match out.status {
+        Some(0) => Ok(()),
+        Some(n) if words.is_empty() => Err(format!("exit {n}")),
+        // Without shell v2 there is no exit status: anything printed is the refusal.
+        None if words.is_empty() => Ok(()),
+        _ => Err(words),
+    }
+}
+
+/// A folder's entry as Files shows it. A link's target is not known over
+/// `sync:` (`link` stays None); its kind is what the device said.
+fn file_entry(e: &SyncEntry) -> FileEntry {
+    FileEntry {
+        name: e.name.clone(),
+        is_dir: e.is_dir(),
+        size: e.size,
+        modified: (e.mtime != 0).then_some(e.mtime as u64),
+        perm: Some(e.mode & 0o7777),
+        ..FileEntry::default()
+    }
+}
+
+/// The words for a folder that could not be listed.
+fn list_error(device: &str, dir: &str, e: ListError) -> String {
+    match e {
+        ListError::NotReadable => not_readable(device, dir),
+        ListError::NotFound => format!("No such folder: {dir}"),
+        ListError::NotADirectory => format!("{dir} is not a folder"),
+        ListError::Adb(e) => e.to_string(),
+    }
+}
+
+/// What Files says of a folder the device does not let adb read
+/// (`/sdcard/Android/data`).
+pub fn not_readable(device: &str, dir: &str) -> String {
+    format!("{device} does not let adb read {dir}")
 }
 
 /// Where an ADB Device is: its serial, and over Wi-Fi its address.
@@ -169,7 +246,7 @@ impl Remote for AdbRemote {
         let server = self.server.clone();
         let handle = self.rt.handle().clone();
         let name = d.name.clone();
-        let (sessions, info) = (self.sessions.clone(), self.info.clone());
+        let (sessions, info, features) = (self.sessions.clone(), self.info.clone(), self.features.clone());
         std::thread::spawn(move || {
             let tx = events.clone();
             let result = handle.block_on(async {
@@ -177,6 +254,8 @@ impl Remote for AdbRemote {
                     let _ = tx.send(ConnEvent::Step(s));
                 };
                 let s = adb::live::reach(&server, &place, &mut step).await?;
+                // What the device can do (`ls_v2`, `abb_exec`, …); not known: none.
+                let feats = adb::transport::features(&server, &s.serial).await.unwrap_or_default();
                 // The round trip of a command that does nothing.
                 let started = std::time::Instant::now();
                 let _ = s.run("true").await;
@@ -185,10 +264,10 @@ impl Remote for AdbRemote {
                 let out = s.run("getprop ro.build.version.release; date +%s%3N").await.ok();
                 // The device read its clock about halfway through the round trip.
                 let mid = (asked + now_ms()) / 2;
-                Ok::<_, log_core::remote::ConnectError>((s, ms, out, mid))
+                Ok::<_, log_core::remote::ConnectError>((s, ms, out, mid, feats))
             });
             match result {
-                Ok((s, ms, out, mid)) => {
+                Ok((s, ms, out, mid, feats)) => {
                     let mut i = AdbInfo { reach: s.found.reach.label().to_string(), v2: s.v2, ..Default::default() };
                     if let Some(out) = out {
                         let text = out.stdout_text();
@@ -204,6 +283,7 @@ impl Remote for AdbRemote {
                     }
                     sessions.lock().unwrap().insert(name.clone(), Arc::new(s));
                     info.lock().unwrap().insert(name.clone(), i);
+                    features.lock().unwrap().insert(name.clone(), feats);
                     let _ = events.send(ConnEvent::Ready(Some(ms)));
                 }
                 Err(e) => {
@@ -225,23 +305,86 @@ impl Remote for AdbRemote {
         self.sessions.lock().unwrap().remove(&d.name);
     }
 
-    fn list(&self, _d: &Device, _dir: &str) -> Result<Vec<FileEntry>, String> {
-        Err(FILES_LATER.into())
+    /// `sync:` LIST (LIS2 where the device has `ls_v2`).
+    fn list(&self, d: &Device, dir: &str) -> Result<Vec<FileEntry>, String> {
+        let s = self.session(d)?;
+        let features = self.features(d);
+        let entries = self.rt.block_on(adb::sync::list(&s.server, &s.serial, &features, dir)).map_err(|e| list_error(&d.name, dir, e))?;
+        Ok(entries.iter().map(file_entry).collect())
     }
-    fn mkdir(&self, _d: &Device, _path: &str) -> Result<(), String> {
-        Err(FILES_LATER.into())
+    fn mkdir(&self, d: &Device, path: &str) -> Result<(), String> {
+        self.run_checked(d, &mkdir_command(path))
     }
-    fn delete(&self, _d: &Device, _path: &str, _is_dir: bool) -> Result<(), String> {
-        Err(FILES_LATER.into())
+    fn delete(&self, d: &Device, path: &str, is_dir: bool) -> Result<(), String> {
+        self.run_checked(d, &delete_command(path, is_dir))
     }
-    fn upload(&self, _d: &Device, _local: &Path, _remote: &str, _progress: &(dyn Fn(u64, u64) + Sync), _stop: &AtomicBool) -> Result<super::Wrote, String> {
-        Err(FILES_LATER.into())
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<super::Wrote, String> {
+        let s = self.session(d)?;
+        // adb push writes straight to the path: no `.part` file beside it.
+        self.rt.block_on(adb::sync::push(&s.server, &s.serial, local, remote, progress, stop)).map(|()| super::Wrote::InPlace)
     }
-    fn read_file(&self, _d: &Device, _remote: &str, _out: &mut dyn std::io::Write, _progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
-        Err(FILES_LATER.into())
+    fn read_file(&self, d: &Device, remote: &str, out: &mut dyn std::io::Write, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+        let s = self.session(d)?;
+        self.rt.block_on(adb::sync::pull(&s.server, &s.serial, remote, out, progress))
     }
-    fn shell(&self, _d: &Device, _cols: u32, _rows: u32) -> Result<Shell, String> {
-        Err(FILES_LATER.into())
+    fn install(&self, d: &Device, local: &Path, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<String, String> {
+        let s = self.session(d)?;
+        let features = self.features(d);
+        self.rt.block_on(adb::install::install(&s.server, &s.serial, &features, local, progress, stop))
+    }
+
+    /// `shell,v2,pty,TERM=xterm-256color:` with the window size; a resize
+    /// is a window size packet. Its output is one stream (the terminal's).
+    /// The pid stays 0 and the Shell has no folder to follow (`shell_cwd`).
+    fn shell(&self, d: &Device, cols: u32, rows: u32) -> Result<Shell, String> {
+        let s = self.session(d)?;
+        let exec = self.rt.block_on(AdbExec::start_login(&s.server, &s.serial, s.v2, cols, rows)).map_err(|e| e.to_string())?;
+        let (mut reader, mut writer) = exec.split();
+        let (otx, orx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (itx, mut irx) = mpsc::unbounded_channel::<ShellIn>();
+        // Either task ending tells the other, so the socket closes at once.
+        let (read_done, mut read_ended) = tokio::sync::oneshot::channel::<()>();
+        let (write_done, mut write_ended) = tokio::sync::oneshot::channel::<()>();
+        self.rt.spawn(async move {
+            loop {
+                tokio::select! {
+                    ev = reader.next() => match ev {
+                        Some(ExecEvent::Stdout(b)) | Some(ExecEvent::Stderr(b)) => {
+                            if otx.send(b).is_err() {
+                                break;
+                            }
+                        }
+                        Some(ExecEvent::Exited(_)) | None => break,
+                    },
+                    _ = &mut write_ended => break,
+                }
+            }
+            let _ = read_done.send(());
+        });
+        self.rt.spawn(async move {
+            loop {
+                tokio::select! {
+                    m = irx.recv() => match m {
+                        Some(ShellIn::Data(b)) => {
+                            if writer.write_stdin(&b).await.is_err() {
+                                break;
+                            }
+                        }
+                        Some(ShellIn::Resize(c, r)) => {
+                            let _ = writer.resize(c, r).await;
+                        }
+                        Some(ShellIn::Close) => {
+                            let _ = writer.close_stdin().await;
+                            break;
+                        }
+                        None => break,
+                    },
+                    _ = &mut read_ended => break,
+                }
+            }
+            let _ = write_done.send(());
+        });
+        Ok(Shell { output: orx, input: itx, pid: Arc::new(AtomicU32::new(0)) })
     }
     fn shell_cwd(&self, _d: &Device, _pid: u32) -> Option<String> {
         None
@@ -298,7 +441,10 @@ impl Remote for AdbRemote {
                 let command = preset.first_command().unwrap_or_default();
                 adb::AdbCommandSource { command, preset: Some(preset), restart_on_exit: true, name: spec.name(&d.name), packages: spec.apps(), ..base }.spawn()
             }
-            Follow::File(_) => return Err(format!("{}: {FILES_LATER}", d.name)),
+            // `tail -n <window> -F`, resumed by byte offset after a break.
+            Follow::File(path) => {
+                adb::live::AdbFileSource { rt: self.rt.handle().clone(), server: self.server.clone(), place: self.place(d), device_id: d.name.clone(), path: path.clone(), name: format!("{}:{path}", d.name), window }.spawn()
+            }
             Follow::Tab(_) | Follow::UrlPattern(_) => return Err(format!("{} is not a browser: a tab's console is read from a Device Browser", d.name)),
         })
     }
@@ -488,5 +634,49 @@ mod tests {
         assert!(parse_packages("  , ").is_empty());
         assert_eq!(parse_packages("com.a"), vec!["com.a"]);
         assert_eq!(packages_text(&["com.a".to_string(), " ".to_string(), "com.b".to_string()]), "com.a, com.b");
+    }
+
+    #[test]
+    fn names_are_always_quoted_in_the_commands() {
+        let name = "/sdcard/Download/it's; rm -rf x.txt";
+        assert_eq!(mkdir_command(name), r"mkdir -p -- '/sdcard/Download/it'\''s; rm -rf x.txt'");
+        assert_eq!(delete_command(name, false), r"rm -f -- '/sdcard/Download/it'\''s; rm -rf x.txt'");
+        assert_eq!(delete_command(name, true), r"rmdir -- '/sdcard/Download/it'\''s; rm -rf x.txt'");
+        // A folder's trailing slash is not part of its name.
+        assert_eq!(delete_command("/sdcard/old/", true), "rmdir -- '/sdcard/old'");
+        assert_eq!(mkdir_command("/sdcard/new/"), "mkdir -p -- '/sdcard/new'");
+        // A name that starts with `-` cannot be an option: `--` comes first.
+        assert_eq!(delete_command("-rf", false), "rm -f -- '-rf'");
+    }
+
+    #[test]
+    fn a_command_that_fails_says_what_the_device_said() {
+        let out = |stdout: &str, stderr: &str, status: Option<u32>| adb::Output { stdout: stdout.into(), stderr: stderr.into(), status };
+        assert_eq!(command_result(&out("", "", Some(0))), Ok(()));
+        assert_eq!(command_result(&out("", "rmdir: failed to remove '/sdcard/x': Directory not empty\n", Some(1))), Err("rmdir: failed to remove '/sdcard/x': Directory not empty".to_string()));
+        assert_eq!(command_result(&out("", "", Some(2))), Err("exit 2".to_string()));
+        // Without shell v2 stderr comes mixed into stdout and there is no status.
+        assert_eq!(command_result(&out("mkdir: Read-only file system\n", "", None)), Err("mkdir: Read-only file system".to_string()));
+        assert_eq!(command_result(&out("", "", None)), Ok(()));
+    }
+
+    #[test]
+    fn a_sync_entry_is_a_file_entry() {
+        let e = |name: &str, mode: u32, size: u64, mtime: u32| SyncEntry { name: name.into(), mode, size, mtime, link: false };
+        let dir = file_entry(&e("Download", 0o040771, 0, 1_700_000_000));
+        assert_eq!((dir.name.as_str(), dir.is_dir, dir.size, dir.modified, dir.perm), ("Download", true, 0, Some(1_700_000_000), Some(0o771)));
+        let file = file_entry(&e("a.log", 0o100660, 5_000_000_000, 0));
+        assert_eq!((file.is_dir, file.size, file.modified, file.perm), (false, 5_000_000_000, None, Some(0o660)));
+        assert_eq!((file.owner, file.group, file.link, file.broken), (None, None, None, false));
+        // Only the permission bits (and setuid, setgid, sticky): not the file type.
+        assert_eq!(file_entry(&e("t", 0o101777, 1, 1)).perm, Some(0o1777));
+    }
+
+    #[test]
+    fn an_unreadable_folder_has_its_own_sentence() {
+        assert_eq!(list_error("pixel-7", "/sdcard/Android/data/", ListError::NotReadable), "pixel-7 does not let adb read /sdcard/Android/data/");
+        assert_eq!(list_error("pixel-7", "/nope/", ListError::NotFound), "No such folder: /nope/");
+        assert_eq!(list_error("pixel-7", "/sdcard/a.txt", ListError::NotADirectory), "/sdcard/a.txt is not a folder");
+        assert_eq!(list_error("pixel-7", "/", ListError::Adb(log_core::adb::AdbError::Fail("device offline".into()))), "device offline");
     }
 }

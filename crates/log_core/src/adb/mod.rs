@@ -4,16 +4,18 @@
 
 pub mod appset;
 pub mod devices;
+pub mod install;
 pub mod live;
 pub mod packages;
 pub mod program;
 pub mod shell;
+pub mod sync;
 pub mod transport;
 pub mod wire;
 
 pub use appset::AppSet;
 pub use devices::{DeviceState, Found, Reach, Tracker};
-pub use live::{AdbCommandSource, AdbConnector, AdbPlace, AdbSession};
-pub use shell::{AdbExec, Output};
+pub use live::{AdbCommandSource, AdbConnector, AdbFileSource, AdbPlace, AdbSession};
+pub use shell::{AdbExec, ExecReader, ExecWriter, Output};
 pub use transport::{PickError, Target};
 pub use wire::{AdbConn, AdbError, AdbServer};

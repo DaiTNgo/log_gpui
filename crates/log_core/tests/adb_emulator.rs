@@ -5,7 +5,7 @@
 //! with its tag, and the Logcat of an app that reads the app's processes by
 //! itself (openspec adb-logcat, decision 15).
 
-use log_core::adb::{AdbCommandSource, AdbPlace, AdbServer, Target, live, packages};
+use log_core::adb::{AdbCommandSource, AdbFileSource, AdbPlace, AdbServer, Target, live, packages, sync, transport, install};
 use log_core::live::{LineSource, SourceEvent};
 use log_core::remote::PresetFields;
 
@@ -280,4 +280,111 @@ async fn a_second_process_of_a_test_app_is_found_when_it_starts() {
     let came = wait(&handle, &mut events, 30, |e| lines(e).iter().any(|l| pid_of(l) == Some(second))).await;
     assert!(came, "no line of the second process {second} came");
     assert_only_the_apps_lines(&events, &package);
+}
+
+/// openspec adb-files, 5.4: list `/sdcard/`, push a file and pull it back
+/// byte for byte (more than one 64 KiB chunk), an unreadable folder says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_real_device_lists_pushes_and_pulls() {
+    let Some(serial) = serial() else {
+        eprintln!("LOG_ADB_SERIAL is not set: skipped");
+        return;
+    };
+    let server = AdbServer::from_env();
+    let features = transport::features(&server, &serial).await.unwrap();
+
+    let list = sync::list(&server, &serial, &features, "/sdcard/").await.unwrap();
+    assert!(list.iter().any(|e| e.name == "Download" && e.is_dir()), "Download/ in /sdcard/: {list:?}");
+
+    // /data/ is not readable by the shell user: told apart from an empty folder.
+    assert_eq!(sync::list(&server, &serial, &features, "/data/").await, Err(sync::ListError::NotReadable));
+
+    let dir = std::env::temp_dir().join(format!("log_adb_files_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let local = dir.join("blob.bin");
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&local, &bytes).unwrap();
+    let remote = format!("/sdcard/Download/lognsh-{}.bin", std::process::id());
+
+    let seen = std::sync::Mutex::new(Vec::new());
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    sync::push(&server, &serial, &local, &remote, &|done, total| seen.lock().unwrap().push((done, total)), &stop).await.unwrap();
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(seen.last(), Some(&(300_000, 300_000)), "progress reaches the size: {seen:?}");
+
+    let listed = sync::list(&server, &serial, &features, "/sdcard/Download/").await.unwrap();
+    let entry = listed.iter().find(|e| remote.ends_with(&e.name) && e.name.starts_with("lognsh-")).expect("the pushed file is listed");
+    assert_eq!(entry.size, 300_000);
+
+    let mut back = Vec::new();
+    sync::pull(&server, &serial, &remote, &mut back, &|_, _| {}).await.unwrap();
+    assert_eq!(back, bytes, "pulled back byte for byte");
+
+    let s = live::reach(&server, &place(&serial), &mut |_| {}).await.unwrap();
+    let _ = s.run(&format!("rm -f '{remote}'")).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A file followed with `tail -F`: its last lines first, then what is
+/// appended, and a truncation starts a new Generation (the real toybox `tail`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_real_device_follows_a_file() {
+    let Some(serial) = serial() else {
+        eprintln!("LOG_ADB_SERIAL is not set: skipped");
+        return;
+    };
+    let server = AdbServer::from_env();
+    let s = live::reach(&server, &place(&serial), &mut |_| {}).await.unwrap();
+    let path = format!("/sdcard/Download/lognsh-follow-{}.log", std::process::id());
+    s.run(&format!("printf 'one\\ntwo\\nthree\\n' > '{path}'")).await.unwrap();
+
+    let handle = AdbFileSource {
+        rt: tokio::runtime::Handle::current(),
+        server: server.clone(),
+        place: place(&serial),
+        device_id: "under-test".into(),
+        path: path.clone(),
+        name: format!("under-test:{path}"),
+        window: 2,
+    }
+    .spawn();
+    let mut events = Vec::new();
+    // The window: the last two lines.
+    assert!(wait(&handle, &mut events, 15, |e| lines(e).len() >= 2).await, "the last lines came: {events:?}");
+    assert_eq!(lines(&events), vec!["two", "three"]);
+    // What is appended.
+    s.run(&format!("echo four >> '{path}'")).await.unwrap();
+    assert!(wait(&handle, &mut events, 15, |e| lines(e).len() >= 3).await, "the appended line came: {:?}", lines(&events));
+    assert_eq!(lines(&events), vec!["two", "three", "four"]);
+    // Truncated and written again: it goes on from the new start.
+    s.run(&format!("echo fresh > '{path}'")).await.unwrap();
+    assert!(wait(&handle, &mut events, 15, |e| lines(e).iter().any(|l| l == "fresh")).await, "the new start came: {:?}", lines(&events));
+    let _ = s.run(&format!("rm -f '{path}'")).await;
+}
+
+/// Install over the adb server: a file that is no APK is refused with the
+/// device's reason; `LOG_ADB_APK` (a real APK, installed over, data kept)
+/// ends "Installed".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_real_device_installs_or_refuses() {
+    let Some(serial) = serial() else {
+        eprintln!("LOG_ADB_SERIAL is not set: skipped");
+        return;
+    };
+    let server = AdbServer::from_env();
+    let features = transport::features(&server, &serial).await.unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+
+    let junk = std::env::temp_dir().join(format!("log_adb_junk_{}.apk", std::process::id()));
+    std::fs::write(&junk, vec![7u8; 100_000]).unwrap();
+    let err = install::install(&server, &serial, &features, &junk, &|_, _| {}, &stop).await.unwrap_err();
+    assert!(err.contains("INSTALL_"), "the device's reason: {err}");
+    let _ = std::fs::remove_file(&junk);
+
+    if let Some(apk) = std::env::var_os("LOG_ADB_APK") {
+        let done = std::sync::Mutex::new(0u64);
+        let ok = install::install(&server, &serial, &features, std::path::Path::new(&apk), &|d, _| *done.lock().unwrap() = d, &stop).await;
+        assert_eq!(ok, Ok("Installed".to_string()));
+        assert!(*done.lock().unwrap() > 0);
+    }
 }

@@ -17,10 +17,11 @@ use super::transport::{self, PickError, Target};
 use super::wire::{AdbError, AdbServer};
 use crate::live::SourceHandle;
 use crate::live::command::{CommandRun, CommandSession, CommandSpec, run_command};
-use crate::live::source::{LineSource, remote_channels};
-use crate::live::supervisor::Connector;
+use crate::live::source::{BreakKind, Inbox, LineSource, Outbox, SourceCommand, SourceEvent, SourceStatus, remote_channels};
+use crate::live::splitter::LineSplitter;
+use crate::live::supervisor::{Connector, Served, Supervised, supervise, wait_for_command};
 use crate::model::Stream;
-use crate::remote::{ConnectError, ExecEvent, PresetFields};
+use crate::remote::{ConnectError, ExecEvent, PresetFields, shell_quote};
 
 /// How long one try waits for the device to be ready before it counts as
 /// failed (and is tried again).
@@ -577,5 +578,373 @@ impl LineSource for AdbCommandSource {
             run_command(&conn, spec, events, commands).await;
         });
         handle
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A file on the device, followed
+// ---------------------------------------------------------------------------
+
+/// A file on an ADB device read live: its last lines up to the Live Window,
+/// then what is written to it, through `tail -F` on the device.
+///
+/// The offset of the last whole line read is kept (bytes of the file). The
+/// first read gets the size and the last lines of the file up to that size in
+/// one command, then `tail -c +<size+1> -F` follows from there; after a lost
+/// connection the follow starts again at `tail -c +<offset+1> -F` when the file
+/// is at least `offset` long, else at the file's start in a new Generation
+/// below a `Truncated` Break. Nothing lost, nothing read twice.
+///
+/// A device whose `tail` lacks `-F` (it exits at once with a usage error
+/// naming it) is followed with `-f`: a file replaced under its name then needs
+/// a Restart. Without shell v2 stderr is mixed into stdout, so there `-f` is
+/// used from the start.
+pub struct AdbFileSource {
+    pub rt: tokio::runtime::Handle,
+    pub server: AdbServer,
+    pub place: AdbPlace,
+    /// Kept for Replace (an edit naming the same Device).
+    pub device_id: String,
+    /// The file's absolute path on the device.
+    pub path: String,
+    /// `<device>:<path>`.
+    pub name: String,
+    pub window: usize,
+}
+
+impl LineSource for AdbFileSource {
+    fn spawn(self) -> SourceHandle {
+        let (events, commands, handle) = remote_channels();
+        let rt = self.rt.clone();
+        rt.spawn(async move { self.run(events, commands).await });
+        handle
+    }
+}
+
+impl AdbFileSource {
+    async fn run(self, events: Outbox, commands: Inbox) {
+        let conn = AdbConnector { server: self.server.clone(), place: self.place.clone() };
+        let mut live = FileLive {
+            src: &self,
+            mem: FileMemory::default(),
+            ctl: FileCtl { window: self.window, paused: false },
+            events: &events,
+            commands: &commands,
+        };
+        supervise(&conn, &events, &mut live).await;
+    }
+}
+
+/// What survives a lost connection.
+#[derive(Default)]
+struct FileMemory {
+    /// Bytes of the file up to the end of the last whole line read; `None`
+    /// until the file was first read.
+    offset: Option<u64>,
+    /// `-F`, or `-f` once the device showed it has no `-F`.
+    follow: Option<&'static str>,
+    /// The last notice of `tail` told as a Problem (not told twice in a row).
+    last_notice: Option<String>,
+}
+
+/// What the app asked for.
+struct FileCtl {
+    window: usize,
+    paused: bool,
+}
+
+enum FileFlow {
+    Close,
+    Reconnect,
+    Go,
+}
+
+impl FileCtl {
+    fn apply(&mut self, command: SourceCommand) -> FileFlow {
+        match command {
+            SourceCommand::Close => return FileFlow::Close,
+            SourceCommand::Reconnect => return FileFlow::Reconnect,
+            SourceCommand::Pause => self.paused = true,
+            SourceCommand::Resume => self.paused = false,
+            // No older lines to load over ADB: the window only sizes the first read.
+            SourceCommand::SetWindow(n) => self.window = n,
+            // For a Remote Command only, or nothing to drop.
+            SourceCommand::Clear | SourceCommand::Restart | SourceCommand::SetRestartOnExit(_) | SourceCommand::Replace { .. } => {}
+        }
+        FileFlow::Go
+    }
+}
+
+/// How a Run of `tail` ended.
+enum FileRunEnd {
+    Closed,
+    /// The connection or the device is gone.
+    Lost,
+    /// `tail` exited by itself.
+    Exited { code: u32, stderr: String, got_output: bool },
+}
+
+/// A file followed on a device, kept connected by the supervisor.
+struct FileLive<'a> {
+    src: &'a AdbFileSource,
+    mem: FileMemory,
+    ctl: FileCtl,
+    events: &'a Outbox,
+    commands: &'a Inbox,
+}
+
+impl Supervised<AdbSession> for FileLive<'_> {
+    fn server_id(&self) -> &str {
+        &self.src.device_id
+    }
+
+    fn shown(&self) -> bool {
+        self.mem.offset.is_some()
+    }
+
+    async fn serve(&mut self, session: &Arc<AdbSession>, was_down: bool) -> Served {
+        let mut follow = *self.mem.follow.get_or_insert(if session.v2 { "-F" } else { "-f" });
+        let quoted = shell_quote(&self.src.path);
+        let resumed = self.mem.offset.is_some();
+        // The Run is started again with `-f`: no new look at the file.
+        let mut rerun = false;
+        loop {
+            if let Some(served) = self.intake() {
+                return served;
+            }
+            let from = match self.mem.offset {
+                None => self.first_read(session).await,
+                Some(offset) if rerun => Ok(offset),
+                Some(offset) => self.check_size(session, offset).await,
+            };
+            let from = match from {
+                Ok(from) => from,
+                Err(served) => return served,
+            };
+            let command = format!("tail -c +{} {follow} {quoted}", from + 1);
+            let exec = match AdbExec::start(&session.server, &session.serial, &command, session.v2).await {
+                Ok(exec) => exec,
+                Err(e) => return self.failed(session, e),
+            };
+            if resumed && was_down && !rerun {
+                self.events.push(SourceEvent::Break { kind: BreakKind::Reconnected });
+            }
+            self.events.push(SourceEvent::Status(SourceStatus::Live));
+            match self.pump(session, exec, from).await {
+                FileRunEnd::Closed => return Served::Closed,
+                FileRunEnd::Lost => return Served::Lost,
+                FileRunEnd::Exited { code, stderr, got_output } => {
+                    if follow == "-F" && code != 0 && !got_output && names_dash_f(&stderr) {
+                        // No `-F` on this device: `-f`, from where it stood.
+                        self.mem.follow = Some("-f");
+                        follow = "-f";
+                        rerun = true;
+                        continue;
+                    }
+                    let last = stderr.lines().last().unwrap_or("").trim();
+                    if !last.is_empty() {
+                        self.events.push(SourceEvent::Problem(format!("{}: {last}", self.src.name)));
+                    }
+                    return Served::Stopped(SourceStatus::Exited(Some(code)));
+                }
+            }
+        }
+    }
+
+    async fn wait_for_reconnect(&mut self) -> bool {
+        let flow = wait_for_command(None, self.commands, |command| self.ctl.apply(command).ends()).await;
+        matches!(flow, Some(FileFlow::Reconnect))
+    }
+
+    async fn sleep(&mut self, duration: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + duration;
+        let flow = wait_for_command(Some(deadline), self.commands, |command| self.ctl.apply(command).ends()).await;
+        !matches!(flow, Some(FileFlow::Close))
+    }
+}
+
+impl FileFlow {
+    /// `Some` when the command ends a wait.
+    fn ends(self) -> Option<FileFlow> {
+        match self {
+            FileFlow::Go => None,
+            flow => Some(flow),
+        }
+    }
+}
+
+/// Whether a usage error is about the `-F` flag (toybox: `Unknown option F`,
+/// busybox: `invalid option -- 'F'`).
+fn names_dash_f(stderr: &str) -> bool {
+    ["-F", "option F", "'F'", "option -- F"].iter().any(|p| stderr.contains(p))
+}
+
+/// What a line `tail -F` printed to stderr says about the file: it was
+/// written over from its start, or another file took its place.
+fn notice_break(line: &str) -> Option<BreakKind> {
+    if line.contains("file truncated") {
+        Some(BreakKind::Truncated)
+    } else if line.contains("following new file") {
+        Some(BreakKind::Replaced)
+    } else {
+        None
+    }
+}
+
+impl FileLive<'_> {
+    /// Commands that came while no Run was going.
+    fn intake(&mut self) -> Option<Served> {
+        loop {
+            match self.commands.try_recv() {
+                Ok(command) => {
+                    if let FileFlow::Close = self.ctl.apply(command) {
+                        return Some(Served::Closed);
+                    }
+                }
+                Err(async_channel::TryRecvError::Empty) => break,
+                Err(async_channel::TryRecvError::Closed) => return Some(Served::Closed),
+            }
+        }
+        self.events.is_closed().then_some(Served::Closed)
+    }
+
+    /// A command to the device could not be started or answered: lost when
+    /// the device or the server is gone, else the file's error.
+    fn failed(&self, session: &AdbSession, e: AdbError) -> Served {
+        let message = session.failed(e);
+        if session.is_closed() {
+            Served::Lost
+        } else {
+            Served::Stopped(SourceStatus::Error(format!("{}: {message}", self.src.name)))
+        }
+    }
+
+    /// The first sight of the file: its size and its last lines up to that
+    /// size, in one command (so the lines end exactly at the size). Gives the
+    /// lines to the app and returns where the follow starts.
+    async fn first_read(&mut self, session: &AdbSession) -> Result<u64, Served> {
+        let q = shell_quote(&self.src.path);
+        let n = self.ctl.window.max(1);
+        let command = format!("s=$(wc -c < {q}) || exit 1; echo $s; head -c $s {q} | tail -n {n}");
+        let out = match session.run(&command).await {
+            Ok(out) => out,
+            Err(e) => return Err(self.failed(session, e)),
+        };
+        let split = out.stdout.iter().position(|&b| b == b'\n');
+        let size = split.and_then(|i| std::str::from_utf8(&out.stdout[..i]).ok()).and_then(|t| t.trim().parse::<u64>().ok());
+        let (Some(size), Some(split)) = (size, split) else {
+            let why = if out.stderr.is_empty() { out.stdout_text() } else { String::from_utf8_lossy(&out.stderr).into_owned() };
+            let why = why.trim();
+            let why = if why.is_empty() { "cannot read it" } else { why };
+            return Err(Served::Stopped(SourceStatus::Error(format!("{}: {why}", self.src.name))));
+        };
+        let mut splitter = LineSplitter::new();
+        let (lines, bytes) = splitter.push_with_lens(&out.stdout[split + 1..]);
+        // A last line without its newline is read again, whole, by the follow.
+        self.mem.offset = Some(size.saturating_sub(splitter.pending_len() as u64));
+        if !lines.is_empty() {
+            self.events.send(SourceEvent::Append { lines, bytes, streams: None, arrival_ms: None }).await;
+        }
+        Ok(self.mem.offset.unwrap_or(0))
+    }
+
+    /// After a lost connection: `offset` when the file is at least that long,
+    /// else a `Truncated` Break and the start of the file (a new Generation).
+    async fn check_size(&mut self, session: &AdbSession, offset: u64) -> Result<u64, Served> {
+        if offset == 0 {
+            // Nothing was read: `tail -F` waits for the file if it is not there.
+            return Ok(0);
+        }
+        let command = format!("wc -c < {}", shell_quote(&self.src.path));
+        let out = match session.run(&command).await {
+            Ok(out) => out,
+            Err(e) => return Err(self.failed(session, e)),
+        };
+        let size = (out.status == Some(0) || out.status.is_none()).then(|| out.stdout_text().trim().parse::<u64>().ok()).flatten();
+        if size.is_some_and(|size| size >= offset) {
+            return Ok(offset);
+        }
+        // Gone or shorter (a missing file is waited for by `tail -F`).
+        self.events.send(SourceEvent::Break { kind: BreakKind::Truncated }).await;
+        self.mem.offset = Some(0);
+        Ok(0)
+    }
+
+    /// Read the Run of `tail` until it ends. `from` is the offset its first
+    /// byte has in the file.
+    async fn pump(&mut self, session: &AdbSession, mut exec: AdbExec, from: u64) -> FileRunEnd {
+        let (events, commands) = (self.events, self.commands);
+        let mut out = LineSplitter::new();
+        let mut err = LineSplitter::new();
+        let mut read = from;
+        let mut stderr = String::new();
+        let mut got_output = false;
+        loop {
+            // What the last output gave is taken by the app before more is read.
+            events.flush().await;
+            if events.is_closed() {
+                return FileRunEnd::Closed;
+            }
+            let event = tokio::select! {
+                // Paused: nothing is read, the device's output waits in the socket.
+                e = exec.next(), if !self.ctl.paused => e,
+                command = commands.recv() => match command {
+                    Ok(command) => match self.ctl.apply(command) {
+                        FileFlow::Close => return FileRunEnd::Closed,
+                        _ => continue,
+                    },
+                    Err(_) => return FileRunEnd::Closed,
+                },
+            };
+            match event {
+                Some(ExecEvent::Stdout(bytes)) => {
+                    read += bytes.len() as u64;
+                    let (lines, lens) = out.push_with_lens(&bytes);
+                    self.mem.offset = Some(read - out.pending_len() as u64);
+                    if !lines.is_empty() {
+                        got_output = true;
+                        events.send(SourceEvent::Append { lines, bytes: lens, streams: None, arrival_ms: None }).await;
+                    }
+                }
+                Some(ExecEvent::Stderr(bytes)) => {
+                    for line in err.push(&bytes) {
+                        if let Some(kind) = notice_break(&line) {
+                            // Read again from the file's start: a new Generation.
+                            events.send(SourceEvent::Break { kind }).await;
+                            out.clear();
+                            read = 0;
+                            self.mem.offset = Some(0);
+                        } else if !line.trim().is_empty() {
+                            self.notice(&line);
+                        }
+                        if stderr.len() < 4096 {
+                            stderr.push_str(&line);
+                            stderr.push('\n');
+                        }
+                    }
+                }
+                Some(ExecEvent::Exited(Some(code))) => {
+                    if let Some(last) = err.finish() {
+                        stderr.push_str(&last);
+                        stderr.push('\n');
+                    }
+                    return FileRunEnd::Exited { code, stderr, got_output };
+                }
+                // The socket closed with no exit packet (or the device ended
+                // the command with none): the connection or the device is gone.
+                Some(ExecEvent::Exited(None)) | None => {
+                    session.closed.store(true, Ordering::SeqCst);
+                    return FileRunEnd::Lost;
+                }
+            }
+        }
+    }
+
+    /// Something `tail` said that is not about the file's content.
+    fn notice(&mut self, line: &str) {
+        if self.mem.last_notice.as_deref() != Some(line) {
+            self.mem.last_notice = Some(line.to_string());
+            self.events.push(SourceEvent::Problem(format!("{}: {}", self.src.name, line.trim())));
+        }
     }
 }
