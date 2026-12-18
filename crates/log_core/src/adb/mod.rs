@@ -2,6 +2,7 @@
 //! (ADR-0033): its local protocol for everything, the `adb` program only to
 //! start a server and to pair.
 
+pub mod advanced;
 pub mod appset;
 pub mod devices;
 pub mod live;

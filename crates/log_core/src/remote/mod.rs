@@ -24,7 +24,7 @@ pub mod session;
 pub mod ssh_config;
 pub mod ssh_import;
 
-pub use command::PresetFields;
+pub use command::{PresetFields, Refused, check_advanced, split_args};
 pub(crate) use command::shell_quote;
 pub use hub::{ConnectError, RemoteHub, TestStep, TestStepKind};
 pub use session::{ExecEvent, ExecOutput, ExecStream, RemoteSession, ShellInput, ShellOutput};

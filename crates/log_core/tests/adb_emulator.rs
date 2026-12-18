@@ -41,7 +41,7 @@ async fn a_real_device_connects_runs_and_reads_its_logcat() {
     assert!(uid.is_some_and(|u| u >= 2000), "com.android.shell has a uid: {uid:?}");
 
     // A Logcat (main buffer) from now: a line written with its tag comes back.
-    let preset = PresetFields::Logcat { buffers: "main".into(), lines: 1 };
+    let preset = PresetFields::Logcat { buffers: "main".into(), lines: 1, advanced: Default::default() };
     let handle = AdbCommandSource {
         rt: tokio::runtime::Handle::current(),
         server: server.clone(),
@@ -108,7 +108,7 @@ async fn launch(s: &live::AdbSession, package: &str) {
 }
 
 fn logcat_of(server: &AdbServer, serial: &str, packages: &[&str]) -> log_core::live::SourceHandle {
-    let preset = PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 1 };
+    let preset = PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 1, advanced: Default::default() };
     AdbCommandSource {
         rt: tokio::runtime::Handle::current(),
         server: server.clone(),

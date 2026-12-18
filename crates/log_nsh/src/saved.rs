@@ -83,6 +83,10 @@ pub enum SourceSpec {
         buffers: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty", alias = "package", deserialize_with = "one_or_many")]
         packages: Vec<String>,
+        /// The Advanced options (openspec logcat-advanced); an older file has
+        /// none, and all defaults write nothing.
+        #[serde(default, skip_serializing_if = "log_core::adb::advanced::LogcatAdvanced::is_default")]
+        advanced: log_core::adb::advanced::LogcatAdvanced,
     },
 }
 
@@ -217,7 +221,7 @@ impl SourceSpec {
             SourceSpec::LiveGlob { device, dir, pattern, .. } => format!("{device}:{dir}{pattern}"),
             SourceSpec::BrowserTab { device, url, .. } => format!("{device} › {}", crate::device::browser_url::host_path(url)),
             SourceSpec::UrlPattern { device, pattern } => format!("{device} › {}", crate::device::browser_url::pattern_text(pattern)),
-            SourceSpec::Logcat { device, buffers, packages } => crate::device::LogcatSpec { buffers: buffers.clone(), packages: packages.clone() }.name(device),
+            SourceSpec::Logcat { device, buffers, packages, advanced } => crate::device::LogcatSpec { buffers: buffers.clone(), packages: packages.clone(), advanced: advanced.clone() }.name(device),
         }
     }
 }
@@ -1082,8 +1086,21 @@ mod tests {
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(Vec::new()) },
             SourceSpec::BrowserTab { device: "chrome-dev".into(), url: "http://localhost:3000/cart".into(), last_url: "http://localhost:3000/checkout#pay".into() },
             SourceSpec::UrlPattern { device: "chrome-dev".into(), pattern: "localhost:3000/*".into() },
-            SourceSpec::Logcat { device: "pixel-7".into(), buffers: vec!["main".into()], packages: vec!["com.a".into(), "com.b".into()] },
-            SourceSpec::Logcat { device: "pixel-7".into(), buffers: Vec::new(), packages: Vec::new() },
+            SourceSpec::Logcat { device: "pixel-7".into(), buffers: vec!["main".into()], packages: vec!["com.a".into(), "com.b".into()], advanced: Default::default() },
+            SourceSpec::Logcat { device: "pixel-7".into(), buffers: Vec::new(), packages: Vec::new(), advanced: Default::default() },
+            SourceSpec::Logcat {
+                device: "pixel-7".into(),
+                buffers: Vec::new(),
+                packages: vec!["com.a".into()],
+                advanced: log_core::adb::advanced::LogcatAdvanced {
+                    device_filter: "OkHttp:D *:S".into(),
+                    pid: Some(42),
+                    regex: "timeout".into(),
+                    time: log_core::adb::advanced::LogcatTime::Us,
+                    layout: log_core::adb::advanced::LogcatLayout::Time,
+                    extra: "-s".into(),
+                },
+            },
         ] {
             round_trip(&s);
         }
@@ -1092,18 +1109,39 @@ mod tests {
     #[test]
     fn an_older_logcat_with_one_package_reads_as_a_list() {
         let one: SourceSpec = serde_json::from_str(r#"{"Logcat":{"device":"pixel-7","buffers":["main"],"package":"com.example.shop"}}"#).unwrap();
-        assert_eq!(one, SourceSpec::Logcat { device: "pixel-7".into(), buffers: vec!["main".into()], packages: vec!["com.example.shop".into()] });
+        assert_eq!(one, SourceSpec::Logcat { device: "pixel-7".into(), buffers: vec!["main".into()], packages: vec!["com.example.shop".into()], advanced: Default::default() });
         assert_eq!(one.label(), "pixel-7:logcat · com.example.shop");
         // An empty package was every app; none at all too.
         let empty: SourceSpec = serde_json::from_str(r#"{"Logcat":{"device":"pixel-7","package":""}}"#).unwrap();
-        assert_eq!(empty, SourceSpec::Logcat { device: "pixel-7".into(), buffers: Vec::new(), packages: Vec::new() });
+        assert_eq!(empty, SourceSpec::Logcat { device: "pixel-7".into(), buffers: Vec::new(), packages: Vec::new(), advanced: Default::default() });
         let none: SourceSpec = serde_json::from_str(r#"{"Logcat":{"device":"pixel-7"}}"#).unwrap();
         assert_eq!(none, empty);
         // The new file writes `packages`, and a file of several reads.
-        let many = SourceSpec::Logcat { device: "pixel-7".into(), buffers: Vec::new(), packages: vec!["com.a".into(), "com.b".into()] };
+        let many = SourceSpec::Logcat { device: "pixel-7".into(), buffers: Vec::new(), packages: vec!["com.a".into(), "com.b".into()], advanced: Default::default() };
         let json = serde_json::to_string(&many).unwrap();
         assert!(json.contains("\"packages\":[\"com.a\",\"com.b\"]") && !json.contains("\"package\""), "{json}");
         assert_eq!(many.label(), "pixel-7:logcat · com.a +1");
+    }
+
+    #[test]
+    fn a_logcat_without_advanced_options_writes_and_reads_as_before() {
+        use log_core::adb::advanced::{LogcatAdvanced, LogcatLayout};
+        // Older data has no `advanced`: all defaults.
+        let old: SourceSpec = serde_json::from_str(r#"{"Logcat":{"device":"pixel-7","buffers":["main"],"packages":["com.a"]}}"#).unwrap();
+        assert_eq!(old, SourceSpec::Logcat { device: "pixel-7".into(), buffers: vec!["main".into()], packages: vec!["com.a".into()], advanced: LogcatAdvanced::default() });
+        // Default options write nothing: the JSON is the one of before.
+        let json = serde_json::to_string(&old).unwrap();
+        assert_eq!(json, r#"{"Logcat":{"device":"pixel-7","buffers":["main"],"packages":["com.a"]}}"#);
+        // Set options are written and read back.
+        let set = SourceSpec::Logcat {
+            device: "pixel-7".into(),
+            buffers: Vec::new(),
+            packages: Vec::new(),
+            advanced: LogcatAdvanced { layout: LogcatLayout::Brief, ..Default::default() },
+        };
+        let json = serde_json::to_string(&set).unwrap();
+        assert!(json.contains("\"advanced\"") && json.contains("\"brief\""), "{json}");
+        assert_eq!(serde_json::from_str::<SourceSpec>(&json).unwrap(), set);
     }
 
     #[test]

@@ -1,0 +1,8 @@
+1766000167.701   626   658 I ActivityManager: Start proc 5019:com.example.app/u0a145 for service {com.example.app/com.example.app.SyncService}
+1766000167.715  5019  5019 D nativeloader: Load libframework-connectivity-jni.so using APEX ns com_android_tethering
+1766000167.717  5019  5033 W HWUI    : Image decoding logging dropped!
+1766000167.891   626  2107 I Telecom : PhoneAccountRegistrar: Modify account
+1766000168.103  5019  5019 E AndroidRuntime: FATAL EXCEPTION: main
+1766000168.103  5019  5019 E AndroidRuntime: Process: com.example.app, PID: 5019
+1766000168.103  5019  5019 E AndroidRuntime: java.lang.IllegalStateException: boom: not ready
+1766000168.116  5019  5019 V Choreographer: Skipped 31 frames!  The application may be doing too much work on its main thread.

@@ -4,10 +4,12 @@
 //! after the model, connects it (its steps on the row, waiting for Allow),
 //! and follows its Logcat into the picker's target.
 
+use super::logcat_advanced_ui::{self as adv_ui, AdvState, Reads};
 use crate::device::{Device, Follow, Kind, LogcatSpec, Store};
 use crate::devices::Conn;
 use crate::kit::*;
 use crate::state::*;
+use log_core::adb::advanced::LogcatAdvanced;
 use log_core::adb::{DeviceState, Found};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
@@ -20,6 +22,9 @@ pub struct AndroidState {
     pub found: Signal<Option<Result<Vec<Found>, String>>>,
     /// The App typed on each row (several, separated by commas), by serial.
     pub apps: Signal<HashMap<String, String>>,
+    /// The Advanced options typed on each row, and whether its Advanced… part
+    /// is unfolded, by serial (what a row starts with: its Device's defaults).
+    pub advanced: Signal<HashMap<String, (LogcatAdvanced, bool)>>,
     /// A Logcat waiting for its Device to connect: (Device, Logcat, into).
     pub waiting: Signal<Option<(String, LogcatSpec, Option<u64>)>>,
     /// The picker's discovery runs (one at a time).
@@ -28,7 +33,7 @@ pub struct AndroidState {
 
 impl AndroidState {
     pub fn new() -> Self {
-        AndroidState { found: signal(None), apps: signal(HashMap::new()), waiting: signal(None), tracking: signal(false) }
+        AndroidState { found: signal(None), apps: signal(HashMap::new()), advanced: signal(HashMap::new()), waiting: signal(None), tracking: signal(false) }
     }
 }
 
@@ -99,7 +104,13 @@ pub fn follow_logcat(w: Ws, f: &Found) {
     };
     let Some(d) = w.dev.get(&name) else { return };
     let app = w.live.android.apps.with_untracked(|m| m.get(&f.serial).cloned()).unwrap_or_else(|| d.app().to_string());
-    let spec = LogcatSpec { buffers: d.logcat_buffers.clone(), packages: crate::device::adb::parse_packages(&app) };
+    // The row's Advanced options, else the Device's: with apps, a layout that has no pid is not followed.
+    let advanced = w.live.android.advanced.with_untracked(|m| m.get(&f.serial).map(|(a, _)| a.clone())).unwrap_or_else(|| d.logcat_advanced.clone());
+    let packages = crate::device::adb::parse_packages(&app);
+    if let Some(why) = adv_ui::blocked_by(&advanced, "", &packages) {
+        return w.say(format!("Not followed: {why}"));
+    }
+    let spec = LogcatSpec { buffers: d.logcat_buffers.clone(), packages, advanced };
     let into = w.pk.into.get_untracked().filter(|id| crate::live::spaces(w).iter().any(|(i, _)| i == id));
     if w.dev.rt_of(&name).conn == Conn::On {
         crate::live::follow(w, &name, vec![Follow::Logcat(spec)], into, None);
@@ -183,31 +194,82 @@ fn row(w: Ws, f: Found, saved: &[Device]) -> View {
     let mine = saved_of(saved, &serial).map(|d| d.name.clone());
     let start = a.apps.with_untracked(|m| m.get(&serial).cloned()).or_else(|| mine.as_ref().and_then(|n| saved.iter().find(|d| &d.name == n)).map(|d| d.app().to_string())).unwrap_or_default();
     let app = signal(start);
+    // The Advanced… part (folded): what the row typed, else its Device's defaults.
+    let saved_dev = saved_of(saved, &serial);
+    let (start_adv, open) = a.advanced.with_untracked(|m| m.get(&serial).cloned()).unwrap_or_else(|| (saved_dev.map(|d| d.logcat_advanced.clone()).unwrap_or_default(), false));
+    let adv = AdvState::new();
+    adv.load(&start_adv);
+    adv.open.set(open);
     let s2 = serial.clone();
-    let field = input()
-        .w(px(220.0))
-        .h(px(size::BTN_SM))
-        .px(px(sp::SM))
-        .rounded(px(radius::MD))
-        .border_1()
-        .border_color(rgb(pal::LINE.get()))
-        .bg(rgb(pal::BG.get()))
-        .font_family(MONO)
-        .text_size(px(font::SM))
-        .placeholder("Every app")
-        .label("App")
-        .value(app)
-        .on_change(move |s: &str| {
-            app.set(s.to_string());
-            let (k, v) = (s2.clone(), s.to_string());
-            a.apps.update(|m| {
-                m.insert(k, v);
-            });
-        })
-        .test_id(&format!("pk-android-app-{serial}"));
+    let make_field = move || {
+        let s2 = s2.clone();
+        view().child(
+            input()
+            .w(px(220.0))
+            .h(px(size::BTN_SM))
+            .px(px(sp::SM))
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(rgb(pal::LINE.get()))
+            .bg(rgb(pal::BG.get()))
+            .font_family(MONO)
+            .text_size(px(font::SM))
+            .placeholder("Every app")
+            .label("App")
+            .value(app)
+            .on_change({
+                let s2 = s2.clone();
+                move |s: &str| {
+                    app.set(s.to_string());
+                    let (k, v) = (s2.clone(), s.to_string());
+                    a.apps.update(|m| {
+                        m.insert(k, v);
+                    });
+                }
+            })
+            .test_id(&format!("pk-android-app-{s2}")),
+        )
+    };
+    // Greyed, never hidden, while the layout has no pid on its lines.
+    let field = adv_ui::app_greyed(adv, &format!("pk-android-app-{serial}"), make_field);
     let ready = f.state == DeviceState::Device;
-    let f2 = f.clone();
-    let follow = view().opacity(if ready || matches!(f.state, DeviceState::Unauthorized) { 1.0 } else { alpha::DIM }).child(crate::devices::tab::button("Follow logcat", &format!("pk-android-follow-{serial}"), true, move || follow_logcat(w, &f2)));
+    // Follow logcat is off (dimmed, its tooltip says why) while an option is refused or apps have no pid to go by.
+    let (f3, s3) = (f.clone(), serial.clone());
+    let can_press = ready || matches!(f.state, DeviceState::Unauthorized);
+    let follow = dynamic(move || {
+        let why = adv.blocked(&crate::device::adb::parse_packages(&app.get()));
+        let (f4, press_why, id) = (f3.clone(), why.clone(), format!("pk-android-follow-{s3}"));
+        let mut v = view().opacity(if why.is_none() && can_press { 1.0 } else { alpha::DIM });
+        if let Some(why) = why {
+            v = v.label(why.clone()).tooltip(crate::start::tip(why)).test_id(&format!("{id}-greyed"));
+        }
+        v.child(crate::devices::tab::button(
+            "Follow logcat",
+            &id,
+            true,
+            move || match &press_why {
+                Some(why) => w.say(format!("Not followed: {why}")),
+                None => follow_logcat(w, &f4),
+            },
+        ))
+    });
+    // The part's own row, under the device's: Advanced… and its fields.
+    let buffers = saved_dev.map(|d| LogcatSpec { buffers: d.logcat_buffers.clone(), ..Default::default() }.buffers_arg()).unwrap_or_else(|| LogcatSpec::default().buffers_arg());
+    let window = crate::live::limits(w).window.min(u32::MAX as usize) as u32;
+    let reads = mine.as_ref().map(|n| Reads::of(w, n)).unwrap_or_default();
+    let s4 = serial.clone();
+    let advanced = view().px(px(sp::XL2)).pb(px(sp::XS)).child(adv_ui::part(
+        adv,
+        &format!("pk-android-adv-{serial}"),
+        reads,
+        move |x: &LogcatAdvanced| adv_ui::runs_line(&buffers, window, x),
+        move || {
+            let k = s4.clone();
+            a.advanced.update(|m| {
+                m.insert(k, (adv.get_untracked(), adv.open.get_untracked()));
+            });
+        },
+    ));
     let state = if ready { f.reach.label().to_string() } else { format!("{} · {}", f.reach.label(), f.state.words()) };
     // Its Device connecting for a Follow: the steps under the row.
     let steps = dynamic(move || {
@@ -238,6 +300,7 @@ fn row(w: Ws, f: Found, saved: &[Device]) -> View {
                 .child(field)
                 .child(follow),
         )
+        .child(advanced)
         .child(steps)
 }
 

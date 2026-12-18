@@ -1,7 +1,8 @@
 //! The tab of an ADB Device before Device Files (openspec adb-logcat,
 //! decision 11): what to read, chosen here. The Logcat (its buffers, the
 //! app, Follow) and a Remote Command (a command box, the recent ones,
-//! Follow), then the Live Log Space they go into.
+//! Follow), then the Live Log Space they go into. Its Logcat starts with
+//! what Device Settings › Logcat holds, Advanced options included.
 
 use super::{Conn, View as DView};
 use crate::device::{Device, Follow, LogcatSpec, adb::DEFAULT_BUFFERS};
@@ -413,13 +414,17 @@ pub fn chosen_logcat(d: &Device, buffers: &[String], app: &str) -> LogcatSpec {
     if b == defaults && d.logcat_buffers.is_empty() {
         b.clear();
     }
-    LogcatSpec { buffers: b, packages: crate::device::adb::parse_packages(app) }
+    LogcatSpec { buffers: b, packages: crate::device::adb::parse_packages(app), advanced: d.logcat_advanced.clone() }
 }
 
 fn follow_logcat(w: Ws, name: &str) {
     let Some(d) = w.dev.get(name) else { return };
     let (buffers, app, into) = w.dev.rt_with(name, |rt| (rt.adb.buffers.clone(), rt.adb.app.clone(), rt.adb.into));
     let spec = chosen_logcat(&d, &buffers, &app);
+    // The Device's Logcat defaults (Advanced…) with apps and a layout that has no pid on its lines: not followed, and why.
+    if let Some(why) = crate::live::logcat_advanced_ui::blocked_by(&spec.advanced, "", &spec.packages) {
+        return w.say(format!("Not followed: {why}"));
+    }
     crate::live::follow(w, name, vec![Follow::Logcat(spec)], into, None);
 }
 
@@ -468,10 +473,22 @@ mod tests {
     fn the_chosen_logcat_keeps_the_default_buffers_empty() {
         let d = Device::new("pixel-7", Kind::Adb);
         let three: Vec<String> = ["crash", "main", "system"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(chosen_logcat(&d, &three, " com.x "), LogcatSpec { buffers: vec![], packages: vec!["com.x".into()] });
+        assert_eq!(chosen_logcat(&d, &three, " com.x "), LogcatSpec { buffers: vec![], packages: vec!["com.x".into()], advanced: Default::default() });
         assert_eq!(chosen_logcat(&d, &three, "com.x, com.y ").packages, vec!["com.x", "com.y"]);
         assert!(chosen_logcat(&d, &three, " , ").packages.is_empty());
         let events: Vec<String> = ["events", "main"].iter().map(|s| s.to_string()).collect();
         assert_eq!(chosen_logcat(&d, &events, "").buffers, vec!["main", "events"]);
+    }
+
+    #[test]
+    fn the_chosen_logcat_starts_with_the_devices_advanced_options() {
+        use log_core::adb::advanced::{LogcatAdvanced, LogcatLayout};
+        let mut d = Device::new("pixel-7", Kind::Adb);
+        assert!(chosen_logcat(&d, &[], "").advanced.is_default());
+        d.logcat_advanced = LogcatAdvanced { layout: LogcatLayout::Tag, ..Default::default() };
+        let spec = chosen_logcat(&d, &[], "com.x");
+        assert_eq!(spec.advanced.layout, LogcatLayout::Tag);
+        // Apps with a layout that has no pid are not followed.
+        assert!(crate::live::logcat_advanced_ui::blocked_by(&spec.advanced, "", &spec.packages).is_some());
     }
 }

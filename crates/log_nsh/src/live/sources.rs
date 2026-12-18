@@ -85,8 +85,13 @@ struct Group {
     /// The running processes of its Logcats of apps, by the file's name:
     /// "3 processes: main 4127 · :remote 4190 · :sync 4201".
     processes: Vec<(String, String)>,
-    /// The tooltip of a Logcat's row, by the file's name: every app, one per line.
+    /// The tooltip of a Logcat's row, by the file's name: every app, one per line,
+    /// then its Advanced options.
     tips: Vec<(String, String)>,
+    /// What to know about a Logcat's lines, under its row, by the file's name:
+    /// that they have no dates (ordered by the time they arrived), that lines
+    /// are left out on the device (`LogcatSpec::notes`).
+    file_notes: Vec<(String, Vec<String>)>,
     /// What to know about its clock (an Android device's): under its row.
     notes: Vec<String>,
 }
@@ -177,12 +182,16 @@ fn panel_of(id: u64, info: &Info, notes_of: impl Fn(&str, bool) -> Vec<String>) 
             let st = states.iter().find(|(d, _)| *d == f.device).map(|(_, s)| s.clone()).unwrap_or(SourceStatus::Connecting);
             let offset = info.offsets.iter().find(|(d, _)| *d == f.device).map_or(0, |(_, o)| *o);
             let with_apps = info.files.iter().any(|o| o.device == f.device && matches!(&o.what, crate::device::Follow::Logcat(s) if !s.apps().is_empty()));
-            groups.push(Group { device: f.device.clone(), shown: shown_device_here(&f.device), state: st.label(), tone: tone_of(&st), offset, files: Vec::new(), processes: Vec::new(), tips: Vec::new(), notes: notes_of(&f.device, with_apps) });
+            groups.push(Group { device: f.device.clone(), shown: shown_device_here(&f.device), state: st.label(), tone: tone_of(&st), offset, files: Vec::new(), processes: Vec::new(), tips: Vec::new(), file_notes: Vec::new(), notes: notes_of(&f.device, with_apps) });
         }
         if let Some(g) = groups.iter_mut().find(|g| g.device == f.device) {
             g.files.push((f.name.clone(), f.label.clone()));
             if let crate::device::Follow::Logcat(spec) = &f.what {
                 g.tips.push((f.name.clone(), spec.tooltip(&f.device)));
+                let notes = spec.notes();
+                if !notes.is_empty() {
+                    g.file_notes.push((f.name.clone(), notes));
+                }
                 if let Some(text) = processes_text(&f.processes, &spec.apps()) {
                     g.processes.push((f.name.clone(), text));
                 }
@@ -491,6 +500,7 @@ fn group(w: Ws, id: u64, g: Group, raw: bool) -> View {
         let (n_box, n_press) = (name.clone(), name.clone());
         let running = g.processes.iter().find(|(f, _)| *f == name).map(|(_, t)| t.clone());
         let tip_text = g.tips.iter().find(|(f, _)| *f == name).map(|(_, t)| t.clone());
+        let file_notes = g.file_notes.iter().find(|(f, _)| *f == name).map(|(_, n)| n.clone()).unwrap_or_default();
         let mut row = row_btn()
                 .h(px(size::ROW_H))
                 .px(px(sp::LG))
@@ -512,6 +522,10 @@ fn group(w: Ws, id: u64, g: Group, raw: bool) -> View {
         // The processes of a Logcat of apps, under it: they start and die while it is read.
         if let Some(procs) = running {
             v = v.child(view().pr(px(sp::LG)).pl(px(sp::LG + size::ICON + sp::MD)).py(px(sp::XXS)).test_id(&format!("live-source-processes-{name}")).child(text(procs).font_family(SANS).text_size(px(font::CAP)).text_color(rgb(pal::HINT.get()))));
+        }
+        // What its lines lack or what the device left out of them.
+        for (k, note) in file_notes.into_iter().enumerate() {
+            v = v.child(view().pr(px(sp::LG)).pl(px(sp::LG + size::ICON + sp::MD)).py(px(sp::XXS)).test_id(&format!("live-source-note-{name}-{k}")).child(text(note).font_family(SANS).text_size(px(font::CAP)).text_color(rgb(pal::HINT.get()))));
         }
     }
     v
@@ -578,5 +592,63 @@ mod process_text_tests {
         assert_eq!(old_android_app_note(Some(&i("7.0")), true), None);
         assert_eq!(old_android_app_note(Some(&i("16")), true), None);
         assert_eq!(old_android_app_note(None, true), None);
+    }
+}
+
+#[cfg(test)]
+mod logcat_note_tests {
+    use super::panel_of;
+    use crate::device::{Follow, LogcatSpec};
+    use crate::live::held::Top;
+    use crate::live::{FileInfo, Info};
+    use log_core::adb::advanced::{LogcatAdvanced, LogcatLayout};
+    use log_core::live::SourceStatus;
+
+    fn file(spec: LogcatSpec) -> FileInfo {
+        FileInfo {
+            name: "logcat".into(),
+            device: "pixel-7".into(),
+            label: spec.name("pixel-7"),
+            what: Follow::Logcat(spec),
+            live: true,
+            status: "Live".into(),
+            state: SourceStatus::Live,
+            top: Top::Start,
+            lost: None,
+            why: None,
+            held: 0,
+            errors: 0,
+            offset_ms: 0,
+            arrival: false,
+            processes: Vec::new(),
+        }
+    }
+
+    fn group_of(spec: LogcatSpec) -> super::Group {
+        let info = Info { files: vec![file(spec)], ..Default::default() };
+        panel_of(1, &info, |_, _| Vec::new()).groups.remove(0)
+    }
+
+    #[test]
+    fn a_plain_logcat_has_no_notes_and_its_old_name_and_tooltip() {
+        let g = group_of(LogcatSpec::default());
+        assert!(g.file_notes.is_empty());
+        assert_eq!(g.files, vec![("logcat".to_string(), "pixel-7:logcat".to_string())]);
+        assert_eq!(g.tips, vec![("logcat".to_string(), "pixel-7: every app".to_string())]);
+    }
+
+    #[test]
+    fn the_device_filter_is_said_and_its_options_are_in_the_tooltip() {
+        let g = group_of(LogcatSpec { advanced: LogcatAdvanced { device_filter: "OkHttp:D *:S".into(), ..Default::default() }, ..Default::default() });
+        assert_eq!(g.files[0].1, "pixel-7:logcat · advanced");
+        assert_eq!(g.file_notes, vec![("logcat".to_string(), vec!["filtered on the device: lines left out there cannot be shown".to_string()])]);
+        assert!(g.tips[0].1.contains("filter on device: OkHttp:D *:S"), "{}", g.tips[0].1);
+    }
+
+    #[test]
+    fn a_layout_without_dates_says_its_lines_are_ordered_by_arrival() {
+        let g = group_of(LogcatSpec { advanced: LogcatAdvanced { layout: LogcatLayout::Brief, ..Default::default() }, ..Default::default() });
+        assert_eq!(g.file_notes[0].1, vec!["no dates on these lines: ordered by the time they arrived".to_string()]);
+        assert!(g.tips[0].1.contains("layout: brief"), "{}", g.tips[0].1);
     }
 }

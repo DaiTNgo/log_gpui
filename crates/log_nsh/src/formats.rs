@@ -11,11 +11,13 @@ use log_core::index::indexing::IndexOptions;
 use log_core::log_format::{FormatChoice, FormatChoices, LogFormat, LogFormatStore, compile_template, resolve};
 use log_core::space_view::ParsedFile;
 use log_core::telemetry::TelemetrySpec;
+use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// The built-in formats: (id, name, template, globs).
-pub const BUILT_IN: [(&str, &str, &str, &str); 7] = [
+pub const BUILT_IN: [(&str, &str, &str, &str); 14] = [
     (
         "builtin-spring-boot",
         "Spring Boot",
@@ -23,6 +25,16 @@ pub const BUILT_IN: [(&str, &str, &str, &str); 7] = [
         "app*.log",
     ),
     ("builtin-logcat", "logcat", log_core::log_format::LOGCAT_TEMPLATE, "logcat*"),
+    // The other layouts of `adb logcat -v <layout>` and the text Android Studio copies (openspec logcat-advanced). No glob: a
+    // file's first lines say which one it is (`sniffed_id`), and a live Logcat reads with its layout's by id
+    // (`log_core::adb::advanced::LogcatLayout::format_id`). `raw` has none: its lines are messages only.
+    ("builtin-logcat-time", "logcat (time)", log_core::log_format::LOGCAT_TIME_TEMPLATE, ""),
+    ("builtin-logcat-brief", "logcat (brief)", log_core::log_format::LOGCAT_BRIEF_TEMPLATE, ""),
+    ("builtin-logcat-process", "logcat (process)", log_core::log_format::LOGCAT_PROCESS_TEMPLATE, ""),
+    ("builtin-logcat-tag", "logcat (tag)", log_core::log_format::LOGCAT_TAG_TEMPLATE, ""),
+    ("builtin-logcat-thread", "logcat (thread)", log_core::log_format::LOGCAT_THREAD_TEMPLATE, ""),
+    ("builtin-logcat-long", "logcat (long)", log_core::log_format::LOGCAT_LONG_TEMPLATE, ""),
+    (log_core::adb::advanced::STUDIO_FORMAT_ID, "logcat (Android Studio)", log_core::log_format::LOGCAT_STUDIO_TEMPLATE, ""),
     ("builtin-syslog", "syslog", "%{TIMESTAMP:timestamp} %{NOTSPACE:host} %{DATA:module}[%{INT:pid}]: %{GREEDY:message}", "syslog*, messages*"),
     (
         "builtin-nginx-access",
@@ -131,11 +143,46 @@ pub fn format_for(lib: &[LogFormat], path: &Path) -> Option<LogFormat> {
 fn format_with(lib: &[LogFormat], choices: &FormatChoices, path: &Path) -> Option<LogFormat> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let key = path.to_string_lossy();
-    match choices.files.get(key.as_ref()) {
+    let (by_name, chosen) = match choices.files.get(key.as_ref()) {
         // A chosen format that no longer exists: the file reads as if none was chosen.
-        Some(FormatChoice::Format(id)) if !lib.iter().any(|f| f.id == *id) => resolve(lib, &FormatChoices::default(), "", "", &name).cloned(),
-        _ => resolve(lib, choices, "", &key, &name).cloned(),
+        Some(FormatChoice::Format(id)) if !lib.iter().any(|f| f.id == *id) => (resolve(lib, &FormatChoices::default(), "", "", &name).cloned(), false),
+        c => (resolve(lib, choices, "", &key, &name).cloned(), c.is_some()),
+    };
+    // Auto-detect of the logcat layouts: a file nothing was chosen for, and no name but `logcat*` points at a format, reads with
+    // the layout its first lines are in. `logcat*` is threadtime's glob, so a file named `logcat-brief.txt` is still told apart.
+    if !chosen && by_name.as_ref().is_none_or(|f| f.id == "builtin-logcat") {
+        if let Some(found) = sniffed_id(path).and_then(|id| lib.iter().find(|f| f.id == id)) {
+            return Some(found.clone());
+        }
     }
+    by_name
+}
+
+/// What the first lines of a file said it is, by the file's size and time of change.
+type Sniffed = ((u64, Option<std::time::SystemTime>), Option<&'static str>);
+static SNIFFED: std::sync::LazyLock<Mutex<HashMap<PathBuf, Sniffed>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The id of the built-in logcat format the file at `path` is in, from its first 64 KiB
+/// (`log_core::parser::text::detect_logcat_format_in`); `None` when it is none of them, is not
+/// a file or cannot be read. Kept until the file changes.
+fn sniffed_id(path: &Path) -> Option<&'static str> {
+    const HEAD: u64 = 64 << 10;
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let key = (meta.len(), meta.modified().ok());
+    if let Some((seen, id)) = SNIFFED.lock().unwrap().get(path) {
+        if *seen == key {
+            return *id;
+        }
+    }
+    let mut head = Vec::new();
+    std::fs::File::open(path).ok()?.take(HEAD).read_to_end(&mut head).ok()?;
+    let id = log_core::parser::text::detect_logcat_format_in(&head, meta.len() > HEAD);
+    let mut seen = SNIFFED.lock().unwrap();
+    if seen.len() > 512 {
+        seen.clear();
+    }
+    seen.insert(path.to_path_buf(), (key, id));
+    id
 }
 
 pub fn choices_path() -> PathBuf {
@@ -259,6 +306,13 @@ mod tests {
         let samples = [
             "2026-12-07 10:05:12.481  INFO 4121 --- [nio-8080-exec-3] c.s.api.CheckoutController : POST /checkout took 182ms",
             "12-07 10:05:12.481  1234  1250 I ActivityManager: Start proc",
+            "12-07 10:05:12.481 I/ActivityManager( 1234): Start proc",
+            "I/ActivityManager( 1234): Start proc",
+            "I( 1234) Start proc  (ActivityManager)",
+            "I/ActivityManager: Start proc",
+            "I( 1234: 1250) Start proc",
+            "[ 12-07 10:05:12.481  1234: 1250 I/ActivityManager ]",
+            "2026-12-07 10:05:12.481  1234-1250  ActivityManager  com.example.app  I  Start proc",
             "Dec  7 10:05:12 web-1 sshd[812]: Accepted publickey",
             r#"10.20.8.4 - - [07/Dec/2026:10:05:12 +0000] "GET /health HTTP/1.1" 200 3 "-" "curl/8""#,
             r#"{"time":"2026-12-07T10:05:12Z","level":"INFO","msg":"ready","pid":1}"#,
@@ -270,6 +324,128 @@ mod tests {
             let c = compile_template(b.2).unwrap_or_else(|e| panic!("{}: {}", b.1, e.message));
             assert!(c.read(s).is_some(), "{} reads {s}", b.1);
         }
+    }
+
+    /// The columns of each logcat layout as the spec's table gives them, and the sample file of each (written
+    /// from the documented output, `log_core/src/adb/testdata/README.md`) read into them.
+    #[test]
+    fn each_logcat_layout_opens_its_sample_with_the_columns_of_the_spec() {
+        const START: &str = "Start proc 5019:com.example.app/u0a145 for service {com.example.app/com.example.app.SyncService}";
+        let d = std::env::temp_dir().join(format!("log_nsh_logcat_layouts_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let tid = ["timestamp", "pid", "tid", "level", "module", "message"];
+        // (id, sample, columns, pid, tid, the message of its first line)
+        let layouts: [(&str, &str, &[&str], Option<&str>, Option<&str>, String); 8] = [
+            ("builtin-logcat", include_str!("../../log_core/src/adb/testdata/logcat_threadtime.txt"), &tid, Some("626"), Some("658"), START.into()),
+            (
+                "builtin-logcat-time",
+                include_str!("../../log_core/src/adb/testdata/logcat_time.txt"),
+                &["timestamp", "level", "module", "pid", "message"],
+                Some("626"),
+                None,
+                START.into(),
+            ),
+            ("builtin-logcat-brief", include_str!("../../log_core/src/adb/testdata/logcat_brief.txt"), &["level", "module", "pid", "message"], Some("626"), None, START.into()),
+            (
+                "builtin-logcat-process",
+                include_str!("../../log_core/src/adb/testdata/logcat_process.txt"),
+                &["level", "pid", "message"],
+                Some("626"),
+                None,
+                format!("{START}  (ActivityManager)"),
+            ),
+            ("builtin-logcat-tag", include_str!("../../log_core/src/adb/testdata/logcat_tag.txt"), &["level", "module", "message"], None, None, START.into()),
+            ("builtin-logcat-thread", include_str!("../../log_core/src/adb/testdata/logcat_thread.txt"), &["level", "pid", "tid", "message"], Some("626"), Some("658"), START.into()),
+            // The header line of the first record, whose message lines are the rows under it.
+            (
+                "builtin-logcat-long",
+                include_str!("../../log_core/src/adb/testdata/logcat_long.txt"),
+                &tid,
+                Some("626"),
+                Some("658"),
+                "[ 12-17 08:36:07.701   626:  658 I/ActivityManager ]".into(),
+            ),
+            (
+                "builtin-logcat-studio",
+                include_str!("../../log_core/src/adb/testdata/logcat_studio.txt"),
+                &["timestamp", "pid", "tid", "module", "package", "level", "message"],
+                Some("626"),
+                Some("658"),
+                START.into(),
+            ),
+        ];
+        for (id, sample, columns, pid, tid, message) in layouts {
+            let format = built_in(id).unwrap_or_else(|| panic!("{id} is built in"));
+            assert!(is_built_in(id));
+            assert_eq!(fields_of(Some(&format)), columns, "{id}");
+            let path = d.join(format!("{id}.txt"));
+            std::fs::write(&path, sample).unwrap();
+            let file = parsed_as(&path, Some(&format)).unwrap();
+            let first = file.entry(0).unwrap();
+            assert_eq!(first.level_text(), "I", "{id}");
+            let field = |name: &str| first.fields().find(|(k, _)| k.as_str() == name).map(|(_, v)| v.to_string());
+            assert_eq!((field("pid").as_deref(), field("tid").as_deref()), (pid, tid), "{id}");
+            assert_eq!(first.payload(), message, "{id}");
+            assert_eq!(first.is_continuation(), false, "{id}");
+            if id == "builtin-logcat-long" {
+                // The three-line message of the fifth record: rows under its header.
+                assert_eq!(file.entry(12).unwrap().tag(), "AndroidRuntime");
+                for row in 13..16 {
+                    assert!(file.entry(row).unwrap().is_continuation(), "row {row} is under the header");
+                }
+                assert_eq!(file.entry(14).unwrap().payload(), "Process: com.example.app, PID: 5019");
+            }
+            if id == "builtin-logcat-brief" {
+                assert_eq!(first.time_str(), "", "brief has no dates");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Auto-detect of a file's logcat layout: nothing chosen and no glob, the first lines say it; a choice wins.
+    #[test]
+    fn a_file_in_a_logcat_layout_reads_with_its_format() {
+        let d = std::env::temp_dir().join(format!("log_nsh_logcat_sniff_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let lib: Vec<LogFormat> = BUILT_IN.iter().map(|b| built_in(b.0).unwrap()).collect();
+        let none = FormatChoices::default();
+        let id_of = |choices: &FormatChoices, path: &Path| format_with(&lib, choices, path).map(|f| f.id);
+        let samples = [
+            ("a.txt", include_str!("../../log_core/src/adb/testdata/logcat_threadtime.txt"), Some("builtin-logcat")),
+            ("b.txt", include_str!("../../log_core/src/adb/testdata/logcat_time.txt"), Some("builtin-logcat-time")),
+            ("c.txt", include_str!("../../log_core/src/adb/testdata/logcat_brief.txt"), Some("builtin-logcat-brief")),
+            ("d.txt", include_str!("../../log_core/src/adb/testdata/logcat_process.txt"), Some("builtin-logcat-process")),
+            ("e.txt", include_str!("../../log_core/src/adb/testdata/logcat_tag.txt"), Some("builtin-logcat-tag")),
+            ("f.txt", include_str!("../../log_core/src/adb/testdata/logcat_thread.txt"), Some("builtin-logcat-thread")),
+            ("g.txt", include_str!("../../log_core/src/adb/testdata/logcat_long.txt"), Some("builtin-logcat-long")),
+            ("h.txt", include_str!("../../log_core/src/adb/testdata/logcat_studio.txt"), Some("builtin-logcat-studio")),
+            // Messages only: no layout.
+            ("i.txt", include_str!("../../log_core/src/adb/testdata/logcat_raw.txt"), None),
+            // Not logcat at all.
+            ("j.txt", "Sep  5 12:34:56 host sshd[812]: Accepted publickey\nSep  5 12:34:57 host sshd[812]: closed\n", None),
+        ];
+        for (name, text, want) in samples {
+            let path = d.join(name);
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(id_of(&none, &path).as_deref(), want, "{name}");
+        }
+        // `logcat*` is threadtime's glob: a file named so in another layout is read by its lines, and a threadtime one as before.
+        let named = d.join("logcat-brief.txt");
+        std::fs::write(&named, include_str!("../../log_core/src/adb/testdata/logcat_brief.txt")).unwrap();
+        assert_eq!(id_of(&none, &named).as_deref(), Some("builtin-logcat-brief"));
+        let unread = d.join("logcat-none.txt");
+        std::fs::write(&unread, "nothing to see\n").unwrap();
+        assert_eq!(id_of(&none, &unread).as_deref(), Some("builtin-logcat"), "the glob still decides when the lines say nothing");
+        // What was chosen wins over the lines, Auto-detect included.
+        let brief = d.join("c.txt");
+        let mut c = FormatChoices::default();
+        c.files.insert(brief.to_string_lossy().into_owned(), FormatChoice::AutoDetect);
+        assert_eq!(id_of(&c, &brief), None);
+        c.files.insert(brief.to_string_lossy().into_owned(), FormatChoice::Format("builtin-syslog".into()));
+        assert_eq!(id_of(&c, &brief).as_deref(), Some("builtin-syslog"));
+        // A file that is not there is no logcat.
+        assert_eq!(id_of(&none, &d.join("gone.txt")), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

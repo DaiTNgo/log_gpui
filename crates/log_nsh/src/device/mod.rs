@@ -169,6 +169,9 @@ pub struct Device {
     /// main, system, crash). Its default app is the Device Variable
     /// `package` ([`Device::app`]).
     pub logcat_buffers: Vec<String>,
+    /// ADB: the Advanced options a new Logcat of it starts with (Device
+    /// Settings › Logcat › Advanced…); all defaults: a plain Logcat.
+    pub logcat_advanced: log_core::adb::advanced::LogcatAdvanced,
 }
 
 /// The Device Variable that holds an ADB Device's default app: a Logcat
@@ -205,6 +208,7 @@ impl Device {
             browser_path: String::new(),
             agents: false,
             logcat_buffers: Vec::new(),
+            logcat_advanced: Default::default(),
         }
     }
 
@@ -248,7 +252,7 @@ impl Device {
 
     /// ADB: the Logcat it reads when nothing else is chosen: its buffers and default app.
     pub fn logcat(&self) -> LogcatSpec {
-        LogcatSpec { buffers: self.logcat_buffers.clone(), packages: self.apps() }
+        LogcatSpec { buffers: self.logcat_buffers.clone(), packages: self.apps(), advanced: self.logcat_advanced.clone() }
     }
 
     /// Where it is reached, as the status bar writes it.
@@ -482,6 +486,10 @@ pub struct Extra {
     /// ADB: the Logcat's buffers (`Device::logcat_buffers`); older files have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logcat_buffers: Vec<String>,
+    /// ADB: the Logcat's Advanced options (`Device::logcat_advanced`); older
+    /// files have none, and all defaults write nothing.
+    #[serde(default, skip_serializing_if = "log_core::adb::advanced::LogcatAdvanced::is_default")]
+    pub logcat_advanced: log_core::adb::advanced::LogcatAdvanced,
 }
 
 #[cfg(test)]
@@ -496,7 +504,8 @@ mod tests {
         let mut d = Device::new("pixel-7", Kind::Adb);
         d.variables = e.variables;
         assert_eq!(d.app(), "com.example.shop");
-        assert_eq!(d.logcat(), LogcatSpec { buffers: vec![], packages: vec!["com.example.shop".into()] });
+        assert_eq!(d.logcat(), LogcatSpec { buffers: vec![], packages: vec!["com.example.shop".into()], advanced: Default::default() });
+        assert!(e.logcat_advanced.is_default());
         d.set_app(" com.example.other ");
         assert_eq!(d.var(APP_VAR), Some("com.example.other"));
         d.set_app("");

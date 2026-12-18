@@ -256,8 +256,14 @@ fn head(v: View, w: Ws, n: &str, d: &Device) -> View {
         let name = name.clone();
         move || w.dev.get(&name) != draft(w, &name)
     });
+    // An ADB Device whose Logcat defaults are refused (Advanced…) is not saved.
+    let blocked = computed({
+        let name = name.clone();
+        move || draft(w, &name).is_some_and(|d| d.kind == Kind::Adb && crate::live::logcat_advanced_ui::blocked_by(&d.logcat_advanced, "", &d.apps()).is_some())
+    });
     v.child(dynamic(move || {
         let changed = changed.get();
+        let blocked = blocked.get();
         let (a, b) = (name.clone(), name.clone());
         view()
             .flex_row()
@@ -267,7 +273,7 @@ fn head(v: View, w: Ws, n: &str, d: &Device) -> View {
             .child(ui(format!("{} · Settings", name)).flex_1().text_size(px(font::TITLE)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get())))
             .child(error_line(w, &name, "set-error"))
             .child(if changed { super::tab::button("Revert", "set-revert", false, move || w.dev.drafts.update(|m| { m.remove(&a); })) } else { view() })
-            .child(super::tab::button("Save", "set-save", changed, move || save(w, &b)))
+            .child(super::tab::button("Save", "set-save", changed && !blocked, move || save(w, &b)))
     }))
 }
 
@@ -636,6 +642,12 @@ fn refresh(w: Ws, name: &str) {
 
 fn save(w: Ws, name: &str) {
     let Some(d) = w.dev.drafts.with(|m| m.get(name).cloned()) else { return };
+    // Logcat defaults with an option refused, or apps with a layout that has no pid: not saved, and why.
+    if d.kind == Kind::Adb {
+        if let Some(why) = crate::live::logcat_advanced_ui::blocked_by(&d.logcat_advanced, "", &d.apps()) {
+            return w.dev.form_error.set(Some((name.to_string(), why)));
+        }
+    }
     // The same save as "Devices: Edit Device" (renamed: its tab follows the new name).
     match super::cmds::save_device(w, name, &d, false) {
         Ok(()) => {
@@ -851,7 +863,54 @@ fn logcat_defaults(v: View, w: Ws, n: &str) -> View {
         }
         row
     });
+    // Advanced… (folded unless the Device has options): what a new Logcat of it starts with.
+    use crate::live::logcat_advanced_ui as adv_ui;
+    let adv = adv_ui::AdvState::new();
+    if let Some(d) = draft(w, n) {
+        adv.load(&d.logcat_advanced);
+        adv.open.set(!d.logcat_advanced.is_default());
+    }
+    // The fields follow the draft (a Revert puts the saved options back); what is typed stays while the draft says the same.
+    let nf = n.to_string();
+    effect(move || {
+        let Some(d) = draft(w, &nf) else { return };
+        if d.logcat_advanced != adv.get_untracked() {
+            adv.load(&d.logcat_advanced);
+        }
+    });
+    // The Default app is greyed, never hidden, while the layout has no pid on its lines.
+    let na = n.to_string();
+    let app = adv_ui::app_greyed(adv, "set-adb-app", move || {
+        let n = na.clone();
+        field(w, &n, "Default app", "set-adb-app", true, |d| d.app().to_string(), |d, s| d.set_app(s))
+    });
+    let nb = n.to_string();
+    let blocked = dynamic(move || {
+        let apps = draft(w, &nb).map(|d| d.apps()).unwrap_or_default();
+        match adv_ui::apps_need_pid(&adv.get(), &apps) {
+            Some(why) => view().pt(px(sp::XS)).test_id("set-adb-blocked").child(text(why).font_family(SANS).text_size(px(font::MONO)).text_color(rgb(pal::ERROR.get()))),
+            None => view(),
+        }
+    });
+    let nr = n.to_string();
+    let window = crate::live::limits(w).window.min(u32::MAX as usize) as u32;
+    let nc = n.to_string();
+    let advanced = adv_ui::part(
+        adv,
+        "set-adb-adv",
+        adv_ui::Reads::of(w, n),
+        move |a: &log_core::adb::advanced::LogcatAdvanced| {
+            let buffers = draft(w, &nr).map(|d| d.logcat().buffers_arg()).unwrap_or_else(|| crate::device::LogcatSpec::default().buffers_arg());
+            adv_ui::runs_line(&buffers, window, a)
+        },
+        move || {
+            let a = adv.get_untracked();
+            edit(w, &nc, move |d| d.logcat_advanced = a);
+        },
+    );
     v.child(section("Logcat", "What its Logcat reads unless chosen there. The apps (several: separated by commas) are the Device Variable package: the Android commands use the first one."))
         .child(ticks)
-        .child(view().pt(px(sp::MD)).child(field(w, n, "Default app", "set-adb-app", true, |d| d.app().to_string(), |d, s| d.set_app(s))))
+        .child(view().pt(px(sp::MD)).child(app))
+        .child(blocked)
+        .child(view().pt(px(sp::SM)).child(advanced))
 }

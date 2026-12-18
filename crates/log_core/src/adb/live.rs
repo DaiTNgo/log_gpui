@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::advanced::{LogcatAdvanced, LogcatShape};
 use super::appset::{AppSet, LogcatFilter};
 use super::devices::{DeviceState, Found, Tracker};
 use super::program::{self, Places};
@@ -72,6 +73,9 @@ struct LogcatState {
     resolved: Option<(Vec<String>, Vec<u32>)>,
     /// The device has no `-v uid` (Android 6 and older), read once.
     legacy: Option<bool>,
+    /// The Advanced options of the Logcat: their layout says how the filter
+    /// reads a line, and whether the lines have a pid to keep apps by.
+    advanced: LogcatAdvanced,
 }
 
 /// Why a Run could not be prepared.
@@ -117,9 +121,9 @@ impl AdbSession {
     /// keeps their lines of the whole device's; a Logcat of every app reads
     /// the stream without the uid column. Anything else is run as written.
     async fn plan(&self, command: &str) -> Result<Planned, PlanError> {
-        let (logcat, wanted, resolved, legacy) = {
+        let (logcat, wanted, resolved, legacy, advanced) = {
             let st = self.logcat.lock().unwrap();
-            (st.logcat && command.starts_with("logcat "), st.wanted.clone(), st.resolved.clone(), st.legacy)
+            (st.logcat && command.starts_with("logcat "), st.wanted.clone(), st.resolved.clone(), st.legacy, st.advanced.clone())
         };
         let as_written = |command: &str| Planned { command: command.to_string(), filter: None, ticker: None };
         if !logcat {
@@ -127,7 +131,9 @@ impl AdbSession {
         }
         let without_uid = |command: &str| command.replacen(" -v uid", "", 1);
         let packages = AppSet::new(wanted).packages().to_vec();
-        if packages.is_empty() {
+        // Lines with no pid (layouts tag and raw) cannot be told by app: the
+        // Logcat reads them all (the app field is refused for these layouts).
+        if packages.is_empty() || !LogcatShape::of(&advanced).pid {
             return Ok(as_written(&without_uid(command)));
         }
         let legacy = match legacy {
@@ -162,7 +168,7 @@ impl AdbSession {
             t
         });
         let command = if legacy { without_uid(command) } else { command.to_string() };
-        Ok(Planned { command, filter: Some(LogcatFilter::new(apps, !legacy)), ticker })
+        Ok(Planned { command, filter: Some(LogcatFilter::with_layout(apps, !legacy, advanced.layout)), ticker })
     }
 
     /// The Run failed to start: when the device or the server is gone, say
@@ -296,6 +302,10 @@ impl CommandSession for AdbSession {
     fn use_apps(&self, preset: Option<&PresetFields>, packages: &[String]) {
         let mut st = self.logcat.lock().unwrap();
         st.logcat = matches!(preset, Some(PresetFields::Logcat { .. }));
+        st.advanced = match preset {
+            Some(PresetFields::Logcat { advanced, .. }) => advanced.clone(),
+            _ => LogcatAdvanced::default(),
+        };
         st.wanted = packages.to_vec();
     }
 
@@ -514,7 +524,13 @@ impl LineSource for AdbCommandSource {
         rt.spawn(async move {
             let packages = AppSet::new(self.packages).packages().to_vec();
             let logcat = matches!(self.preset, Some(PresetFields::Logcat { .. }));
-            if logcat && !packages.is_empty() {
+            // Apps need a pid on each line: with a layout that has none the
+            // Logcat reads every app and no package is looked for.
+            let pid = match &self.preset {
+                Some(PresetFields::Logcat { advanced, .. }) => LogcatShape::of(advanced).pid,
+                _ => true,
+            };
+            if logcat && pid && !packages.is_empty() {
                 events.push(crate::live::SourceEvent::Status(crate::live::SourceStatus::Connecting));
                 if let Err(e) = check_installed(&self.server, &self.place, &packages, &events).await {
                     events.send(crate::live::SourceEvent::Status(crate::live::SourceStatus::Error(e))).await;

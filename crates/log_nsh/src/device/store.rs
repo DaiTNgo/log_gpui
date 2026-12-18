@@ -90,6 +90,7 @@ impl Store {
             d.agents = e.agents;
             d.variables = e.variables.clone();
             d.logcat_buffers = e.logcat_buffers.clone();
+            d.logcat_advanced = e.logcat_advanced.clone();
             out.push(d);
         }
         out.sort_by_key(|d| d.name.to_lowercase());
@@ -171,6 +172,7 @@ impl Store {
                 agents: d.agents,
                 variables: d.variables.clone(),
                 logcat_buffers: d.logcat_buffers.clone(),
+                logcat_advanced: d.logcat_advanced.clone(),
             });
         }
         self.save()

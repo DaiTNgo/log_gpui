@@ -588,6 +588,22 @@ impl LiveFile {
                     false
                 }
             },
+            // Edit… changed what a Logcat reads: a Break says what it reads now, and the
+            // lines after it are read with the Log Format of its (new) layout.
+            SourceEvent::CommandChanged { .. } => {
+                if let Follow::Logcat(spec) = &self.what {
+                    let text = format!("{} · {}", self.shown_label(), spec.now_reads());
+                    self.breaks.entry(self.held()).and_modify(|t| {
+                        t.push_str(" · ");
+                        t.push_str(&text);
+                    }).or_insert(text);
+                    let lib = crate::formats::library();
+                    self.own = super::own_format(&lib, &self.what, LOGCAT_KEY);
+                }
+                // Its lines take Arrival Time, or not, by what the new layout carries.
+                self.arrival.new_generation();
+                false
+            }
             SourceEvent::Navigated { url } => {
                 let text = format!("{} · navigated to {url} {}", self.shown_label(), now());
                 self.breaks.insert(self.held(), text);
@@ -611,7 +627,12 @@ impl LiveFile {
                         }
                         if let Some(l) = self.lost.take() {
                             log::info!("live file {} on {}: reconnected after {} tries", self.name, self.device, l.tries);
-                            self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; it read on where it stopped", crate::os_words::shown_device_here(&self.device), l.at, now()));
+                            // A Logcat whose lines have no date cannot read on from the time of its last line.
+                            let went_on = match &self.what {
+                                Follow::Logcat(spec) if !log_core::adb::advanced::LogcatShape::of(&spec.advanced).date => "it reads from now on: lines in between may be missing",
+                                _ => "it read on where it stopped",
+                            };
+                            self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; {went_on}", crate::os_words::shown_device_here(&self.device), l.at, now()));
                         }
                     }
                     _ => {}
@@ -980,6 +1001,8 @@ impl LiveSpace {
     /// Takes what the sources sent. Returns whether anything shown changed.
     pub fn pump(&mut self) -> bool {
         let mut changed = false;
+        // A Logcat was edited: its own Log Format may have changed, so the files read again.
+        let mut reformat = false;
         let limits = self.limits;
         for f in &mut self.files {
             let mut taken = 0;
@@ -987,6 +1010,7 @@ impl LiveSpace {
             // leaves it to the pump, off the UI thread).
             if self.paused.is_none() {
                 while let Some(ev) = f.pending.pop_front() {
+                    reformat |= matches!(ev, SourceEvent::CommandChanged { .. });
                     let structural = f.apply(ev, &limits);
                     self.rebuild |= structural;
                     changed = true;
@@ -1008,6 +1032,7 @@ impl LiveSpace {
                     changed = true;
                     continue;
                 }
+                reformat |= matches!(ev, SourceEvent::CommandChanged { .. });
                 let structural = f.apply(ev, &limits);
                 self.rebuild |= structural;
                 changed = true;
@@ -1016,6 +1041,10 @@ impl LiveSpace {
                 self.rebuild = true;
                 changed = true;
             }
+        }
+        if reformat {
+            self.apply_format();
+            changed = true;
         }
         changed
     }
@@ -2039,5 +2068,67 @@ mod tests {
         let info = info_of(&s, None);
         assert!(device_states_of(&info).iter().all(|(_, st)| *st == SourceStatus::Live));
         assert!(lost_devices(&info).is_empty());
+    }
+
+    // ---- A Logcat with Advanced options (openspec logcat-advanced).
+
+    fn logcat_fake(spec: crate::device::LogcatSpec) -> (LiveFile, async_channel::Sender<SourceEvent>, async_channel::Receiver<SourceCommand>) {
+        let (tx, events) = async_channel::unbounded();
+        let (commands, rx) = async_channel::unbounded();
+        let f = LiveFile::new("logcat".into(), "pixel-7".into(), Follow::Logcat(spec), SourceHandle { events, commands }, IndexOptions::default(), 100);
+        (f, tx, rx)
+    }
+
+    fn lost_and_back(spec: crate::device::LogcatSpec) -> String {
+        let (f, tx, _rx) = logcat_fake(spec);
+        let mut s = LiveSpace::new("pixel-7".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
+        tx.try_send(SourceEvent::Status(SourceStatus::Reconnecting)).unwrap();
+        tx.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
+        s.pump();
+        s.files[0].breaks.values().next().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_logcat_with_no_dates_says_it_reads_from_now_on_after_a_lost_connection() {
+        use log_core::adb::advanced::{LogcatAdvanced, LogcatLayout, LogcatTime};
+        let with = |advanced| crate::device::LogcatSpec { advanced, ..Default::default() };
+        for advanced in [
+            LogcatAdvanced { layout: LogcatLayout::Brief, ..Default::default() },
+            LogcatAdvanced { layout: LogcatLayout::Raw, ..Default::default() },
+            LogcatAdvanced { time: LogcatTime::SinceBoot, ..Default::default() },
+        ] {
+            let text = lost_and_back(with(advanced));
+            assert!(text.starts_with("pixel-7 · connection lost") && text.ends_with("it reads from now on: lines in between may be missing"), "{text}");
+        }
+        // With dates it resumes by time, as before.
+        for advanced in [LogcatAdvanced::default(), LogcatAdvanced { layout: LogcatLayout::Time, time: LogcatTime::Us, ..Default::default() }] {
+            let text = lost_and_back(with(advanced));
+            assert!(text.ends_with("it read on where it stopped"), "{text}");
+        }
+    }
+
+    #[test]
+    fn editing_a_logcat_leaves_a_break_with_what_it_reads_now() {
+        use log_core::adb::advanced::LogcatAdvanced;
+        let (f, tx, _rx) = logcat_fake(crate::device::LogcatSpec::default());
+        let mut s = LiveSpace::new("pixel-7".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::Append { lines: vec!["I/tag( 1): before".into()], bytes: vec![], streams: None, arrival_ms: None }).unwrap();
+        s.pump();
+        // Edit… gave the Logcat its new options; the source then says the command changed.
+        s.files[0].what = Follow::Logcat(crate::device::LogcatSpec { advanced: LogcatAdvanced { device_filter: "OkHttp:D *:S".into(), ..Default::default() }, ..Default::default() });
+        tx.try_send(SourceEvent::CommandChanged { from: "pixel-7:logcat".into(), to: "pixel-7:logcat · advanced".into() }).unwrap();
+        assert!(s.pump());
+        let text = s.files[0].breaks.get(&1).cloned().unwrap_or_default();
+        assert!(text.ends_with("now reads main, system, crash · filtered on the device: OkHttp:D *:S"), "{text}");
+        // A Command that is not a Logcat has no such Break (its Break comes from its own Edit…).
+        let (f, tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::CommandChanged { from: "a".into(), to: "b".into() }).unwrap();
+        s.pump();
+        assert!(s.files[0].breaks.is_empty());
     }
 }
