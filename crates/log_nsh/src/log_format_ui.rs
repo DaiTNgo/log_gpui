@@ -1204,7 +1204,7 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                 .child(
                     label_input(
                         "Applies on its own to files named",
-                        field_box().font_family(MONO).label("File names").placeholder("app*.log, access*.log").value(move || g2().globs).on_change(move |t: &str| edit(w, &pg, |d| d.globs = t.to_string())).test_id("format-globs"),
+                        field_box().font_family(crate::kit::mono_family()).label("File names").placeholder("app*.log, access*.log").value(move || g2().globs).on_change(move |t: &str| edit(w, &pg, |d| d.globs = t.to_string())).test_id("format-globs"),
                     )
                     .flex_1(),
                 )
@@ -1229,7 +1229,7 @@ fn main(w: Ws, page: String, get: impl Fn() -> Draft + Clone + 'static) -> View 
                 .rounded(px(radius::MD))
                 .border_1()
                 .border_color(move || rgb(if compile_template(&g3().template).is_err() { pal::ERROR_EDGE.get() } else { pal::ACCENT_BORDER.get() }))
-                .font_family(MONO)
+                .font_family(crate::kit::mono_family())
                 .text_size(px(font::LG))
                 .label("Template")
                 .value(move || g4().template)
@@ -1485,7 +1485,7 @@ fn custom_token(w: Ws, page: String) -> View {
                 .border_1()
                 .border_color(rgb(pal::LINE.get()))
                 .bg(rgb(pal::BG.get()))
-                .font_family(MONO)
+                .font_family(crate::kit::mono_family())
                 .text_size(px(font::SM))
                 .placeholder(placeholder)
                 .value(move || c.with(|v| v.as_ref().map(get).unwrap_or_default()))
@@ -2105,7 +2105,7 @@ fn tel_input(label: &'static str, placeholder: &'static str, id: String, value: 
         .rounded(px(radius::MD))
         .border_1()
         .border_color(rgb(pal::LINE.get()))
-        .font_family(MONO)
+        .font_family(crate::kit::mono_family())
         .text_size(px(font::MONO))
         .label(label)
         .placeholder(placeholder)

@@ -63,7 +63,7 @@ pub fn app_field(value: Signal<String>, apps: Signal<Vec<String>>, id: &'static 
         .border_1()
         .border_color(rgb(pal::LINE.get()))
         .bg(rgb(pal::BG.get()))
-        .font_family(MONO)
+        .font_family(crate::kit::mono_family())
         .text_size(px(font::MD))
         .placeholder("Every app")
         .label("App")

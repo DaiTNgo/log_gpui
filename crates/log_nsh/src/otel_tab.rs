@@ -876,7 +876,7 @@ fn go_to_line(w: Ws, at: Src) {
 
 fn head(tab: Tab) -> View {
     let field = input()
-        .font_family(MONO)
+        .font_family(crate::kit::mono_family())
         .text_size(px(font::MONO))
         .placeholder("Filter — trace id, span name or service")
         .label("Filter the traces")
