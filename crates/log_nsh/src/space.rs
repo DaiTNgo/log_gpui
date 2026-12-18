@@ -8,7 +8,7 @@ use log_core::filter_index::{ViewIndex, ViewIndexRead};
 use log_core::log_format::{FormatChoice, LogFormat};
 use log_core::index::view_rows::ViewRows;
 use log_core::row_order::{RotationNumbering, RowOrder};
-use log_core::space_view::{ParsedFile, build_space_view_ordered, build_space_view_with_offsets, space_index};
+use log_core::space_view::{ParsedFile, build_space_view_listed, build_space_view_with_offsets, space_index};
 use log_core::text_metrics::text_cells;
 use log_core::view_data::{BoundRows, ViewData};
 use log_core::workspace::log_space::LogFile;
@@ -446,7 +446,7 @@ impl Space {
         labels: usize,
         progress: Option<Arc<std::sync::atomic::AtomicU64>>,
     ) -> io::Result<Self> {
-        Self::open_in_with_progress_ordered(lib, name, paths, names, kept, file_formats, buckets, labels, progress, RowOrder::Time, RotationNumbering::default())
+        Self::open_in_with_progress_ordered(lib, name, paths, names, kept, file_formats, buckets, labels, progress, RowOrder::Time, RotationNumbering::default(), &[])
     }
 
     /// As [`Space::open_in_with`], with the rows in Row Order `order` and the
@@ -466,11 +466,14 @@ impl Space {
         order: RowOrder,
         numbering: RotationNumbering,
     ) -> io::Result<Self> {
-        Self::open_in_with_progress_ordered(lib, name, paths, names, kept, file_formats, buckets, labels, None, order, numbering)
+        Self::open_in_with_progress_ordered(lib, name, paths, names, kept, file_formats, buckets, labels, None, order, numbering, &[])
     }
 
     /// As [`Space::open_in_with_progress`], with the rows in Row Order
-    /// `order` and the Rotation Chains numbered as `numbering` says.
+    /// `order` and the Rotation Chains numbered as `numbering` says. `listed` is
+    /// the order the user listed the files in (`SpaceEntry::file_order`, places
+    /// in `paths`; empty: as given), which File order, Auto and two lines of
+    /// the same time follow; the rows name the files by their place in `paths`.
     #[allow(clippy::too_many_arguments)]
     pub fn open_in_with_progress_ordered(
         lib: &[LogFormat],
@@ -484,6 +487,7 @@ impl Space {
         progress: Option<Arc<std::sync::atomic::AtomicU64>>,
         order: RowOrder,
         numbering: RotationNumbering,
+        listed: &[usize],
     ) -> io::Result<Self> {
         let own: Vec<Option<LogFormat>> = paths.iter().map(|p| crate::formats::format_for(lib, p)).collect();
         // What each file reads with shown alone: its Source File's Log Format, else its own.
@@ -522,7 +526,7 @@ impl Space {
         }
         // Received is a Live Log Space's: a Static one reads it as Time.
         let order = if order.allowed(false) { order } else { RowOrder::Time };
-        Ok(Self::of_ordered(name, files, reading, Some(alone_formats), order, numbering, buckets, labels))
+        Ok(Self::of_ordered(name, files, reading, Some(alone_formats), order, numbering, listed, buckets, labels))
     }
 
     /// A Log Space of files already read: merged by timestamp, then counted.
@@ -536,7 +540,7 @@ impl Space {
     /// alone, in the order of `files` (`alone_formats`; None: every file
     /// reads as the space does, so a file shown alone is not read again).
     fn of_with(name: String, files: Vec<SpaceFile>, reading: Reading, alone_formats: Option<Vec<Option<LogFormat>>>, buckets: usize, labels: usize) -> Self {
-        Self::of_ordered(name, files, reading, alone_formats, RowOrder::Time, RotationNumbering::default(), buckets, labels)
+        Self::of_ordered(name, files, reading, alone_formats, RowOrder::Time, RotationNumbering::default(), &[], buckets, labels)
     }
 
     /// [`Space::of_with`] with the rows in Row Order `order` (Clock Offset is
@@ -550,9 +554,11 @@ impl Space {
         alone_formats: Option<Vec<Option<LogFormat>>>,
         order: RowOrder,
         numbering: RotationNumbering,
+        listed: &[usize],
         buckets: usize,
         labels: usize,
     ) -> Self {
+        let places = files.len();
         let mut alone_formats = alone_formats.unwrap_or_else(|| files.iter().map(|_| reading.format.clone()).collect());
         alone_formats.resize(files.len(), reading.format.clone());
         mark_mismatches(&mut files, &reading);
@@ -572,7 +578,9 @@ impl Space {
         let offsets_us: Vec<i64> = if order.is_time() { ordered.iter().map(|sf| sf.offset_us).collect() } else { Vec::new() };
         let refs = logs.iter().zip(&ordered).map(|(l, sf)| (l, &sf.parsed)).collect::<Vec<_>>();
         // One file has one order: its lines.
-        let built = if order.is_time() || ordered.len() <= 1 { build_space_view_with_offsets(&refs, &offsets_us) } else { build_space_view_ordered(&refs, &offsets_us, order, numbering) };
+        // The user's listing holds for the files as given: a file left out (the same path twice) puts it out of use.
+        let listed = if ordered.len() == places { listed } else { &[] };
+        let built = if ordered.len() <= 1 { build_space_view_with_offsets(&refs, &offsets_us) } else { build_space_view_listed(&refs, &offsets_us, order, numbering, listed) };
         Self::assembled(name, logs, ordered, alone_ordered, built.view, built.index, reading, order, buckets, labels)
     }
 
@@ -888,7 +896,7 @@ impl Space {
         file.parsed = ParsedFile::from_indexed(indexed);
         let Some(reading_file) = file.parsed.indexed.clone() else { return self.alone(i) };
         let reading = Reading::of(format.clone(), self.reading.kept.clone());
-        let build = |file: &SpaceFile| Self::of_ordered(f.name.clone(), vec![file.again()], reading.clone(), Some(vec![format.clone()]), self.order, RotationNumbering::default(), self.buckets, self.labels);
+        let build = |file: &SpaceFile| Self::of_ordered(f.name.clone(), vec![file.again()], reading.clone(), Some(vec![format.clone()]), self.order, RotationNumbering::default(), &[], self.buckets, self.labels);
         let mut shown: Option<Arc<Space>> = None;
         let (mut had, mut last) = (0usize, std::time::Instant::now() - STEP_EVERY);
         let mut more = !from_cache;
@@ -979,7 +987,7 @@ impl Space {
     fn read_alone(&self, i: usize, f: &SpaceFile) -> Space {
         if !self.alone_is_read_again(i) {
             // Its lines as this space read them: with this space's Log Format.
-            return Self::of_ordered(f.name.clone(), vec![f.again()], self.reading.clone(), None, self.order, RotationNumbering::default(), self.buckets, self.labels);
+            return Self::of_ordered(f.name.clone(), vec![f.again()], self.reading.clone(), None, self.order, RotationNumbering::default(), &[], self.buckets, self.labels);
         }
         let format = self.alone_formats[i].clone();
         let reading = Reading::of(format.clone(), self.reading.kept.clone());
@@ -1012,7 +1020,7 @@ impl Space {
                 }
             };
         }
-        Self::of_ordered(f.name.clone(), vec![file], reading, Some(vec![format]), self.order, RotationNumbering::default(), self.buckets, self.labels)
+        Self::of_ordered(f.name.clone(), vec![file], reading, Some(vec![format]), self.order, RotationNumbering::default(), &[], self.buckets, self.labels)
     }
 
     pub fn len(&self) -> usize {
@@ -2329,5 +2337,23 @@ mod tests {
         let t = open(RowOrder::Time);
         assert_eq!(((0..5).map(|n| t.late(n)).collect::<Vec<_>>(), t.in_time_order()), (vec![None; 5], true));
         assert_eq!(t.row_order(), RowOrder::Time);
+    }
+
+    #[test]
+    fn the_files_listed_in_another_order_are_followed_by_file_order_and_keep_their_places() {
+        let d = Dir::new("listed_order");
+        let a = d.file("a.log", "2026-12-08 10:04:00.000 INFO api a1\n2026-12-08 10:05:00.000 INFO api a2\n");
+        let b = d.file("b.log", "2026-12-08 10:00:00.000 INFO gw b1\n2026-12-08 10:04:30.000 INFO gw b2\n");
+        let open = |order, listed: &[usize]| Space::open_in_with_progress_ordered(&[], "x".into(), &[a.clone(), b.clone()], &[], None, &BTreeMap::new(), 4, 2, None, order, RotationNumbering::default(), listed).unwrap();
+        // b listed first: its rows come first, and each row still names its file by its place (a is 0, b is 1).
+        let s = open(RowOrder::File, &[1, 0]);
+        assert_eq!(messages(&s), ["gw b1", "gw b2", "api a1", "api a2"].map(String::from).to_vec());
+        assert_eq!((s.row_key(0), s.row_key(2)), (Some((1, 0)), Some((0, 0))));
+        // As added: a first.
+        assert_eq!(messages(&open(RowOrder::File, &[])), ["api a1", "api a2", "gw b1", "gw b2"].map(String::from).to_vec());
+        // A listing that is not each place once is ignored.
+        assert_eq!(messages(&open(RowOrder::File, &[1, 1])), ["api a1", "api a2", "gw b1", "gw b2"].map(String::from).to_vec());
+        // By time the listing only breaks ties, so these rows do not move.
+        assert_eq!(messages(&open(RowOrder::Time, &[1, 0])), ["gw b1", "api a1", "gw b2", "api a2"].map(String::from).to_vec());
     }
 }

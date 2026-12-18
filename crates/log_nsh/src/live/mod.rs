@@ -493,6 +493,7 @@ fn follow_open(
             ls.source_formats = kept_files;
             ls.load_clock(kept_offsets, kept_raw);
             ls.load_order(kept_order);
+            ls.set_listed(kept_file_order(w, id));
             Arc::new(Mutex::new(ls))
         });
         let mut guard = lock(shared);
@@ -1703,6 +1704,12 @@ pub(crate) fn kept_row_order(w: Ws, id: u64) -> RowOrder {
     kept.filter(|o| o.allowed(true)).unwrap_or_else(crate::row_order::live_default)
 }
 
+/// The order the user listed the files of the Live Log Space `id` in
+/// (`SpaceEntry::file_order`); empty: as they are held.
+pub(crate) fn kept_file_order(w: Ws, id: u64) -> Vec<usize> {
+    w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.file_order.clone()).unwrap_or_default())
+}
+
 /// The Live Log Space `id` is ordered by `order` from now on: its rows are
 /// built again at once, from the order the lines came in or by time or file.
 /// The line at the top of the view and the selected line stay (`keep_place`
@@ -1746,7 +1753,13 @@ pub(crate) fn switch_row_order(w: Ws, id: u64, order: RowOrder) -> bool {
 
 /// Builds the Live Log Space `id` again now with what it holds (its files were put in another order).
 pub(crate) fn rebuild_now(w: Ws, id: u64) {
-    if with_space(id, |ls| ls.force_rebuild()).is_some() {
+    let listed = kept_file_order(w, id);
+    if with_space(id, |ls| {
+        ls.set_listed(listed);
+        ls.force_rebuild()
+    })
+    .is_some()
+    {
         tick_space(w, id, true);
     }
 }
