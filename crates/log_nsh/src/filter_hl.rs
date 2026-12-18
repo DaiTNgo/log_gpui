@@ -780,7 +780,7 @@ fn listen_to_templates(w: Ws) {
 
 /// `-15m` / `-30s` / `-2h` back from `newest` (seconds), as a number of
 /// seconds `parse_time_bound` reads; anything else as typed.
-fn resolve(typed: &str, newest: Option<f64>) -> String {
+pub(crate) fn resolve(typed: &str, newest: Option<f64>) -> String {
     match relative(typed) {
         Some(back) => newest.map_or(String::new(), |n| format!("{:.3}", n - back)),
         None => typed.trim().to_string(),

@@ -287,6 +287,10 @@ pub fn builtin() -> Vec<Command> {
             }
         }),
         win("workspace.close_all_tabs", "Close All Tabs", None, |w| w.close_all_tabs()),
+        // Compare: two Runs of a Log Space side by side. New… asks (the picker) unless it is given arguments.
+        Command { asks: true, args: crate::compare::cmds::NEW_ARGS, ..Command::view("compare.new", "Compare", "New…", crate::compare::cmds::new) },
+        Command::view("compare.next", "Compare", "Next Difference", crate::compare::cmds::next),
+        Command::view("compare.previous", "Compare", "Previous Difference", crate::compare::cmds::previous),
         // The Log Space of the View (or whose File View it is): no question, Undo instead.
         Command { log_only: true, ..Command::view("workspace.remove_log_space", "Workspace", "Remove Log Space", remove_log_space) },
         all("dock.log_spaces", "Dock", "Log Spaces", None, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),

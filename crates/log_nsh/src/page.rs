@@ -10,5 +10,6 @@ pub fn page_view(w: Ws, p: Page) -> View {
         Page::LogFormat(n) => crate::log_format_ui::format_page(w, n),
         Page::Device(n) => crate::devices::tab::center(w, n),
         Page::Command(n) => crate::commands::tab::page(w, n),
+        Page::Compare(id) => crate::compare::view::page(w, id),
     }
 }

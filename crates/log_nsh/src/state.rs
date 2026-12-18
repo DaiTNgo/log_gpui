@@ -10,7 +10,7 @@ use crate::filter_hl::{ColInfo, Latest, Paints, Passing};
 use crate::focus_pane::{FTab, Listed};
 use crate::kit::ic;
 use crate::picker::{self, Entry, Recent};
-use crate::saved::{SourceSpec, SpaceEntry, SpaceKind, TabRef, ViewState, schedule_save};
+use crate::saved::{CompareSpec, SourceSpec, SpaceEntry, SpaceKind, TabRef, ViewState, schedule_save};
 use crate::search::{Bad, Matches};
 use crate::space::{Space, numbered};
 use log_core::filter::FilterState;
@@ -83,6 +83,8 @@ pub struct Removed {
     pub collapsed: bool,
     pub bookmarks: Vec<crate::marks::Bookmark>,
     pub markers: Vec<crate::marks::RowMarks>,
+    /// The Compare tabs that used it (closed with it, back with Undo).
+    pub compares: Vec<CompareSpec>,
 }
 
 /// A short note in the status bar, with at most one button. `seq` tells one
@@ -330,6 +332,8 @@ pub enum Page {
     Device(String),
     /// A Terminal Command's editor, by its name.
     Command(String),
+    /// A Compare tab of two Runs, by its id (`compare`).
+    Compare(u64),
 }
 
 impl Page {
@@ -339,6 +343,8 @@ impl Page {
             Page::LogFormat(n) => format!("{n} · Log Format"),
             Page::Device(n) => n.clone(),
             Page::Command(n) => format!("/{n} · Command"),
+            // The name needs the window's signals: the tab bar asks `compare::label`.
+            Page::Compare(_) => "Compare".to_string(),
         }
     }
     pub fn test_id(&self) -> String {
@@ -347,6 +353,7 @@ impl Page {
             Page::LogFormat(n) => format!("page-format-{n}"),
             Page::Device(n) => format!("page-device-{n}"),
             Page::Command(n) => format!("page-command-{n}"),
+            Page::Compare(id) => format!("page-compare-{id}"),
         }
     }
 }
@@ -974,6 +981,8 @@ pub struct Ws {
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
     pub page: Signal<Option<Page>>,
+    /// The Compare tabs: their two sides, what they worked out, and the picker.
+    pub cmp: crate::compare::Compares,
     /// The Device whose tab shows (None: a Log Space or another page). A memo,
     /// so the status bar and right dock (one per Device) are not made again on
     /// every change of page, only when the Device changes.
@@ -1068,6 +1077,7 @@ impl Ws {
             hscroll: element_ref(),
             hscroll_w: signal(0.0),
             pages: signal(Vec::new()),
+            cmp: crate::compare::Compares::new(),
             page,
             shown_dev: computed(move || match page.get() {
                 Some(Page::Device(n)) => Some(n),
@@ -2303,7 +2313,9 @@ impl Ws {
             }
         }
         let name = entry.name.clone();
-        let removed = Removed { entry, index, tabs, shown, collapsed, bookmarks, markers };
+        // The Compare tabs that use it close with it.
+        let compares = crate::compare::close_using(self, id);
+        let removed = Removed { entry, index, tabs, shown, collapsed, bookmarks, markers, compares };
         self.did(format!("Removed the Log Space {name} — the files stay where they are"), Undo::RemoveSpace(Box::new(removed.clone())));
         crate::space_cleanup::removed(self, removed.entry);
     }
@@ -2337,6 +2349,7 @@ impl Ws {
         if r.collapsed {
             self.sb.collapsed.update(|c| c.push(id));
         }
+        crate::compare::reopen(self, r.compares);
         if let Some(part) = r.shown {
             self.open_entry(id, part);
         }
@@ -2448,7 +2461,11 @@ impl Ws {
             v.push(p.clone());
             self.pages.set(v);
         }
-        self.page.set(Some(p));
+        self.page.set(Some(p.clone()));
+        // A Compare tab put back from the last run reads its Log Spaces now.
+        if let Page::Compare(id) = p {
+            crate::compare::shown(self, id);
+        }
     }
 
     /// Closes the tab of `p`; if it showed, the Log Space shows again. A
@@ -2477,6 +2494,9 @@ impl Ws {
         // A Commands tab lets go of the Devices it connected to run its command.
         if let Page::Command(n) = p {
             crate::commands::run::closed(self, n);
+        }
+        if let Page::Compare(id) = p {
+            crate::compare::closed(self, *id);
         }
     }
 

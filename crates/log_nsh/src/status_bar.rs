@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 /// The status bar of the tab shown: Settings and a Log Format have only the dock
 /// icons and what the app says; the start page (no tab open) has them and says so, nothing more.
 pub fn status_bar(w: Ws) -> View {
-    let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_)))));
+    let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_) | Page::Compare(_)))));
     let start = computed(move || w.page.with(|p| p.is_none()) && w.tabs.with(|v| v.is_empty()));
     view().flex_none().child(dynamic(move || {
         if only_docks.get() {
