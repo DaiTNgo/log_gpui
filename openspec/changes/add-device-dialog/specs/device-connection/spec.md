@@ -63,6 +63,10 @@ Lỗi lưu của Device Settings trong tab Device SHALL hiện cùng một dòng
 - **WHEN** dialog Add Device mở với SSH được chọn
 - **THEN** cột bên trái thân form liệt kê Connection, Sign in, Route, Default Logs, Variables, Tags, Agents với Connection được đánh dấu; bấm "Sign in" cuộn thân form tới mục Sign in và đánh dấu nó; cuộn thân form tới cuối thì Agents được đánh dấu; đổi sang Browser thì cột chỉ còn Connection, Browser, Tags, Agents; Settings của một Device SSH có cùng cột ở bên trái form
 
+#### Scenario: Thêm Jump Server ngay trong Route
+- **WHEN** người dùng mở menu Route của một Device SSH và chọn "Add new Jump Server…"
+- **THEN** một panel "New Jump Server" (Host, Port 22, User, Name, Sign in, "Add and use", Cancel) hiện dưới Route và menu đóng; "Add and use" với Host trống nói "Enter an address" tại ô Host và không lưu gì; với Host và User hợp lệ, app lưu ngay một Device SSH (Name trống lấy host) rồi chọn nó làm Jump Server của form, panel đóng; Jump Server đó là một phần bản nháp của form, được giữ khi Add hoặc Save; Esc đóng panel trước khi đóng dialog
+
 #### Scenario: Cancel
 - **WHEN** người dùng đã gõ vài trường rồi bấm Cancel hoặc Esc
 - **THEN** dialog đóng, không có Device nào được lưu, và mở Add Device lại thì form trống

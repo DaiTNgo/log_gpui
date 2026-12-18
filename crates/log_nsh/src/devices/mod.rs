@@ -17,6 +17,7 @@ pub mod edit;
 pub mod files;
 pub mod files_view;
 mod form_index;
+mod jump_new;
 pub mod settings;
 mod ssh_fill;
 pub mod tab;
@@ -357,6 +358,8 @@ pub struct Devs {
     pub deleting: Signal<Option<String>>,
     /// The form whose Jump Server menu is open (a saved Device's name, or `settings::ADDING`).
     pub route_menu: Signal<Option<String>>,
+    /// The form whose "New Jump Server" panel is open (see `jump_new`).
+    pub jump_new: Signal<Option<String>>,
     /// The Add Device dialog: `Some` while it shows. Its draft is `drafts[settings::ADDING]`;
     /// nothing of it is in `list` or in the files until Add.
     pub adding: Signal<Option<Adding>>,
@@ -385,6 +388,7 @@ impl Devs {
             fview: signal(files_view::FilesView::load()),
             deleting: signal(None),
             route_menu: signal(None),
+            jump_new: signal(None),
             adding: signal(None),
             form_error: signal(None),
             just_added: signal(None),

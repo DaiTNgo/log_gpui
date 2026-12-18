@@ -216,7 +216,7 @@ A question the server asks while signing in (keyboard-interactive), such as a pa
 _Avoid_: 2FA dialog, OTP box.
 
 **Jump Server**:
-A Device that the app connects through to reach another Device that is not directly reachable.
+A Device that the app connects through to reach another Device that is not directly reachable. It is always a saved SSH Device, chosen under Route in the form of the Device that goes through it; the form's Route menu also offers "Add new Jump Server…", a small panel (host, port, user, name, how to sign in) that saves the new SSH Device at once and chooses it, so the user need not leave the form to Add it first. The new Device is an ordinary Device; the choice is a draft of the form like the rest, kept by its Save or Add.
 _Avoid_: Bastion, proxy, jump host.
 
 ### Live

@@ -115,12 +115,17 @@ pub(super) fn host_suggestions(w: Ws, name: &str) -> Option<View> {
 /// The Key file field with Browse… (the system's file dialog, starting at `~/.ssh`) and, when
 /// `~/.ssh` has keys with a `.pub`, a menu of them, on its row: the field keeps its height.
 pub(super) fn key_row(w: Ws, name: &str, key_field: View) -> View {
+    key_row_in(w, name, "set", key_field)
+}
+
+/// [`key_row`] with `prefix` for the ids of its buttons (`set-key-browse`), for a second key field on the page.
+pub(super) fn key_row_in(w: Ws, name: &str, prefix: &str, key_field: View) -> View {
     let a = name.to_string();
-    let mut row = view().flex_row().items_end().gap(px(sp::MD)).child(key_field).child(super::tab::button("Browse…", "set-key-browse", false, move || browse_key(w, &a)));
+    let mut row = view().flex_row().items_end().gap(px(sp::MD)).child(key_field).child(super::tab::button("Browse…", &format!("{prefix}-key-browse"), false, move || browse_key(w, &a)));
     let keys = ssh_config::config_identity_files();
     if !keys.is_empty() {
         let b = name.to_string();
-        row = row.child(super::tab::button("~/.ssh keys", "set-key-menu", false, move || key_menu(w, &b, keys.clone())));
+        row = row.child(super::tab::button("~/.ssh keys", &format!("{prefix}-key-menu"), false, move || key_menu(w, &b, keys.clone())));
     }
     row
 }
