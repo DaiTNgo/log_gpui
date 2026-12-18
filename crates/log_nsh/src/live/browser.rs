@@ -145,6 +145,7 @@ fn open(w: Ws, d: &Device, starts: Vec<Start>, into: Option<u64>, name: Option<S
             ls.source_formats = kept_files;
             ls.load_clock(kept_offsets, kept_raw);
             ls.load_order(kept_order);
+            ls.set_listed(super::kept_file_order(w, id));
             Arc::new(Mutex::new(ls))
         });
         let mut guard = lock(shared);

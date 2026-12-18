@@ -6,7 +6,7 @@
 //! made from text in memory, as the other build tests do.
 
 use log_core::row_order::{RotationNumbering, RowOrder};
-use log_core::space_view::{BuiltView, ParsedFile, build_space_view, build_space_view_ordered, build_space_view_with_offsets, file_rotation_chains};
+use log_core::space_view::{BuiltView, ParsedFile, build_space_view, build_space_view_listed, build_space_view_ordered, build_space_view_with_offsets, file_rotation_chains};
 use log_core::workspace::log_space::LogFile;
 use std::collections::HashMap;
 
@@ -199,4 +199,54 @@ fn a_single_file_and_no_file_are_built_in_every_order() {
     for order in [RowOrder::Time, RowOrder::File, RowOrder::Auto] {
         assert!(ordered(&none, &[], order, OLDER).is_empty(), "{order:?}");
     }
+}
+
+/// The rows of a build over `files` listed as `listed`.
+fn listed(files: &Files, order: RowOrder, listed: &[usize]) -> Vec<String> {
+    tags(files, &build_space_view_listed(&refs(files), &[], order, OLDER, listed))
+}
+
+#[test]
+fn a_listed_order_puts_the_files_one_after_another_in_file_order() {
+    // The files stay as given; the list says worker.log, then app.log.
+    let files: Files = vec![log("/logs/app.log", &[("01.000", "a1"), ("03.000", "a2")]), log("/logs/worker.log", &[("02.000", "w1")])];
+    assert_eq!(listed(&files, RowOrder::File, &[]), ["a1", "a2", "w1"]);
+    assert_eq!(listed(&files, RowOrder::File, &[0, 1]), ["a1", "a2", "w1"]);
+    assert_eq!(listed(&files, RowOrder::File, &[1, 0]), ["w1", "a1", "a2"]);
+    // A list that is not each place once is the order given.
+    assert_eq!(listed(&files, RowOrder::File, &[1, 1]), ["a1", "a2", "w1"]);
+    assert_eq!(listed(&files, RowOrder::File, &[1]), ["a1", "a2", "w1"]);
+}
+
+#[test]
+fn a_listed_order_decides_which_of_two_equal_times_comes_first() {
+    let files: Files = vec![log("/logs/app.log", &[("05.000", "a")]), log("/logs/worker.log", &[("05.000", "w")])];
+    assert_eq!(listed(&files, RowOrder::Time, &[]), ["a", "w"]);
+    assert_eq!(listed(&files, RowOrder::Time, &[1, 0]), ["w", "a"]);
+}
+
+#[test]
+fn a_listed_order_keeps_the_rows_on_their_own_files() {
+    // The rows name each file by its place in `files`, whatever the list.
+    let files: Files = vec![log("/logs/app.log", &[("01.000", "a1")]), log("/logs/worker.log", &[("02.000", "w1")])];
+    let built = build_space_view_listed(&refs(&files), &[], RowOrder::File, OLDER, &[1, 0]);
+    assert_eq!(tags(&files, &built), ["w1", "a1"]);
+    assert_eq!(built.no_timestamp_files.len(), 0);
+}
+
+#[test]
+fn a_listed_order_moves_a_chain_as_one_block_in_auto() {
+    // app.log.1 and app.log are one chain (older first); worker.log is a lane that starts later.
+    let files: Files = vec![
+        log("/logs/worker.log", &[("30.000", "w1")]),
+        log("/logs/app.log.1", &[("10.000", "o1")]),
+        log("/logs/app.log", &[("20.000", "n1")]),
+    ];
+    assert_eq!(listed(&files, RowOrder::Auto, &[]), ["o1", "n1", "w1"]);
+    // Listing the chain first or last changes nothing while the times tell the order.
+    assert_eq!(listed(&files, RowOrder::Auto, &[1, 2, 0]), ["o1", "n1", "w1"]);
+    // Without a timestamp in the way: the lanes go as listed when their times are equal.
+    let same: Files = vec![log("/logs/worker.log", &[("10.000", "w1")]), log("/logs/app.log.1", &[("10.000", "o1")]), log("/logs/app.log", &[("10.000", "n1")])];
+    assert_eq!(listed(&same, RowOrder::Auto, &[0, 1, 2]), ["w1", "o1", "n1"]);
+    assert_eq!(listed(&same, RowOrder::Auto, &[1, 2, 0]), ["o1", "n1", "w1"]);
 }
