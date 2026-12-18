@@ -6,7 +6,7 @@
 //! own and its chip; no Float); several columns at once (ADR-0034); quick
 //! click vs drag by a tab, a long press holding a group up (its name at the
 //! pointer, the edge bands), the preview while dragging (boxes sliding along the tab
-//! row, the "Split right" and "Join tabs" overlays, the dead zone), reorder,
+//! row, the "Split right" overlay, the join frame and its insertion line, the dead zone), reorder,
 //! join, split and Escape cancellation; an older layout file read as
 //! columns; the Inspector tab following the selection; the palette's Move and Reset commands; the
 //! layout kept after a restart with the same config folder, the Bottom View
@@ -500,14 +500,17 @@ fn the_bottom_view() {
     settle(&mut app, 100);
 
     // Bookmarks' tab on the Inspector column's tab row, after its box:
-    // "Join tabs" over that column with an insertion line; the drop puts
+    // the frame over that column with an insertion line, and no word and no
+    // edge band on top of it; the drop puts
     // Bookmarks there, the first column keeps the Focus Tab.
     let (bx, by) = middle(&app, "id:fp-bookmarks");
     let ib = app.screen().layout("id:bv-group-insp").unwrap().unwrap().bounds;
     let (tx, ty) = (ib.origin.x.0 + ib.size.width.0 + 30.0, ib.origin.y.0 + ib.size.height.0 / 2.0);
     app.drag_and_hold("id:fp-bookmarks", Point { x: Points(tx - bx), y: Points(ty - by) }, hold_drag()).unwrap();
     settle(&mut app, 150);
-    assert!(shows(&app, "id:bv-drop-zone") && has(&app, "Join tabs") && shows(&app, "id:bv-drop-line"), "join preview: {:?}", texts(&app));
+    assert!(shows(&app, "id:bv-drop-zone") && shows(&app, "id:bv-drop-line"), "join preview: {:?}", texts(&app));
+    assert!(!has(&app, "Join tabs") && !shows(&app, "id:bv-drop-label"), "a join has no label: {:?}", texts(&app));
+    assert!(!shows(&app, "id:bv-edge-0-left") && !shows(&app, "id:bv-edge-1-right"), "no edge band over a join");
     assert!(!shows(&app, "id:bv-col-1 >> id:fp-bookmarks"), "nothing moved before the drop");
     app.drop_held().unwrap();
     settle(&mut app, 200);
