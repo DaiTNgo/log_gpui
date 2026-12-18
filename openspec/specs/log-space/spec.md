@@ -279,11 +279,11 @@ Log Space một file SHALL có các mục của dòng Log Space cùng các mục
 - **THEN** các dòng đã nhận biến khỏi view, và file `/var/log/api/app.log` trên prod-2 không đổi
 
 ### Requirement: Màn mở đầu khi chưa có gì
-Khi Project chưa có Log Space nào, chưa có Device nào và không có tab nào mở, vùng giữa cửa sổ SHALL là một trang mở đầu, không có thanh tab hay status bar của log, và không có dock phải. Trang SHALL chỉ gồm:
-- tiêu đề "Open a log to begin" và một câu nói mỗi lần mở thành một Log Space bên trái;
-- một vùng thả nói rằng thả file hay thư mục vào đâu trong cửa sổ cũng được, với nút "Open Files…" (⌘O) và "Open Folder…", và ghi chú file được đọc tại chỗ, không bị đổi;
+Khi Project chưa có Log Space nào, chưa có Device nào và không có tab nào mở, vùng giữa cửa sổ SHALL là một trang mở đầu, không có thanh tab hay status bar của log, và không có dock phải. Trang SHALL theo kiểu trang chào của một editor: không có khung hay hộp, chỉ các mục, mỗi mục một tiêu đề chữ hoa kèm đường kẻ mảnh và các dòng phẳng (icon, tên, phím ở mép phải; hover tô nền). Trang SHALL chỉ gồm:
+- tiêu đề "Open a log to begin" kèm icon và một câu nói mỗi lần mở thành một Log Space bên trái;
+- mục "Open" với dòng "Open Files…" (⌘O) và "Open Folder…", dưới đó một dòng chữ nói rằng thả file hay thư mục vào đâu trong cửa sổ cũng được, và ghi chú file được đọc tại chỗ, không bị đổi;
 - mục "On a server" với Quick Connect… (⌘⇧O), "Import N hosts from ~/.ssh/config" khi tìm thấy host chưa lưu, và "Add Device…";
-- Command Palette (⌘⇧P) và Settings (⌘,).
+- mục "More" với Command Palette (⌘K) và Settings (⌘,).
 Trang SHALL NOT có Recent, mẹo hay tour. Dock Log Spaces SHALL ghi "No Log Spaces yet" kèm Open Files…. Khi có Log Space đầu tiên, trang SHALL được thay bằng tab của Log Space đó. Đóng tab cuối cùng khi đã có Log Space SHALL NOT quay về trang này, mà để trống vùng giữa.
 
 #### Scenario: Lần đầu mở app
