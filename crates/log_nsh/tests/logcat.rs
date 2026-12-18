@@ -5,6 +5,7 @@
 //! its Break and goes on; Edit… changes the app in place. Its own test
 //! binary: the config folder and the fake are per process.
 
+use log_core::adb::advanced::{LogcatAdvanced, LogcatLayout, LogcatTime};
 use log_core::adb::DeviceState;
 use log_nsh::device::{self, FakeRemote, Kind, LogcatSpec, Store};
 use nsh_core::element::Root;
@@ -29,6 +30,11 @@ fn has_part(app: &Headless, t: &str) -> bool {
 
 fn shows(app: &Headless, sel: &str) -> bool {
     app.screen().count(sel).unwrap_or(0) > 0
+}
+
+/// The "Runs: …" line of an Advanced part (empty while none is shown).
+fn runs(app: &Headless) -> String {
+    texts(app).into_iter().find(|t| t.starts_with("Runs: ")).unwrap_or_default()
 }
 
 fn menu(app: &Headless) -> Vec<String> {
@@ -92,7 +98,7 @@ fn follow_logcat_from_the_picker() {
     until(&mut app, "following", |a| has_part(a, "tile fetch failed") && has_part(a, "Start proc com.example.maps"));
     let saved = adb_devices();
     assert_eq!(saved.iter().map(|d| (d.name.as_str(), d.adb_serial.as_str())).collect::<Vec<_>>(), vec![("pixel-7", "R58N12")], "saved once, named after the model");
-    assert_eq!(fake.logcats(), vec![LogcatSpec { buffers: Vec::new(), packages: vec!["com.example.maps".into()] }], "the row's app is followed");
+    assert_eq!(fake.logcats(), vec![LogcatSpec { buffers: Vec::new(), packages: vec!["com.example.maps".into()], advanced: Default::default() }], "the row's app is followed");
     assert!(has_part(&app, "logcat · com.example.maps of pixel-7"), "the source is named after the app: {:?}", texts(&app));
     // Read with the logcat format: the tag is a cell of its own.
     assert!(has(&app, "MapsCore") && has(&app, "ActivityManager"), "{:?}", texts(&app));
@@ -142,10 +148,147 @@ fn follow_logcat_from_the_picker() {
     assert_eq!(fake.logcats().last().map(|s| s.packages.clone()), Some(vec!["com.example.mail".to_string()]));
     assert!(has_part(&app, "tile fetch failed"), "the lines read so far stay: {:?}", texts(&app));
 
+    // ---- A Logcat without Advanced options is as before (openspec logcat-advanced, 7.2):
+    // its old name and tooltip, no note in Sources, nothing more saved for it.
+    const NO_DATES: &str = "no dates on these lines: ordered by the time they arrived";
+    const ON_DEVICE: &str = "filtered on the device: lines left out there cannot be shown";
+    let spaces_json = || std::fs::read_to_string(root.join("cfg").join("spaces.json")).unwrap_or_default();
+    app.press("id:live-sources").unwrap();
+    until(&mut app, "the plain Logcat in Sources", |a| has(a, "pixel-7:logcat · com.example.mail"));
+    assert!(!has_part(&app, " · advanced") && !has(&app, NO_DATES) && !has(&app, ON_DEVICE), "{:?}", texts(&app));
+    if app.hover("label:/ — pixel-7:logcat · com.example.mail$/").is_ok() {
+        settle(&mut app, 300);
+        assert!(!has(&app, "Advanced") && !has_part(&app, "layout: ") && !has_part(&app, "filter on device"), "the tooltip is as before: {:?}", texts(&app));
+    }
+    app.press_key("escape").unwrap();
+    settle(&mut app, 100);
+    for _ in 0..100 {
+        if spaces_json().contains("\"Logcat\"") {
+            break;
+        }
+        settle(&mut app, 50);
+    }
+    assert!(spaces_json().contains("\"Logcat\"") && !spaces_json().contains("advanced"), "nothing is saved for default options: {}", spaces_json());
+
+    // ---- Edit…'s Advanced part: folded, then the "Runs:" line, what is refused, the greyed App field.
+    app.right_click("id:space-1").unwrap();
+    settle(&mut app, 100);
+    app.choose_menu_item("Edit…").unwrap();
+    until(&mut app, "Edit… with Advanced", |a| shows(a, "id:logcat-edit") && shows(a, "id:logcat-edit-adv-toggle"));
+    assert!(!shows(&app, "id:logcat-edit-adv-runs"), "Advanced is folded when the Logcat has no options: {:?}", texts(&app));
+    app.press("id:logcat-edit-adv-toggle").unwrap();
+    until(&mut app, "the Runs line", |a| shows(a, "id:logcat-edit-adv-runs"));
+    let plain_runs = runs(&app);
+    assert!(plain_runs.starts_with("Runs: logcat -v threadtime -v year -v zone") && plain_runs.contains("-b main,system,crash -T "), "{plain_runs}");
+    app.type_text("id:logcat-edit-adv-filter", "OkHttp:D *:S").unwrap();
+    until(&mut app, "the filter in Runs", |a| runs(a).ends_with("OkHttp:D '*:S'"));
+
+    // An option that cannot serve a followed read: said under its field, never in the command, Save does nothing.
+    const FILE: &str = "-f writes to a file on the device: nothing would come here";
+    const BUFFERS: &str = "-c changes or reports on the buffers and ends: use /logcat-clear or /logcat-stats";
+    let kept = fake.logcats().len();
+    app.type_text("id:logcat-edit-adv-extra", "-f /sdcard/x").unwrap();
+    until(&mut app, "-f refused", |a| has(a, FILE) && shows(a, "id:logcat-edit-adv-extra-refused"));
+    assert!(!runs(&app).contains("/sdcard") && !runs(&app).contains(" -f"), "{}", runs(&app));
+    app.press("id:logcat-edit-save").unwrap();
+    settle(&mut app, 300);
+    assert!(shows(&app, "id:logcat-edit") && fake.logcats().len() == kept, "Save stays off while an option is refused: {:?}", texts(&app));
+    app.clear("id:logcat-edit-adv-extra").unwrap();
+    until(&mut app, "-f gone", |a| !has(a, FILE) && !shows(a, "id:logcat-edit-adv-extra-refused"));
+    app.type_text("id:logcat-edit-adv-filter", " -c").unwrap();
+    until(&mut app, "-c refused in the filter", |a| has(a, BUFFERS) && shows(a, "id:logcat-edit-adv-filter-refused"));
+    app.press("id:logcat-edit-save").unwrap();
+    settle(&mut app, 300);
+    assert!(shows(&app, "id:logcat-edit") && fake.logcats().len() == kept, "{:?}", texts(&app));
+    app.clear("id:logcat-edit-adv-filter").unwrap();
+    app.type_text("id:logcat-edit-adv-filter", "OkHttp:D *:S").unwrap();
+    until(&mut app, "-c gone", |a| !has(a, BUFFERS));
+    // A pid that is no number.
+    app.type_text("id:logcat-edit-adv-pid", "abc").unwrap();
+    until(&mut app, "pid error", |a| shows(a, "id:logcat-edit-adv-pid-error") && has_part(a, "a process id is a number such as 1234"));
+    app.press("id:logcat-edit-save").unwrap();
+    settle(&mut app, 300);
+    assert!(shows(&app, "id:logcat-edit") && fake.logcats().len() == kept, "{:?}", texts(&app));
+    app.clear("id:logcat-edit-adv-pid").unwrap();
+    until(&mut app, "pid ok", |a| !shows(a, "id:logcat-edit-adv-pid-error"));
+
+    // Layout tag has no pid on its lines: the App field (com.example.mail) is greyed with its reason, never hidden.
+    const NO_PID: &str = "the app filter needs a pid on each line: layout tag has none";
+    assert!(!shows(&app, "id:logcat-edit-app-greyed") && !shows(&app, "id:logcat-edit-blocked"), "{:?}", texts(&app));
+    app.press("id:logcat-edit-adv-layout-tag").unwrap();
+    until(&mut app, "the App field greyed", |a| shows(a, "id:logcat-edit-app-greyed") && shows(a, "id:logcat-edit-blocked"));
+    assert!(shows(&app, "id:logcat-edit-app") && shows(&app, &format!("label:{NO_PID}")), "the field is greyed, not hidden, its tooltip says why: {:?}", texts(&app));
+    assert!(has(&app, NO_PID), "{:?}", texts(&app));
+    app.press("id:logcat-edit-save").unwrap();
+    settle(&mut app, 300);
+    assert!(shows(&app, "id:logcat-edit") && fake.logcats().len() == kept, "no Logcat of apps is saved with a layout that has no pid: {:?}", texts(&app));
+    // It comes back as soon as the lines have a pid again.
+    app.press("id:logcat-edit-adv-layout-threadtime").unwrap();
+    until(&mut app, "the App field back", |a| !shows(a, "id:logcat-edit-app-greyed") && !shows(a, "id:logcat-edit-blocked"));
+
+    // Brief, no app, filtered on the device: Save changes the Logcat in place.
+    app.clear("id:logcat-edit-app").unwrap();
+    app.press("id:logcat-edit-adv-layout-brief").unwrap();
+    until(&mut app, "brief in Runs", |a| runs(a).starts_with("Runs: logcat -v brief") && !runs(a).contains("-v year") && runs(a).ends_with("OkHttp:D '*:S'"));
+    app.press("id:logcat-edit-save").unwrap();
+    until(&mut app, "edited with Advanced", |a| !shows(a, "id:logcat-edit"));
+    let brief = LogcatAdvanced { layout: LogcatLayout::Brief, device_filter: "OkHttp:D *:S".into(), ..Default::default() };
+    assert_eq!(fake.logcats().last().cloned(), Some(LogcatSpec { buffers: Vec::new(), packages: Vec::new(), advanced: brief }));
+
+    // ---- Sources: "advanced" after the name, the options in the tooltip, the two notes.
+    app.press("id:live-sources").unwrap();
+    until(&mut app, "the advanced Logcat in Sources", |a| has(a, "pixel-7:logcat · advanced"));
+    until(&mut app, "its notes", |a| has(a, NO_DATES) && has(a, ON_DEVICE));
+    assert!(shows(&app, "label:/ — pixel-7:logcat · advanced$/"), "{:?}", texts(&app));
+    app.hover("label:/ — pixel-7:logcat · advanced$/").unwrap();
+    until(&mut app, "its options in the tooltip", |a| has_part(a, "layout: brief") && has_part(a, "filter on device: OkHttp:D *:S"));
+    app.press_key("escape").unwrap();
+    settle(&mut app, 100);
+    // Saved with the Logcat; the options are written only when they are set.
+    for _ in 0..100 {
+        if spaces_json().contains("OkHttp:D *:S") {
+            break;
+        }
+        settle(&mut app, 50);
+    }
+    assert!(spaces_json().contains("OkHttp:D *:S") && spaces_json().contains("brief"), "{}", spaces_json());
+
     // ---- The second Follow logcat reuses pixel-7.
     app.press_key("mod+o").unwrap();
     until(&mut app, "Android devices again", |a| shows(a, "id:pk-android-follow-R58N12"));
     app.press("id:pk-android-follow-R58N12").unwrap();
     settle(&mut app, 500);
     assert_eq!(adb_devices().len(), 1, "no second Device for the same phone");
+
+    // ---- Follow logcat from the picker row with Advanced options: a layout with no pid greys the row's App
+    // and Follow; with the options fixed, the Logcat is followed with them and Sources says what they mean.
+    app.press_key("mod+o").unwrap();
+    until(&mut app, "Android devices with Advanced", |a| shows(a, "id:pk-android-follow-R58N12") && shows(a, "id:pk-android-adv-R58N12-toggle"));
+    app.press("id:pk-android-adv-R58N12-toggle").unwrap();
+    until(&mut app, "the row's Runs line", |a| shows(a, "id:pk-android-adv-R58N12-runs"));
+    assert!(runs(&app).starts_with("Runs: logcat -v threadtime -v year -v zone"), "{}", runs(&app));
+    app.clear("id:pk-android-app-R58N12").unwrap();
+    app.type_text("id:pk-android-app-R58N12", "com.example.maps").unwrap();
+    app.press("id:pk-android-adv-R58N12-layout-tag").unwrap();
+    until(&mut app, "App and Follow greyed", |a| shows(a, "id:pk-android-app-R58N12-greyed") && shows(a, "id:pk-android-follow-R58N12-greyed"));
+    let before = fake.logcats().len();
+    app.press("id:pk-android-follow-R58N12").unwrap();
+    until(&mut app, "not followed", |a| has_part(a, "Not followed: the app filter needs a pid on each line: layout tag has none"));
+    assert_eq!(fake.logcats().len(), before, "nothing was followed");
+    // Time layout, µs, no app, a filter on the device.
+    app.press("id:pk-android-adv-R58N12-layout-time").unwrap();
+    app.press("id:pk-android-adv-R58N12-time-us").unwrap();
+    until(&mut app, "the app back", |a| !shows(a, "id:pk-android-app-R58N12-greyed") && !shows(a, "id:pk-android-follow-R58N12-greyed"));
+    app.clear("id:pk-android-app-R58N12").unwrap();
+    app.type_text("id:pk-android-adv-R58N12-filter", "OkHttp:D *:S").unwrap();
+    until(&mut app, "the row's command", |a| runs(a).starts_with("Runs: logcat -v time -v year -v zone -v usec") && runs(a).ends_with("OkHttp:D '*:S'"));
+    app.press("id:pk-android-follow-R58N12").unwrap();
+    let want = LogcatAdvanced { layout: LogcatLayout::Time, time: LogcatTime::Us, device_filter: "OkHttp:D *:S".into(), ..Default::default() };
+    until(&mut app, "followed with the options", |_| fake.logcats().iter().any(|s| s.advanced == want && s.packages.is_empty()));
+    settle(&mut app, 300);
+    app.press("id:live-sources").unwrap();
+    until(&mut app, "its row in Sources", |a| has(a, "pixel-7:logcat · advanced"));
+    until(&mut app, "its device filter note", |a| has(a, ON_DEVICE));
+    app.hover("label:/ — pixel-7:logcat · advanced$/").unwrap();
+    until(&mut app, "its options in the tooltip", |a| has_part(a, "time: µs") && has_part(a, "layout: time"));
 }

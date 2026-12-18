@@ -60,9 +60,14 @@ pub(crate) fn parse_timestamp(preset: &PresetFields, line: &str) -> Option<Times
 }
 
 /// `2026-12-17 08:36:07.701 +0700  1251  1918 I Tag: …` (`logcat -v
-/// threadtime -v year -v zone`): the first three tokens.
+/// threadtime -v year -v zone`): the first three tokens. The header of a
+/// `-v long` record (`[ 2026-12-17 08:36:07.701 +0700 …`) has them after its
+/// bracket. A line with no date (layouts brief, tag, process, thread, raw;
+/// `-v monotonic`) has no time to read: `None`.
 fn parse_logcat(line: &str) -> Option<Timestamp> {
     use chrono::{DateTime, Timelike};
+    let line = line.trim_start();
+    let line = line.strip_prefix('[').unwrap_or(line);
     let mut parts = line.split_whitespace();
     let (date, time, zone) = (parts.next()?, parts.next()?, parts.next()?);
     let text = format!("{date} {time} {zone}");
@@ -358,7 +363,7 @@ mod tests {
     }
 
     fn logcat_preset() -> PresetFields {
-        PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 100 }
+        PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 100, advanced: Default::default() }
     }
 
     #[test]
@@ -403,6 +408,37 @@ mod tests {
         let stored = parse_logcat("2026-12-18 00:01:06.205 +0700  5019  5019 I tag: x").unwrap();
         let raw = parse_logcat("2026-12-18 00:01:06.205 +0700 10145  5019  5019 I tag: x").unwrap();
         assert_eq!(stored, raw);
+    }
+
+    #[test]
+    fn logcat_time_in_every_layout_that_has_a_date() {
+        let threadtime = parse_logcat("2026-12-18 00:01:06.205 +0700  5019  5019 I tag: x").unwrap();
+        // `-v time`: the same three tokens, then the level and tag.
+        assert_eq!(parse_logcat("2026-12-18 00:01:06.205 +0700 I/tag( 5019): x").unwrap(), threadtime);
+        // `-v long`: after the bracket of the header.
+        assert_eq!(parse_logcat("[ 2026-12-18 00:01:06.205 +0700  5019: 5019 I/tag      ]").unwrap(), threadtime);
+        // `-v usec` and `-v nsec` write finer fractions of the same second.
+        let micro = parse_logcat("2026-12-18 00:01:06.205123 +0700 I/tag( 5019): x").unwrap();
+        assert_eq!(micro.nanos - threadtime.nanos, 123_000);
+        let nano = parse_logcat("2026-12-18 00:01:06.205123456 +0700 I/tag( 5019): x").unwrap();
+        assert_eq!(nano.nanos - threadtime.nanos, 123_456);
+    }
+
+    #[test]
+    fn logcat_lines_with_no_date_give_no_time() {
+        // brief, tag, process, thread, raw and `-v monotonic` (seconds since boot).
+        for line in [
+            "I/tag( 5019): x",
+            "I/tag     : x",
+            "I( 5019) x  (tag)",
+            "I( 5019: 5019) x",
+            "plain message",
+            "  1234.567  5019  5019 I tag: x",
+            "[  1234.567  5019: 5019 I/tag      ]",
+            "--------- beginning of main",
+        ] {
+            assert!(parse_logcat(line).is_none(), "{line}");
+        }
     }
 
     #[test]

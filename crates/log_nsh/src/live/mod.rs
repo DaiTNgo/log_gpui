@@ -21,6 +21,7 @@ pub mod browser;
 pub mod call;
 pub mod edit;
 pub mod held;
+pub mod logcat_advanced_ui;
 pub mod logcat_edit;
 pub mod new_lines;
 pub mod picker;
@@ -519,8 +520,8 @@ fn follow_open(
             match open(&f, start.as_deref()) {
                 Ok(handle) => {
                     let name = given.unwrap_or_else(|| crate::live_sources::suggest_name(&base, &on, &taken));
-                    let options = options_for(&lib, &base);
-                    let own = crate::formats::format_for(&lib, std::path::Path::new(&base));
+                    let own = own_format(&lib, &f, &base);
+                    let options = crate::formats::options_of(own.as_ref());
                     if keep {
                         followed.push(source_of(device, &f, start));
                     }
@@ -674,7 +675,7 @@ fn source_of(device: &str, f: &Follow, start: Option<String>) -> SourceSpec {
         Follow::Command(c) => SourceSpec::RemoteCommand { device: device.to_string(), command: c.clone() },
         Follow::Tab(url) => SourceSpec::BrowserTab { device: device.to_string(), url: url.clone(), last_url: url.clone() },
         Follow::UrlPattern(p) => SourceSpec::UrlPattern { device: device.to_string(), pattern: p.clone() },
-        Follow::Logcat(spec) => SourceSpec::Logcat { device: device.to_string(), buffers: spec.buffers.clone(), packages: spec.apps() },
+        Follow::Logcat(spec) => SourceSpec::Logcat { device: device.to_string(), buffers: spec.buffers.clone(), packages: spec.apps(), advanced: spec.advanced.clone() },
     }
 }
 
@@ -685,7 +686,7 @@ fn is_source_of(s: &SourceSpec, device: &str, f: &Follow) -> bool {
         (SourceSpec::RemoteCommand { device: d, command }, Follow::Command(c)) => d == device && command == c,
         (SourceSpec::BrowserTab { device: d, url, .. }, Follow::Tab(u)) => d == device && url == u,
         (SourceSpec::UrlPattern { device: d, pattern }, Follow::UrlPattern(p)) => d == device && pattern == p,
-        (SourceSpec::Logcat { device: d, buffers, packages }, Follow::Logcat(spec)) => d == device && *buffers == spec.buffers && *packages == spec.apps(),
+        (SourceSpec::Logcat { device: d, buffers, packages, advanced }, Follow::Logcat(spec)) => d == device && *buffers == spec.buffers && *packages == spec.apps() && *advanced == spec.advanced,
         _ => false,
     }
 }
@@ -729,7 +730,7 @@ pub fn reopen(w: Ws, id: u64) {
         let (device, what) = match s {
             SourceSpec::RemoteFile { device, path, starting_time } => (device, (Follow::File(path), starting_time)),
             SourceSpec::RemoteCommand { device, command } => (device, (Follow::Command(command), None)),
-            SourceSpec::Logcat { device, buffers, packages } => (device, (Follow::Logcat(crate::device::LogcatSpec { buffers, packages }), None)),
+            SourceSpec::Logcat { device, buffers, packages, advanced } => (device, (Follow::Logcat(crate::device::LogcatSpec { buffers, packages, advanced }), None)),
             SourceSpec::LiveGlob { device, dir, pattern, stopped, files } => {
                 globs.push((device, dir, pattern, stopped, files));
                 continue;
@@ -969,6 +970,22 @@ pub fn held_bytes(id: u64) -> u64 {
 /// `kubectl logs -f worker` -> `worker`: a Remote Command's name in its space.
 pub fn command_name(c: &str) -> String {
     c.split_whitespace().filter(|t| !t.starts_with('-')).last().unwrap_or(c).to_string()
+}
+
+/// The Log Format a followed `what` reads with by itself: the one its name
+/// (or `key`) picks, else None (Auto-detect). A Logcat with an Advanced line
+/// layout reads with that layout's built-in Log Format instead, so its columns
+/// are fixed from the first line, with no detection on a stream (a layout whose
+/// lines are messages only, `raw`, has none); unless a Log Format was chosen
+/// for Logcats, which then reads all of them.
+pub(crate) fn own_format(lib: &[log_core::log_format::LogFormat], what: &Follow, name: &str) -> Option<log_core::log_format::LogFormat> {
+    if let Follow::Logcat(spec) = what {
+        let layout = spec.advanced.layout;
+        if layout != log_core::adb::advanced::LogcatLayout::default() && crate::formats::chosen_for(std::path::Path::new(held::LOGCAT_KEY)).is_none() {
+            return layout.format_id().and_then(|id| lib.iter().find(|f| f.id == id).cloned());
+        }
+    }
+    crate::formats::format_for(lib, std::path::Path::new(name))
 }
 
 /// How a Live file is read: by the Log Format its name picks, else Auto-detect.
@@ -1792,12 +1809,13 @@ pub fn reading_format_id(id: u64) -> Option<Option<String>> {
 pub fn file_format_changed(w: Ws, key: &str) {
     let ids: Vec<u64> = SPACES.with(|s| s.borrow().keys().copied().collect());
     let lib = crate::formats::library();
-    let own = crate::formats::format_for(&lib, std::path::Path::new(key));
     for id in ids {
         let hit = with_space(id, |ls| {
             let mut hit = false;
             for f in ls.files.iter_mut().filter(|f| f.format_key() == key) {
-                f.set_own(own.clone());
+                // A Logcat with an Advanced layout has that layout's, unless one was chosen.
+                let own = own_format(&lib, &f.what, key);
+                f.set_own(own);
                 hit = true;
             }
             if hit {

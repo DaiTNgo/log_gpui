@@ -761,7 +761,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
                     Follow::Command(c) => c.clone(),
                     Follow::Tab(url) => url.clone(),
                     Follow::UrlPattern(p) => p.clone(),
-                    Follow::Logcat(spec) => log_core::remote::PresetFields::Logcat { buffers: spec.buffers_arg(), lines: 1000 }.first_command().unwrap_or_default(),
+                    Follow::Logcat(spec) => log_core::remote::PresetFields::Logcat { buffers: spec.buffers_arg(), lines: 1000, advanced: spec.advanced.clone() }.first_command().unwrap_or_default(),
                     Follow::File(_) => label.clone(),
                 };
                 let _ = set_clipboard_text(text_.clone());

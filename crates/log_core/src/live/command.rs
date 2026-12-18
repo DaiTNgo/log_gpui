@@ -15,6 +15,7 @@ use super::source::{
 };
 use super::splitter::LineSplitter;
 use super::supervisor::{Connector, Served, SshConnector, Supervised, supervise, wait_for_command};
+use crate::adb::advanced::LogcatShape;
 use crate::model::Stream;
 use crate::remote::{ConnectError, ExecEvent, ExecStream, PresetFields, RemoteHub, RemoteSession, ServerStore};
 use crate::workspace::log_space::RemoteTarget;
@@ -311,7 +312,7 @@ impl State {
         }
         if !self.queue.is_empty() {
             let batch: Vec<(Stream, String)> = self.queue.drain(..).collect();
-            send_lines(events, batch);
+            send_lines(events, batch, dateless_logcat(self.preset.as_ref()));
         }
     }
 
@@ -324,15 +325,50 @@ impl State {
             self.queue.extend(batch);
             self.trim_queue();
         } else {
-            send_lines(events, batch);
+            send_lines(events, batch, dateless_logcat(self.preset.as_ref()));
         }
+    }
+
+    /// The command of a Run that starts again after the connection was lost
+    /// or the command exited, when it cannot be resumed by time: as written,
+    /// except for a Logcat whose lines carry no date, which reads from now
+    /// on (`-T 1`: its newest line, and what follows) because the time of
+    /// its last line is not known to resume from.
+    fn from_now_command(&self) -> String {
+        match &self.preset {
+            Some(PresetFields::Logcat { buffers, advanced, .. }) if !LogcatShape::of(advanced).date => {
+                let now = PresetFields::Logcat { buffers: buffers.clone(), lines: 1, advanced: advanced.clone() };
+                now.first_command().unwrap_or_else(|| self.command.clone())
+            }
+            _ => self.command.clone(),
+        }
+    }
+
+    /// The command and time of the last line to resume a Run from, when the
+    /// command can be resumed by time: never a Logcat whose lines carry no
+    /// date (it has no time of its last line).
+    fn resumable(&self) -> Option<(String, u32)> {
+        if dateless_logcat(self.preset.as_ref()) {
+            return None;
+        }
+        self.resume.as_ref().filter(|_| !self.resume_disabled).and_then(|rp| rp.command().map(|command| (command, rp.last_seconds_of_day().unwrap_or(0))))
     }
 }
 
-fn send_lines(events: &Outbox, batch: Vec<(Stream, String)>) {
+/// A Logcat whose lines carry no date (layouts brief, tag, process, thread
+/// and raw, or time since boot): the app gives its lines the time it read
+/// them (Arrival Time, as for a Local Live File), since resuming by time is
+/// not possible for it either.
+fn dateless_logcat(preset: Option<&PresetFields>) -> bool {
+    matches!(preset, Some(PresetFields::Logcat { advanced, .. }) if !LogcatShape::of(advanced).date)
+}
+
+/// Lines to the app. A batch of a Logcat with no dates says when it was read.
+fn send_lines(events: &Outbox, batch: Vec<(Stream, String)>, arrival: bool) {
     let streams: StreamMask = batch.iter().map(|(s, _)| *s).collect();
     let lines: Vec<String> = batch.into_iter().map(|(_, l)| l).collect();
-    events.push(SourceEvent::Append { lines, bytes: Vec::new(), streams: Some(streams), arrival_ms: None });
+    let arrival_ms = arrival.then(crate::index::arrival::local_clock_ms);
+    events.push(SourceEvent::Append { lines, bytes: Vec::new(), streams: Some(streams), arrival_ms });
 }
 
 /// A Remote Command kept connected by the supervisor.
@@ -619,14 +655,20 @@ impl Runner {
             }
             RunStart { command: written.clone(), resumed: false, deferred_break: None }
         };
+        // Run again after a lost connection or an exit, with nothing to resume from.
+        let from_now = st.from_now_command();
+        let as_from_now = |break_kind: Option<BreakKind>| {
+            if let Some(kind) = break_kind {
+                events.push(SourceEvent::Break { kind });
+            }
+            RunStart { command: from_now.clone(), resumed: false, deferred_break: None }
+        };
         match plan {
             Plan::First | Plan::Replaced => as_written(None),
             Plan::Manual => as_written(Some(BreakKind::Restarted(RestartKind::Manual))),
             Plan::ResumeFailed => as_written(Some(BreakKind::Restarted(RestartKind::ResumeFailed))),
             Plan::Reopened => {
-                let resumable = st.resume.as_ref().filter(|_| !st.resume_disabled).and_then(|rp| {
-                    rp.command().map(|command| (command, rp.last_seconds_of_day().unwrap_or(0)))
-                });
+                let resumable = st.resumable();
                 match resumable {
                     Some((command, seconds)) => {
                         if let Some(rp) = st.resume.as_mut() {
@@ -642,9 +684,7 @@ impl Runner {
                 }
             }
             Plan::OnExit | Plan::AfterDisconnect => {
-                let resumable = st.resume.as_ref().filter(|_| !st.resume_disabled).and_then(|rp| {
-                    rp.command().map(|command| (command, rp.last_seconds_of_day().unwrap_or(0)))
-                });
+                let resumable = st.resumable();
                 match resumable {
                     Some((command, seconds)) => {
                         if let Some(rp) = st.resume.as_mut() {
@@ -659,7 +699,7 @@ impl Runner {
                     }
                     None => {
                         self.reset_resume(st);
-                        as_written(Some(BreakKind::Restarted(if plan == Plan::OnExit {
+                        as_from_now(Some(BreakKind::Restarted(if plan == Plan::OnExit {
                             RestartKind::OnExit
                         } else {
                             RestartKind::AfterDisconnect
@@ -832,4 +872,79 @@ struct Proof {
     deferred_break: Option<BreakKind>,
     held: Vec<(Stream, String)>,
     deadline: tokio::time::Instant,
+}
+
+/// A Logcat whose lines have no date (openspec `logcat-advanced`): Arrival
+/// Time, and a restart from now instead of a resume by time.
+#[cfg(test)]
+mod dateless_logcat_tests {
+    use super::*;
+    use crate::adb::advanced::{LogcatAdvanced, LogcatLayout, LogcatTime};
+
+    fn logcat(advanced: LogcatAdvanced) -> PresetFields {
+        PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 500, advanced }
+    }
+
+    fn state(preset: Option<PresetFields>) -> State {
+        let command = preset.as_ref().and_then(PresetFields::first_command).unwrap_or_default();
+        State {
+            server_id: "pixel-7".into(),
+            command,
+            resume: preset.clone().map(ResumePoint::new),
+            preset,
+            packages: Vec::new(),
+            listed: false,
+            name: "pixel-7:logcat".into(),
+            replacement: None,
+            next: Plan::First,
+            window: 1000,
+            paused: false,
+            restart_on_exit: true,
+            queue: VecDeque::new(),
+            dropped: 0,
+            splitters: [LineSplitter::new(), LineSplitter::new()],
+            resume_disabled: false,
+            started: false,
+        }
+    }
+
+    #[test]
+    fn only_a_logcat_with_no_date_on_its_lines_is_dateless() {
+        let with = |layout, time| logcat(LogcatAdvanced { layout, time, ..Default::default() });
+        assert!(!dateless_logcat(None));
+        assert!(!dateless_logcat(Some(&PresetFields::Journal { unit: String::new(), lines: 1 })));
+        assert!(!dateless_logcat(Some(&logcat(LogcatAdvanced::default()))));
+        assert!(!dateless_logcat(Some(&with(LogcatLayout::Time, LogcatTime::Us))));
+        assert!(!dateless_logcat(Some(&with(LogcatLayout::Long, LogcatTime::Ns))));
+        for layout in [LogcatLayout::Brief, LogcatLayout::Tag, LogcatLayout::Process, LogcatLayout::Thread, LogcatLayout::Raw] {
+            assert!(dateless_logcat(Some(&with(layout, LogcatTime::Ms))), "{layout:?}");
+        }
+        assert!(dateless_logcat(Some(&with(LogcatLayout::Threadtime, LogcatTime::SinceBoot))));
+    }
+
+    #[test]
+    fn a_dateless_logcat_restarts_from_its_newest_line_and_a_dated_one_as_written() {
+        let brief = state(Some(logcat(LogcatAdvanced { layout: LogcatLayout::Brief, ..Default::default() })));
+        let command = brief.from_now_command();
+        assert!(command.contains("-v brief") && command.ends_with(" -T 1"), "{command}");
+        assert_ne!(command, brief.command);
+        let plain = state(Some(logcat(LogcatAdvanced::default())));
+        assert_eq!(plain.from_now_command(), plain.command);
+        assert!(plain.command.ends_with(" -T 500"), "{}", plain.command);
+        // Not a Logcat at all: the command as it was written.
+        let typed = state(None);
+        assert_eq!(typed.from_now_command(), typed.command);
+    }
+
+    #[test]
+    fn a_dateless_logcat_never_resumes_by_time() {
+        let line = "2026-12-18 00:01:06.205 +0700  5019  5019 I tag: x";
+        let mut dated = state(Some(logcat(LogcatAdvanced::default())));
+        dated.resume.as_mut().unwrap().record(Stream::Stdout, line);
+        assert!(dated.resumable().is_some());
+        // Even a line that reads as a time does not give a dateless Logcat a resume point.
+        let mut brief = state(Some(logcat(LogcatAdvanced { layout: LogcatLayout::Brief, ..Default::default() })));
+        brief.resume.as_mut().unwrap().record(Stream::Stdout, line);
+        assert!(brief.resumable().is_none());
+    }
 }

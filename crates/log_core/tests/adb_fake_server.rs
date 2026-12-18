@@ -483,7 +483,7 @@ const PACKAGES: &str = "package:com.example.maps uid:10123\n\
                         package:android uid:1000\n";
 
 fn logcat_source(server: AdbServer, packages: &[&str]) -> SourceHandle {
-    let preset = PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 1000 };
+    let preset = PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 1000, advanced: Default::default() };
     AdbCommandSource {
         rt: tokio::runtime::Handle::current(),
         server,
@@ -751,4 +751,206 @@ async fn a_login_shell_without_v2_is_plain_and_of_a_fixed_size() {
     writer.close_stdin().await.unwrap();
     writer.write_stdin(b"x").await.unwrap();
     assert_eq!(reader.next().await, Some(ExecEvent::Stdout(b"y\n".to_vec())));
+}
+
+// ---------------------------------------------------------------------------
+// Advanced options of a Logcat (openspec `logcat-advanced`, 7.1): the command
+// the phone gets, the columns of its lines, Arrival Time and the restart of a
+// Logcat whose lines have no date, and options that never reach the phone.
+// ---------------------------------------------------------------------------
+
+use log_core::adb::advanced::{LogcatAdvanced, LogcatLayout};
+use log_core::log_format::{compile_template, logcat_template_for_id};
+use log_core::remote::check_advanced;
+
+/// A Logcat with the Advanced options `advanced` on `emulator-5554`, no app.
+fn logcat_source_with(server: AdbServer, advanced: LogcatAdvanced) -> SourceHandle {
+    let preset = PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 500, advanced };
+    AdbCommandSource {
+        rt: tokio::runtime::Handle::current(),
+        server,
+        place: AdbPlace {
+            name: "emu".into(),
+            target: Target { serial: "emulator-5554".into(), host: String::new(), port: 5555 },
+            program: None,
+        },
+        device_id: "d1".into(),
+        command: preset.first_command().unwrap(),
+        preset: Some(preset),
+        restart_on_exit: true,
+        name: "emu:logcat".into(),
+        window: 1000,
+        previous: Vec::new(),
+        packages: Vec::new(),
+    }
+    .spawn()
+}
+
+/// The Arrival Time of each batch of lines (`None`: the lines carry their own time).
+fn arrivals(events: &[SourceEvent]) -> Vec<Option<i64>> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            SourceEvent::Append { arrival_ms, .. } => Some(*arrival_ms),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The first `logcat` command the phone was asked to run, as the service it was asked as.
+fn first_logcat(asked: &std::sync::Mutex<Vec<String>>) -> String {
+    let asked = asked.lock().unwrap().clone();
+    asked.iter().find(|c| c.starts_with("shell,v2,raw:logcat")).cloned().unwrap_or_else(|| panic!("no logcat asked: {asked:?}"))
+}
+
+/// What the built-in format `id` reads of `line`, field by field.
+fn read_with(id: &str, line: &str) -> std::collections::HashMap<String, String> {
+    let f = compile_template(logcat_template_for_id(id).unwrap()).unwrap();
+    f.read(line).unwrap_or_else(|| panic!("{id} does not read {line:?}")).into_iter().map(|(k, r)| (k, line[r].to_string())).collect()
+}
+
+#[tokio::test]
+async fn a_time_logcat_with_a_filter_on_the_device_sends_its_command_and_is_read_by_its_columns() {
+    let advanced = LogcatAdvanced { layout: LogcatLayout::Time, device_filter: "OkHttp:D *:S".into(), ..Default::default() };
+    // What the preset writes; the phone gets it without `-v uid` when no app is set.
+    let preset = PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 500, advanced: advanced.clone() };
+    assert_eq!(
+        preset.first_command().unwrap(),
+        "logcat -v time -v year -v zone -v uid -b main,system,crash -T 500 OkHttp:D '*:S'"
+    );
+    let stream = vec![
+        "2026-12-18 10:07:01.123 +0700 D/OkHttp  ( 4127): --> GET /v1/shop".to_string(),
+        "2026-12-18 10:07:02.456 +0700 W/OkHttp  ( 4127): <-- 503 Service Unavailable".to_string(),
+    ];
+    let (server, asked) = fake_phone(phone(PACKAGES, "  PID   UID NAME\n", stream.clone())).await;
+    let handle = logcat_source_with(server, advanced);
+    let events = logcat_events(&handle, 2).await;
+
+    // The exact command: layout, year and zone, buffers, newest 500, filter words (`*:S` quoted).
+    assert_eq!(first_logcat(&asked), "shell,v2,raw:logcat -v time -v year -v zone -b main,system,crash -T 500 OkHttp:D '*:S'");
+    // The lines come as the device wrote them, and carry their own time: no Arrival Time.
+    assert_eq!(appended(&events), stream, "{events:?}");
+    assert!(arrivals(&events).iter().all(Option::is_none), "{events:?}");
+    // Read with the layout's format: the columns of `-v time`.
+    let first = read_with("builtin-logcat-time", &stream[0]);
+    assert_eq!(first["timestamp"], "2026-12-18 10:07:01.123 +0700");
+    assert_eq!((first["level"].as_str(), first["module"].as_str(), first["pid"].as_str()), ("D", "OkHttp", "4127"));
+    assert_eq!(first["message"], "--> GET /v1/shop");
+    assert!(!first.contains_key("tid"), "a `time` line has no tid column: {first:?}");
+    let second = read_with("builtin-logcat-time", &stream[1]);
+    assert_eq!((second["level"].as_str(), second["message"].as_str()), ("W", "<-- 503 Service Unavailable"));
+}
+
+#[tokio::test]
+async fn a_brief_logcat_gets_arrival_time_on_its_lines() {
+    let advanced = LogcatAdvanced { layout: LogcatLayout::Brief, ..Default::default() };
+    let stream = vec!["D/OkHttp  ( 4127): --> GET /v1/shop".to_string(), "I/Maps    ( 4127): Camera moved".to_string()];
+    let (server, asked) = fake_phone(phone(PACKAGES, "  PID   UID NAME\n", stream.clone())).await;
+    let handle = logcat_source_with(server, advanced);
+    let before = log_core::index::arrival::local_clock_ms();
+    let events = logcat_events(&handle, 2).await;
+    let after = log_core::index::arrival::local_clock_ms();
+
+    assert_eq!(first_logcat(&asked), "shell,v2,raw:logcat -v brief -b main,system,crash -T 500");
+    // The text stays as logcat wrote it; every batch says when it was read.
+    assert_eq!(appended(&events), stream, "{events:?}");
+    let times = arrivals(&events);
+    assert!(!times.is_empty() && times.iter().all(Option::is_some), "{events:?}");
+    for t in times.into_iter().flatten() {
+        assert!((before - 1000..=after + 1000).contains(&t), "{t} not between {before} and {after}");
+    }
+    // The columns of `-v brief`: no timestamp.
+    let f = read_with("builtin-logcat-brief", &stream[0]);
+    assert!(!f.contains_key("timestamp"), "{f:?}");
+    assert_eq!((f["level"].as_str(), f["module"].as_str(), f["pid"].as_str(), f["message"].as_str()), ("D", "OkHttp", "4127", "--> GET /v1/shop"));
+}
+
+#[tokio::test]
+async fn a_brief_logcat_that_loses_its_device_restarts_from_now_with_a_break() {
+    // First Run: one line, then the socket closes with no exit packet while
+    // track-devices shows the device gone. The second Run must be `-T 1`: a
+    // brief line has no date to resume by, and the fake only knows that command.
+    let mut first = b"OKAY".to_vec();
+    first.extend(packet(1, b"D/OkHttp  ( 4127): one\n"));
+    let mut second = b"OKAY".to_vec();
+    second.extend(packet(1, b"I/OkHttp  ( 4127): two\n"));
+    let server = fake(vec![
+        version(),
+        vec![
+            (Expect::Service("host:track-devices-l"), okay_block(EMU)),
+            (Expect::Wait(300), block("")),
+            (Expect::Wait(10_000), Vec::new()),
+        ],
+        features(),
+        vec![
+            (Expect::Service("host:transport:emulator-5554"), b"OKAY".to_vec()),
+            (Expect::Service("shell,v2,raw:logcat -v brief -b main,system,crash -T 500"), first),
+            (Expect::Wait(300), Vec::new()),
+        ],
+        version(),
+        vec![(Expect::Service("host:track-devices-l"), okay_block(EMU)), (Expect::Wait(10_000), Vec::new())],
+        features(),
+        vec![
+            (Expect::Service("host:transport:emulator-5554"), b"OKAY".to_vec()),
+            (Expect::Service("shell,v2,raw:logcat -v brief -b main,system,crash -T 1"), second),
+            (Expect::Wait(10_000), Vec::new()),
+        ],
+    ])
+    .await;
+    let handle = logcat_source_with(server, LogcatAdvanced { layout: LogcatLayout::Brief, ..Default::default() });
+    let events = logcat_events(&handle, 2).await;
+
+    // Both Runs read: the second only with `-T 1`, or the fake would have refused it.
+    assert_eq!(appended(&events), vec!["D/OkHttp  ( 4127): one".to_string(), "I/OkHttp  ( 4127): two".to_string()], "{events:?}");
+    let disconnected = events.iter().position(|e| matches!(e, SourceEvent::Break { kind: BreakKind::Disconnected }));
+    let restarted = events
+        .iter()
+        .position(|e| matches!(e, SourceEvent::Break { kind: BreakKind::Restarted(RestartKind::AfterDisconnect) }));
+    assert!(disconnected.is_some() && restarted > disconnected, "{events:?}");
+    // Never resumed by time: there is no time to resume from.
+    assert!(!events.iter().any(|e| matches!(e, SourceEvent::Break { kind: BreakKind::Resumed(_) })), "{events:?}");
+    // The lines of both Runs have Arrival Time.
+    let times = arrivals(&events);
+    assert!(times.len() >= 2 && times.iter().all(Option::is_some), "{events:?}");
+}
+
+#[tokio::test]
+async fn a_refused_option_never_reaches_the_server() {
+    let plain = "logcat -v threadtime -v year -v zone -b main,system,crash -T 500";
+    for (what, advanced, reaches, reason) in [
+        (
+            "-f in Extra arguments",
+            LogcatAdvanced { extra: "-f /sdcard/x".into(), device_filter: "OkHttp:D".into(), ..Default::default() },
+            format!("{plain} OkHttp:D"),
+            "-f writes to a file on the device: nothing would come here",
+        ),
+        (
+            "-c in Filter on device",
+            LogcatAdvanced { device_filter: "OkHttp:D -c".into(), ..Default::default() },
+            format!("{plain} OkHttp:D"),
+            "-c changes or reports on the buffers and ends: use /logcat-clear or /logcat-stats",
+        ),
+        (
+            "-d in Extra arguments",
+            LogcatAdvanced { extra: "-d".into(), ..Default::default() },
+            plain.to_string(),
+            "-d reads once and ends: use Open last boot's log, or a Logcat reads the newest lines itself",
+        ),
+    ] {
+        // The check says it, with the words of the field.
+        let refused = check_advanced(&advanced);
+        assert_eq!(refused.iter().map(|r| r.to_string()).collect::<Vec<_>>(), vec![reason.to_string()], "{what}");
+        // The command built from it leaves it out whatever the caller did.
+        let preset = PresetFields::Logcat { buffers: "main,system,crash".into(), lines: 500, advanced: advanced.clone() };
+        let command = preset.first_command().unwrap();
+        for word in ["-f", "/sdcard/x", "-c", "-d"] {
+            assert!(!command.split(' ').any(|w| w == word), "{what}: {word} is in {command}");
+        }
+        // And the phone is never asked for it.
+        let (server, asked) = fake_phone(phone(PACKAGES, "  PID   UID NAME\n", vec!["I/OkHttp  ( 1): ok".to_string()])).await;
+        let handle = logcat_source_with(server, advanced);
+        let events = logcat_events(&handle, 1).await;
+        assert_eq!(first_logcat(&asked), format!("shell,v2,raw:{reaches}"), "{what}: {events:?}");
+        assert!(asked.lock().unwrap().iter().all(|c| !c.contains("/sdcard")), "{what}");
+    }
 }

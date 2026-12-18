@@ -179,7 +179,20 @@ fn read_fast(t: &str) -> Option<f64> {
 /// nothing for those layouts as usually written.
 pub fn read_timestamp(text: &str) -> Option<f64> {
     let t = text.trim();
-    read_fast(t).or_else(|| read_timestamp_chrono(t))
+    read_fast(t).or_else(|| read_epoch(t)).or_else(|| read_timestamp_chrono(t))
+}
+
+/// Seconds since 1970 written with a fraction, as `logcat -v epoch` writes
+/// them (`1766000167.701`): 9 or 10 digits, a dot, 1 to 9 digits. Without
+/// a fraction a number is a count, not a time. It is taken as it stands (UTC),
+/// not as a clock reading like the dated layouts.
+fn read_epoch(t: &str) -> Option<f64> {
+    let (secs, frac) = t.split_once('.')?;
+    let digits = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
+    if !(9..=10).contains(&secs.len()) || !(1..=9).contains(&frac.len()) || !digits(secs) || !digits(frac) {
+        return None;
+    }
+    t.parse::<f64>().ok()
 }
 
 static RE_TZ_SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:Z|[+-]\d{2}:?\d{2})$").unwrap());
@@ -259,6 +272,12 @@ mod tests {
             assert!(read_fast(t).is_some(), "{t:?} is read fast");
         }
         assert_eq!(read_logcat("09-05  12:34:56.5"), read_timestamp_chrono("09-05  12:34:56.5"));
+        // `logcat -v epoch`: seconds since 1970 with a fraction; a bare count or a short number is no time.
+        assert_eq!(read_timestamp("1766000167.701"), Some(1766000167.701));
+        assert_eq!(read_timestamp(" 1766000167.701234567 "), Some(1766000167.701234567));
+        for not in ["1766000167", "91234.701", "17660001670.701", "1766000167.", "1766000167.7012345678", "1766000167.7a", "a766000167.701"] {
+            assert_eq!(read_timestamp(not), None, "{not}");
+        }
         assert_eq!(read_syslog("Sep 15 01:02:03"), read_timestamp_chrono("Sep 15 01:02:03"));
     }
 }
