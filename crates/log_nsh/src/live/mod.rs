@@ -251,11 +251,6 @@ pub fn follows_on(w: Ws, id: u64, device: &str) -> bool {
 /// Connecting), else Live. A file that waits for its file, ran out or is Gone
 /// says nothing of the connection. One Device dropping does not touch another's
 /// state: each Device has its own connection (the hub shares one per Device).
-pub fn device_states(w: Ws, id: u64) -> Vec<(String, log_core::live::SourceStatus)> {
-    w.live.info.with(|m| m.get(&id).map(device_states_of).unwrap_or_default())
-}
-
-/// [`device_states`] of what a Live Log Space shows.
 pub fn device_states_of(info: &Info) -> Vec<(String, log_core::live::SourceStatus)> {
     use log_core::live::SourceStatus as S;
     // How much a state needs attention: the worst one stands for its Device.
@@ -309,15 +304,6 @@ pub fn followed_files_on(w: Ws, id: u64, device: &str) -> Vec<String> {
     w.live.info.with_untracked(|m| {
         m.get(&id)
             .map(|i| i.files.iter().filter(|f| f.device == device).filter_map(|f| if let Follow::File(p) = &f.what { Some(p.clone()) } else { None }).collect())
-            .unwrap_or_default()
-    })
-}
-
-/// The paths a Live Log Space follows (not its commands).
-pub fn followed_files(w: Ws, id: u64) -> Vec<String> {
-    w.live.info.with_untracked(|m| {
-        m.get(&id)
-            .map(|i| i.files.iter().filter_map(|f| if let Follow::File(p) = &f.what { Some(p.clone()) } else { None }).collect())
             .unwrap_or_default()
     })
 }
@@ -1078,7 +1064,7 @@ fn tick_space(w: Ws, id: u64, first: bool) {
     let Some(ls) = shared(id) else { return };
     if first {
         let (prepared, waits) = {
-            let mut g = lock(&ls);
+            let g = lock(&ls);
             (g.prepare(RULER_BUCKETS, CONTENTS_LABELS), g.needs_ui())
         };
         take_in(w, id, &ls, true, prepared, waits);

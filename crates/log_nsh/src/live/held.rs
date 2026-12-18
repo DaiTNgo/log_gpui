@@ -1432,6 +1432,7 @@ impl LiveSpace {
     }
 
     /// The same space with Row Order `order` (see [`Self::load_order`]).
+    #[cfg(test)]
     #[must_use]
     pub fn with_order(mut self, order: RowOrder) -> Self {
         self.load_order(order);
