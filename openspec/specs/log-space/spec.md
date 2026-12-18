@@ -79,11 +79,19 @@ Hệ thống SHALL xóa Log Space bằng "Remove Log Space" trong menu chuột p
 - **THEN** "Payment" quay lại sidebar đúng chỗ cũ, với tab "Payment", File View `api.log` và các Bookmark của nó
 
 ### Requirement: Thứ tự file trong Log Space
-Hệ thống SHALL sắp file trong mỗi Log Space theo thứ tự thêm vào (mặc định) hoặc theo tên, chọn qua "Sort files by" trong menu chuột phải. Thứ tự này SHALL được dùng cho sidebar và khi hai dòng trùng timestamp.
+Hệ thống SHALL sắp file trong mỗi Log Space theo thứ tự thêm vào (mặc định) hoặc theo tên, chọn qua "Sort files by" trong menu chuột phải. Người dùng SHALL kéo thả được một file trong danh sách file của Log Space tới chỗ khác. Khi đó "Sort files by" SHALL thành "Custom". Một Rotation Chain SHALL được kéo như một khối, và các file trong chain SHALL NOT kéo riêng được, vì thứ tự trong chain theo chiều đánh số của nó. Thứ tự này SHALL được dùng cho sidebar, cho Row Order File và Auto, khi hai dòng trùng timestamp, và cho thứ tự liệt kê file ở mọi nơi khác. Thứ tự Custom SHALL được lưu cùng Log Space.
 
 #### Scenario: Đổi sang theo tên
 - **WHEN** Log Space thêm `worker.log` trước rồi `api.log`, và người dùng chọn "Sort files by → Name"
 - **THEN** sidebar liệt kê `api.log` trước `worker.log`
+
+#### Scenario: Kéo thả
+- **WHEN** Log Space có `api.log`, `worker.log`, Row Order là File, và người dùng kéo `worker.log` lên trên `api.log`
+- **THEN** các row của `worker.log` đứng trước các row của `api.log`, và "Sort files by" hiện "Custom"
+
+#### Scenario: Kéo một Rotation Chain
+- **WHEN** Log Space có chain `app.log.1`, `app.log` và file `worker.log`, và người dùng kéo `app.log` xuống dưới `worker.log`
+- **THEN** cả `app.log.1` và `app.log` cùng xuống dưới `worker.log`, theo thứ tự cũ trong chain
 
 ### Requirement: Sidebar Log Space phẳng
 Sidebar SHALL liệt kê Log Space thành một danh sách phẳng, không có thư mục hay nhóm Log Space. Mỗi dòng SHALL chỉ hiện biểu tượng và tên của Log Space hoặc file: SHALL NOT hiện số dòng, trạng thái (kết nối, retry, gone, mới) hay nơi file nằm. Đường dẫn đầy đủ, Device và trạng thái SHALL nằm ở tooltip. Log Space một file SHALL là một dòng không có chevron. Log Space nhiều file SHALL có chevron; mở ra SHALL hiện file của nó đúng một cấp bên dưới, SHALL NOT có cấp Device hay cấp glob. Chỉ bấm chevron SHALL thu gọn hoặc mở rộng danh sách file. Bấm vào phần còn lại của dòng Log Space SHALL mở Log Space với mọi file gộp theo thời gian, và SHALL NOT thu gọn hay mở rộng. Bấm một file SHALL mở File View của riêng file đó. Log Space không có tab nào đang mở SHALL hiện tên mờ hơn. Bấm Log Space đã có tab SHALL kích hoạt tab đó. Log Space SHALL được xếp theo lúc tạo, mới nhất ở dưới, và người dùng SHALL kéo thả được để đổi thứ tự; thứ tự đó SHALL được giữ qua lần khởi động.

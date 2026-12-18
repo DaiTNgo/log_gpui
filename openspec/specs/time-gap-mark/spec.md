@@ -23,7 +23,7 @@ Khi một dòng có timestamp riêng đến sau dòng có timestamp gần nhất
 - **THEN** hàng của dòng 41 trong Bottom View không có dấu
 
 ### Requirement: Dòng không tính khoảng lặng
-Continuation Line SHALL NOT có dấu khoảng lặng và SHALL bị bỏ qua khi tìm dòng phía trên để so. Dòng có Break ngay phía trên SHALL NOT có dấu. Khi khoảng thời gian bằng 0 hoặc âm, dấu SHALL NOT được vẽ.
+Continuation Line SHALL NOT có dấu khoảng lặng và SHALL bị bỏ qua khi tìm dòng phía trên để so. Late Line SHALL NOT có dấu khoảng lặng và cũng SHALL bị bỏ qua khi tìm dòng phía trên để so. Dòng có Break ngay phía trên SHALL NOT có dấu. Khi khoảng thời gian bằng 0 hoặc âm, dấu SHALL NOT được vẽ.
 
 #### Scenario: Qua stack trace
 - **WHEN** dòng 40 có `10:00:00`, các dòng 41 đến 60 là Continuation Line của nó, và dòng 61 có `10:00:20`, ngưỡng 5 giây
@@ -36,6 +36,10 @@ Continuation Line SHALL NOT có dấu khoảng lặng và SHALL bị bỏ qua kh
 #### Scenario: Đồng hồ lệch giữa hai file
 - **WHEN** trong timeline gộp, dòng phía trên có timestamp muộn hơn dòng phía dưới
 - **THEN** dòng phía dưới không có dấu
+
+#### Scenario: Qua Late Line
+- **WHEN** Row Order là Received, ngưỡng 5 giây, row 40 có `10:00:00`, row 41 là Late Line có `09:59:58`, và row 42 có `10:00:09`
+- **THEN** row 41 không có dấu, và row 42 có dấu "+9 s" so với row 40
 
 ### Requirement: Định dạng nhãn khoảng lặng
 Nhãn SHALL bắt đầu bằng "+" và SHALL ghi: dưới 60 giây theo giây, có một chữ số thập phân khi timestamp của file có phần nhỏ hơn giây (ví dụ "+12.4 s"), không có khi không (ví dụ "+12 s"); từ 60 giây đến dưới 1 giờ theo phút và giây ("+3 m 20 s"); từ 1 giờ đến dưới 1 ngày theo giờ và phút ("+2 h 05 m"); từ 1 ngày theo ngày và giờ ("+1 d 4 h").
