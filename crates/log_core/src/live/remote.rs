@@ -1076,9 +1076,12 @@ impl Serving<'_> {
                 // the new one.
                 let rotated = matches!((from.inode, stat.ino), (Some(a), Some(b)) if a != b);
                 let kind = if rotated { BreakKind::Rotated } else { BreakKind::Truncated };
-                self.events.send(SourceEvent::Break { kind }).await;
-                self.mem.generation = from.generation + 1;
-                self.mem.earlier_next += 1;
+                // The new file is read from its first byte, as a rotation
+                // seen while following is: what was written to it while
+                // the app was away is not taken for older lines.
+                self.mem.generation = from.generation;
+                self.new_generation(kind);
+                self.mem.opened = true;
             }
             Err(Kind::Lost) => return Err(Served::Lost),
             Err(_) => {}

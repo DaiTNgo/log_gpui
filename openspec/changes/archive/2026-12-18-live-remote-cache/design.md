@@ -217,6 +217,22 @@ Live Window mặc định giữ 100.000. Task 6.1 đo các số dưới đây v�
 
 Đó là task 9.4 còn mở của `remote-local-cache`. Có số rồi thì người dùng quyết mặc định mới (Open Question 3).
 
+## Số đo (2026-12-18, task 6.1)
+
+Đo bằng test `live::held::tests::probe_remote_cache` (`#[ignore]`, chạy với `--ignored --nocapture`), một `LiveFile` nhận dòng theo lô 10.000, mỗi lô một Checkpoint. Profile test (log_nsh opt-level 1, log_core và dependency opt-level 3), không qua source thật hay GUI. RSS là của cả tiến trình test (`ps -o rss`), gồm cả bộ nhớ allocator giữ lại sau khi các lô đi qua.
+
+| Live Window | Dòng nhận | Text | RSS tăng | Pump có cắt (TB / tệ nhất) | Ngủ | Thức (index lại) | Build đầu |
+|---|---|---|---|---|---|---|---|
+| 100.000 | 1.000.000 | Memory | +258 MB | 25 / 42 ms | – | – | – |
+| 100.000 | 1.000.000 | Remote Cache | +41 MB | 33 / 45 ms | 1 ms | 13 ms | 1 ms |
+| 1.000.000 | 2.000.000 | Memory | +365 MB | 56 / 68 ms | – | – | – |
+| 1.000.000 | 2.000.000 | Remote Cache | +253 MB | 47 / 53 ms | 0 ms | 28 ms | 9 ms |
+
+- Index lại trên UI thread khi thức dậy (28 ms với 1.010.000 dòng) đủ nhanh: không cần chuyển sang worker.
+- Cắt khi vượt Live Window (index lại cả cửa sổ) dưới 70 ms ở cả hai mức.
+- Với Live Window 1.000.000, RSS còn +253 MB dù text nằm trên đĩa: phần còn lại là Line Index, Arrival Times và bộ nhớ allocator giữ lại, không phải text (`held_bytes` = 0).
+- Chưa đo: tiến trình app thật với source SSH (cần GUI smoke với sshd thử).
+
 ## Risks / Trade-offs
 
 - **[Windows: xoá segment đang mở]**
