@@ -15,6 +15,12 @@
 //!   then around it.
 //! - `above view`: worker.log far behind and crawling (50 ms of its time a
 //!   tick): every one of its lines lands above the view, the hardest case.
+//!
+//! The Row Order is Time (merged by time: the lines land among the rows
+//! shown), set for the Log Space the test opens by `LOG_NSH_LIVE_ROW_ORDER`.
+//! `FLOOD_ORDER=received` runs it in Received (openspec `row-order` 8.5),
+//! where the lines of both files come at the end and the line in view must
+//! stay still at every rate.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote, Store};
@@ -134,7 +140,10 @@ fn the_line_in_view_stays_under_a_flood() {
     let root = std::env::temp_dir().join(format!("log_nsh_live_flood_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     // SAFETY: set before the engine starts, in this test binary's only test.
-    unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", root.join("cfg")) };
+    unsafe {
+        std::env::set_var("LOG_NSH_CONFIG_DIR", root.join("cfg"));
+        std::env::set_var(log_nsh::row_order::ENV_LIVE_ORDER, std::env::var("FLOOD_ORDER").unwrap_or_else(|_| "time".into()));
+    }
     seed(&root);
     let fake = FakeRemote::new();
     fake.put(APP, &batch("app", 0, 1, 0, 1));

@@ -401,6 +401,84 @@ impl ViewState {
     }
 }
 
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+/// How the files of a Log Space are sorted ("Sort files by" in its menu).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileSort {
+    /// As they were added to the Log Space.
+    Added,
+    /// By name, case ignored.
+    Name,
+    /// An order the user made by dragging.
+    Custom,
+}
+
+/// `order` when it holds each place `0..n` once, else the places as added.
+pub fn listed_order(order: &[usize], n: usize) -> Vec<usize> {
+    let mut seen = vec![false; n];
+    let valid = order.len() == n
+        && order.iter().all(|&i| {
+            let fresh = i < n && !seen[i];
+            if fresh {
+                seen[i] = true;
+            }
+            fresh
+        });
+    if valid { order.to_vec() } else { (0..n).collect() }
+}
+
+/// The places of `names` sorted by name, case ignored, ties as added.
+pub fn name_order(names: &[String]) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..names.len()).collect();
+    v.sort_by(|&a, &b| names[a].to_lowercase().cmp(&names[b].to_lowercase()).then(a.cmp(&b)));
+    v
+}
+
+/// `order` cut into the blocks the sidebar drags: each file alone, but the
+/// files of a Rotation Chain (`chains`, each oldest first) together as one
+/// block, at the place of the chain's first file in `order`, in chain order.
+pub fn file_blocks(order: &[usize], chains: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let chains: Vec<&Vec<usize>> = chains.iter().filter(|c| c.len() > 1).collect();
+    let mut done = vec![false; chains.len()];
+    let mut out = Vec::new();
+    for &f in order {
+        match chains.iter().position(|c| c.contains(&f)) {
+            Some(k) => {
+                if !done[k] {
+                    done[k] = true;
+                    out.push(chains[k].clone());
+                }
+            }
+            None => out.push(vec![f]),
+        }
+    }
+    out
+}
+
+/// Whether dragging the block of file `file` onto the block of file `over`
+/// puts it below that block (`true`: it comes from above), above it
+/// (`false`), or nowhere (None: the same block, or a file not listed).
+pub fn block_drop_below(blocks: &[Vec<usize>], file: usize, over: usize) -> Option<bool> {
+    let from = blocks.iter().position(|b| b.contains(&file))?;
+    let to = blocks.iter().position(|b| b.contains(&over))?;
+    (from != to).then_some(from < to)
+}
+
+/// The block of file `file` takes the place of the block of file `over`
+/// (see [`block_drop_below`]). `false` when nothing moved.
+pub fn move_block(blocks: &mut Vec<Vec<usize>>, file: usize, over: usize) -> bool {
+    let (Some(from), Some(to)) = (blocks.iter().position(|b| b.contains(&file)), blocks.iter().position(|b| b.contains(&over))) else { return false };
+    if from == to {
+        return false;
+    }
+    let b = blocks.remove(from);
+    blocks.insert(to, b);
+    true
+}
+
 /// A Log Space in the sidebar, read or not.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SpaceEntry {
@@ -467,6 +545,14 @@ pub struct SpaceEntry {
     /// file, and `clock_offsets` stays as set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub raw_time: bool,
+    /// Its Row Order (openspec `row-order`). None: the default of its kind,
+    /// Received for a Live Log Space and Auto for a Static one; see
+    /// [`SpaceEntry::row_order`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_order: Option<log_core::row_order::RowOrder>,
+    /// Which way the numbers of a Rotation Chain count in this Log Space.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub rotation_numbering: log_core::row_order::RotationNumbering,
     /// Its lines, while a tab shows it.
     #[serde(skip)]
     pub loaded: Option<Arc<Space>>,
@@ -497,6 +583,8 @@ impl PartialEq for SpaceEntry {
             && self.made_by == o.made_by
             && self.clock_offsets == o.clock_offsets
             && self.raw_time == o.raw_time
+            && self.row_order == o.row_order
+            && self.rotation_numbering == o.rotation_numbering
     }
 }
 
@@ -508,7 +596,45 @@ impl std::fmt::Debug for SpaceEntry {
 
 impl SpaceEntry {
     pub fn new(id: u64, name: String, kind: SpaceKind, view: ViewState) -> Self {
-        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), highlights: SpaceHighlights::default(), bookmarks: Vec::new(), format: None, file_formats: BTreeMap::new(), live_file_formats: BTreeMap::new(), file_formats_kept: true, made_by: None, clock_offsets: BTreeMap::new(), raw_time: false, loaded: None }
+        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), highlights: SpaceHighlights::default(), bookmarks: Vec::new(), format: None, file_formats: BTreeMap::new(), live_file_formats: BTreeMap::new(), file_formats_kept: true, made_by: None, clock_offsets: BTreeMap::new(), raw_time: false, row_order: None, rotation_numbering: Default::default(), loaded: None }
+    }
+
+    /// The Row Order in force: the one chosen, or the default of its kind
+    /// when it is not valid for it.
+    pub fn row_order(&self) -> log_core::row_order::RowOrder {
+        let live = self.kind == SpaceKind::Live;
+        match self.row_order {
+            Some(o) if o.allowed(live) => o,
+            _ => log_core::row_order::RowOrder::default_for(live),
+        }
+    }
+
+    /// The order the files are listed in, as places in `sources`, for a Log
+    /// Space of `n` files: the custom order when it holds exactly those
+    /// places, else the order they were added in.
+    pub fn listed_files(&self, n: usize) -> Vec<usize> {
+        listed_order(&self.file_order, n)
+    }
+
+    /// What "Sort files by" shows: Added (as added), Name, or Custom (a
+    /// dragged order that is neither).
+    pub fn file_sort(&self) -> FileSort {
+        let n = self.names.len();
+        let order = listed_order(&self.file_order, n);
+        if order.iter().copied().eq(0..n) {
+            FileSort::Added
+        } else if order == name_order(&self.names) {
+            FileSort::Name
+        } else {
+            FileSort::Custom
+        }
+    }
+
+    /// The files of `names` (their places) as the sidebar drags them: a
+    /// Rotation Chain is one block, in the listed order of the files.
+    pub fn file_blocks(&self, names: &[&str]) -> Vec<Vec<usize>> {
+        let chains = log_core::rotation_name::rotation_chains(names, self.rotation_numbering);
+        file_blocks(&listed_order(&self.file_order, names.len()), &chains)
     }
 
     /// File `j` leaves the Log Space: its name, source, File View and Source
@@ -1697,5 +1823,119 @@ mod tests {
         assert_eq!(keys, ["a.log", "b.log", "kernel.log", "nginx"]);
         assert!(e.live_file_formats.values().all(|c| *c == log_core::log_format::FormatChoice::AutoDetect));
         assert!(e.file_formats.is_empty(), "a Live Log Space does not use the places");
+    }
+
+    // ----- Row Order (openspec `row-order`) ----------------------------------------
+
+    use log_core::row_order::{RotationNumbering, RowOrder};
+
+    #[test]
+    fn a_space_with_no_row_order_gets_the_default_of_its_kind() {
+        let live = SpaceEntry::new(1, "l".into(), SpaceKind::Live, ViewState::default());
+        let stat = SpaceEntry::new(2, "s".into(), SpaceKind::Static, ViewState::default());
+        assert_eq!(live.row_order(), RowOrder::Received);
+        assert_eq!(stat.row_order(), RowOrder::Auto);
+        assert_eq!(live.rotation_numbering, RotationNumbering::HigherIsOlder);
+        assert_eq!(stat.rotation_numbering, RotationNumbering::HigherIsOlder);
+    }
+
+    #[test]
+    fn the_row_order_and_the_numbering_are_kept_across_a_save() {
+        let mut live = SpaceEntry::new(1, "l".into(), SpaceKind::Live, ViewState::default());
+        live.row_order = Some(RowOrder::Time);
+        let mut stat = SpaceEntry::new(2, "s".into(), SpaceKind::Static, ViewState::default());
+        stat.row_order = Some(RowOrder::File);
+        stat.rotation_numbering = RotationNumbering::HigherIsNewer;
+        let mut file = SpacesFile::empty();
+        file.spaces = vec![live, stat];
+        let json = file.to_json();
+        let back = SpacesFile::from_json(&json).unwrap();
+        assert_eq!(back.spaces[0].row_order(), RowOrder::Time);
+        assert_eq!(back.spaces[1].row_order(), RowOrder::File);
+        assert_eq!(back.spaces[1].rotation_numbering, RotationNumbering::HigherIsNewer);
+        assert_eq!(back.spaces[0].rotation_numbering, RotationNumbering::HigherIsOlder);
+    }
+
+    #[test]
+    fn a_default_row_order_is_not_written() {
+        let mut file = SpacesFile::empty();
+        file.spaces = vec![SpaceEntry::new(1, "s".into(), SpaceKind::Static, ViewState::default())];
+        let json = file.to_json();
+        assert!(!json.contains("row_order") && !json.contains("rotation_numbering"), "{json}");
+    }
+
+    #[test]
+    fn a_session_from_before_loads_with_the_defaults() {
+        let old = r#"{"version":1,"spaces":[
+            {"id":1,"name":"Checkout","kind":"Static","sources":[{"Local":"/x/api.log"},{"Local":"/x/worker.log"}]},
+            {"id":2,"name":"Devices","kind":"Live","sources":[{"RemoteFile":{"device":"d1","path":"/var/log/a.log","starting_time":null}}]}
+        ],"tabs":[]}"#;
+        let f = SpacesFile::from_json(old).unwrap();
+        assert_eq!(f.spaces[0].row_order, None);
+        assert_eq!(f.spaces[0].row_order(), RowOrder::Auto);
+        assert_eq!(f.spaces[1].row_order(), RowOrder::Received);
+        assert!(f.spaces.iter().all(|e| e.rotation_numbering == RotationNumbering::HigherIsOlder));
+    }
+
+    #[test]
+    fn a_row_order_the_kind_cannot_have_falls_back_to_the_default() {
+        let mut stat = SpaceEntry::new(1, "s".into(), SpaceKind::Static, ViewState::default());
+        stat.row_order = Some(RowOrder::Received);
+        assert_eq!(stat.row_order(), RowOrder::Auto);
+        let mut live = SpaceEntry::new(2, "l".into(), SpaceKind::Live, ViewState::default());
+        live.row_order = Some(RowOrder::Auto);
+        assert_eq!(live.row_order(), RowOrder::Received);
+        // Read from a file too.
+        let bad = r#"{"version":1,"spaces":[{"id":1,"name":"s","kind":"Static","row_order":"Received","sources":[]}],"tabs":[]}"#;
+        assert_eq!(SpacesFile::from_json(bad).unwrap().spaces[0].row_order(), RowOrder::Auto);
+    }
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn sort_files_by_shows_custom_only_for_an_order_that_is_neither_added_nor_name() {
+        let mut e = SpaceEntry::new(1, "s".into(), SpaceKind::Static, ViewState::default());
+        e.names = names(&["worker.log", "api.log", "db.log"]);
+        assert_eq!(e.file_sort(), FileSort::Added, "no custom order");
+        e.file_order = vec![0, 1, 2];
+        assert_eq!(e.file_sort(), FileSort::Added, "the order added in, written out");
+        e.file_order = vec![1, 2, 0];
+        assert_eq!(e.file_sort(), FileSort::Name);
+        e.file_order = vec![2, 0, 1];
+        assert_eq!(e.file_sort(), FileSort::Custom);
+        // An order that does not hold the files is not one.
+        e.file_order = vec![0, 0, 1];
+        assert_eq!(e.file_sort(), FileSort::Added);
+        assert_eq!(e.listed_files(3), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_rotation_chain_is_one_block_and_moves_whole() {
+        // app.log.1 (0), worker.log (1), app.log (2): the chain is [0, 2], oldest first.
+        let chains = vec![vec![0, 2]];
+        let mut blocks = file_blocks(&[0, 1, 2], &chains);
+        assert_eq!(blocks, [vec![0, 2], vec![1]]);
+        // Dragging app.log (2) onto worker.log (1): the whole chain goes below it.
+        assert_eq!(block_drop_below(&blocks, 2, 1), Some(true));
+        assert!(move_block(&mut blocks, 2, 1));
+        assert_eq!(blocks.concat(), [1, 0, 2]);
+        // And back, above.
+        assert_eq!(block_drop_below(&blocks, 0, 1), Some(false));
+        assert!(move_block(&mut blocks, 0, 1));
+        assert_eq!(blocks.concat(), [0, 2, 1]);
+        // Onto itself, or a file not there: nothing.
+        assert!(!move_block(&mut blocks, 0, 2));
+        assert_eq!(block_drop_below(&blocks, 0, 9), None);
+    }
+
+    #[test]
+    fn files_move_one_by_one_without_a_chain() {
+        let mut blocks = file_blocks(&[0, 1, 2], &[]);
+        assert!(move_block(&mut blocks, 1, 0));
+        assert_eq!(blocks.concat(), [1, 0, 2]);
+        // A chain of one file is no chain.
+        assert_eq!(file_blocks(&[0, 1], &[vec![1]]), [vec![0], vec![1]]);
     }
 }

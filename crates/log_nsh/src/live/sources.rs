@@ -156,6 +156,9 @@ pub fn processes_text(processes: &[(u32, String)], packages: &[String]) -> Optio
 struct Panel {
     id: u64,
     raw: bool,
+    /// The Row Order is Time: the Clock Offset and "Giờ như trong file" show and apply only then
+    /// (they are kept while hidden).
+    time: bool,
     groups: Vec<Group>,
 }
 
@@ -189,7 +192,7 @@ fn panel_of(id: u64, info: &Info, notes_of: impl Fn(&str, bool) -> Vec<String>) 
             }
         }
     }
-    Panel { id, raw: info.raw_time, groups }
+    Panel { id, raw: info.raw_time, time: info.order.is_none_or(|o| o.is_time()), groups }
 }
 
 /// The Log Space shown, as the panel draws it (None: no Live Log Space shows).
@@ -395,15 +398,16 @@ fn body(w: Ws, p: Panel) -> View {
     let id = p.id;
     let mut list = view();
     for g in p.groups.clone() {
-        list = list.child(group(w, id, g, p.raw));
+        list = list.child(group(w, id, g, p.raw, p.time));
     }
-    let raw = p.raw;
-    view()
+    let (raw, time) = (p.raw, p.time);
+    let mut panel = view()
         .child(view().px(px(sp::LG)).pt(px(sp::SM)).pb(px(sp::XS)).child(ui("Sources").text_size(px(font::MD)).font_weight(font::weight::semibold()).text_color(rgb(pal::FG.get()))))
         .child(scroll().max_h(px(LIST_MAX_H)).child(list))
-        .child(view().h(px(1.0)).my(px(sp::XS)).bg(rgb(pal::LINE_SOFT.get())))
-        // "Giờ như trong file": the rows as written, the offsets kept.
-        .child(
+        .child(view().h(px(1.0)).my(px(sp::XS)).bg(rgb(pal::LINE_SOFT.get())));
+    // "Giờ như trong file": the rows as written, the offsets kept. Only in Time, where the offsets apply.
+    if time {
+        panel = panel.child(
             row_btn()
                 .h(px(size::ROW_H))
                 .px(px(sp::LG))
@@ -416,7 +420,9 @@ fn body(w: Ws, p: Panel) -> View {
                 })
                 .child(switch(raw))
                 .child(ui("Giờ như trong file").text_size(px(font::MONO)).text_color(rgb(pal::FG.get()))),
-        )
+        );
+    }
+    panel
         .child(
             row_btn()
                 .h(px(size::ROW_H))
@@ -434,7 +440,7 @@ fn body(w: Ws, p: Panel) -> View {
 }
 
 /// A Device's header (its name, its connection, − offset +) and its sources.
-fn group(w: Ws, id: u64, g: Group, raw: bool) -> View {
+fn group(w: Ws, id: u64, g: Group, raw: bool, time: bool) -> View {
     let key = g.device.clone();
     let tone = match g.tone {
         0 => pal::OK_DOT.get(),
@@ -457,18 +463,20 @@ fn group(w: Ws, id: u64, g: Group, raw: bool) -> View {
     let at_min = g.offset <= -crate::live_sources::MAX_MS;
     let at_max = g.offset >= crate::live_sources::MAX_MS;
     let value = crate::live_sources::offset_text(g.offset);
-    let mut v = view().pb(px(sp::XS)).test_id(&format!("live-sources-device-{}", g.device)).child(
-        view()
-            .h(px(size::ROW_H))
-            .px(px(sp::LG))
-            .flex_row()
-            .items_center()
-            .gap(px(sp::MD))
-            .bg(rgb(pal::DOCK.get()))
-            .child(dot(tone, size::DOT))
-            .child(ui(g.shown.clone()).font_weight(font::weight::semibold()).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())))
-            .child(ui(g.state.clone()).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())).test_id(&format!("live-sources-state-{}", g.device)))
-            // The offset of the Device: its rows are shown with it (not while "Giờ như trong file" is on).
+    let mut head = view()
+        .h(px(size::ROW_H))
+        .px(px(sp::LG))
+        .flex_row()
+        .items_center()
+        .gap(px(sp::MD))
+        .bg(rgb(pal::DOCK.get()))
+        .child(dot(tone, size::DOT))
+        .child(ui(g.shown.clone()).font_weight(font::weight::semibold()).text_size(px(font::MONO)).text_color(rgb(pal::FG.get())))
+        .child(ui(g.state.clone()).flex_1().min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())).test_id(&format!("live-sources-state-{}", g.device)));
+    // The offset of the Device: its rows are shown with it (not while "Giờ như trong file" is on).
+    // It shows in Time only: elsewhere it is kept, and does nothing (row-order).
+    if time {
+        head = head
             .child(ui("Clock").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
             .child(step("−", format!("live-sources-minus-{}", g.device), "Clock Offset − 100 ms: this Device's times show 100 ms earlier", false, down_key, at_min))
             .child(
@@ -482,8 +490,9 @@ fn group(w: Ws, id: u64, g: Group, raw: bool) -> View {
                     .test_id(&format!("live-sources-offset-{}", g.device))
                     .child(mono(value).text_color(rgb(if g.offset != 0 { pal::ACCENT_TEXT.get() } else { pal::MUTED.get() }))),
             )
-            .child(step("+", format!("live-sources-plus-{}", g.device), "Clock Offset + 100 ms: this Device's times show 100 ms later", true, up_key, at_max)),
-    );
+            .child(step("+", format!("live-sources-plus-{}", g.device), "Clock Offset + 100 ms: this Device's times show 100 ms later", true, up_key, at_max));
+    }
+    let mut v = view().pb(px(sp::XS)).test_id(&format!("live-sources-device-{}", g.device)).child(head);
     for (k, note) in g.notes.iter().enumerate() {
         v = v.child(view().px(px(sp::LG)).py(px(sp::XXS)).test_id(&format!("live-sources-note-{}-{k}", g.device)).child(text(note.clone()).font_family(SANS).text_size(px(font::CAP)).text_color(rgb(pal::HINT.get()))));
     }

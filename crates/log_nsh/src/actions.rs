@@ -11,6 +11,7 @@
 use crate::state::*;
 use nsh_core::element::FileDropEvent;
 use nsh_core::element::desktop::{MenuItem, popup_menu};
+use log_core::row_order::{RotationNumbering, RowOrder};
 use nsh_core::prelude::*;
 use std::path::PathBuf;
 
@@ -29,6 +30,56 @@ pub struct Item {
     /// A line above it.
     pub sep: bool,
     pub run: Box<dyn Fn()>,
+}
+
+/// The Order ▸ and Sort files by ▸ items of the menu of a Log Space of
+/// `files` files (none for fewer than two: a Rotation Chain is several).
+/// Order: the Row Orders its kind can have, the one in force checked, and for
+/// a Static Log Space which way the numbers of a Rotated file count. Sort
+/// files by: Added, Name, and Custom while a dragged order is in force.
+pub(crate) fn order_items(w: Ws, id: u64, files: usize) -> Vec<Item> {
+    if files < 2 {
+        return Vec::new();
+    }
+    let Some((now, numbering, sort, live)) = w.spaces.with(|v| v.iter().find(|e| e.id == id).map(|e| (e.row_order(), e.rotation_numbering, e.file_sort(), e.kind == crate::saved::SpaceKind::Live))) else { return Vec::new() };
+    let mut order: Vec<MenuItem> = Vec::new();
+    for (o, label) in [(RowOrder::Received, "As received"), (RowOrder::Time, "By time"), (RowOrder::File, "By file"), (RowOrder::Auto, "Auto")] {
+        if o.allowed(live) {
+            order.push(MenuItem::new(label).checked(o == now).on_select(move || set_row_order(w, id, o)));
+        }
+    }
+    if !live {
+        order.push(MenuItem::separator());
+        for (n, label) in [(RotationNumbering::HigherIsOlder, "Rotated files: Higher number is older"), (RotationNumbering::HigherIsNewer, "Rotated files: Higher number is newer")] {
+            order.push(MenuItem::new(label).checked(n == numbering).on_select(move || set_numbering(w, id, n)));
+        }
+    }
+    let mut sort_items = vec![
+        MenuItem::new("Added").checked(sort == crate::saved::FileSort::Added).on_select(move || w.sort_files(id, crate::saved::FileSort::Added)),
+        MenuItem::new("Name").checked(sort == crate::saved::FileSort::Name).on_select(move || w.sort_files(id, crate::saved::FileSort::Name)),
+    ];
+    // Custom is made by dragging a file in the sidebar; it is listed while it is in force.
+    if sort == crate::saved::FileSort::Custom {
+        sort_items.push(MenuItem::new("Custom").checked(true));
+    }
+    vec![
+        Item { sub: Some(order), label: "Order", sep: false, run: Box::new(|| {}) },
+        Item { sub: Some(sort_items), label: "Sort files by", sep: false, run: Box::new(|| {}) },
+    ]
+}
+
+/// A pick in Order ▸: the Log Space `id` is built again in that Row Order.
+fn set_row_order(w: Ws, id: u64, order: RowOrder) {
+    if !crate::row_order::set_row_order(w, id, order) {
+        w.say("The rows could not be put in that order".to_string());
+    }
+}
+
+/// A pick of "Rotated files: …" in Order ▸.
+fn set_numbering(w: Ws, id: u64, n: RotationNumbering) {
+    if !crate::row_order::set_rotation_numbering(w, id, n) {
+        w.say("The rotated files could not be numbered that way".to_string());
+    }
 }
 
 impl Ws {
@@ -254,6 +305,10 @@ impl Ws {
         if let Some(sub) = formats {
             out.push(Item { sub: Some(sub), label: "Log Format", sep: false, run: Box::new(|| {}) });
         }
+        // Order ▸ and Sort files by ▸: on the space's row, when it has several files.
+        if matches!(t, Target::Space(_)) {
+            out.extend(order_items(self, id, sp.space.files.len()));
+        }
         if group > 0 {
             if let Some(first) = out.get_mut(group) {
                 first.sep = true;
@@ -303,6 +358,78 @@ impl Ws {
         let file_formats = e.file_formats.clone();
         self.load_with_formats(Some(id), e.name.clone(), recent, None, None, format, file_formats, move || e.open_files());
         self.say(format!("Located {name} at {}", path.display()));
+    }
+
+    /// The names of the files of the Log Space `id`, by place: as read now,
+    /// else as kept.
+    fn file_names_of(self, id: u64) -> Vec<String> {
+        match self.loaded_space_untracked(id) {
+            Some(sp) => sp.space.files.iter().map(|f| f.name.clone()).collect(),
+            None => self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.names.clone())).unwrap_or_default(),
+        }
+    }
+
+    /// Dragging file `file` onto file `over` in the sidebar: the file, or
+    /// its whole Rotation Chain, takes the place of `over` (or its chain)
+    /// in the order of the Log Space's files, which is kept with it
+    /// (`SpaceEntry::file_order`), and the Log Space is built again.
+    pub fn move_file(self, id: u64, file: usize, over: usize) {
+        let names = self.file_names_of(id);
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut moved = false;
+        self.spaces.update(|v| {
+            let Some(e) = v.iter_mut().find(|e| e.id == id) else { return };
+            let mut blocks = e.file_blocks(&refs);
+            if crate::saved::move_block(&mut blocks, file, over) {
+                e.file_order = blocks.concat();
+                moved = true;
+            }
+        });
+        if moved {
+            self.files_reordered(id);
+        }
+    }
+
+    /// "Sort files by": the files of the Log Space `id` in the order added
+    /// (`FileSort::Added`) or by name. A Custom order is made by dragging.
+    pub fn sort_files(self, id: u64, by: crate::saved::FileSort) {
+        let names = self.file_names_of(id);
+        let mut changed = false;
+        self.spaces.update(|v| {
+            let Some(e) = v.iter_mut().find(|e| e.id == id) else { return };
+            let order = match by {
+                crate::saved::FileSort::Added => Vec::new(),
+                crate::saved::FileSort::Name => crate::saved::name_order(&names),
+                crate::saved::FileSort::Custom => return,
+            };
+            // Kept as nothing when it is the order added in (that is "Added").
+            let order = if order.iter().copied().eq(0..order.len()) { Vec::new() } else { order };
+            if e.file_order != order {
+                e.file_order = order;
+                changed = true;
+            }
+        });
+        if changed {
+            self.files_reordered(id);
+        }
+    }
+
+    /// The order of the files of the Log Space `id` changed: it is built
+    /// again with it. A Live one builds again from what it holds; a Static one is read again, as Locate… does.
+    fn files_reordered(self, id: u64) {
+        let Some(e) = self.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).cloned()) else { return };
+        if e.kind == crate::saved::SpaceKind::Live {
+            crate::live::rebuild_now(self, id);
+            return;
+        }
+        if self.space_of(id).is_none() {
+            return;
+        }
+        let recent = e.sources.iter().filter_map(|s| s.local_path()).collect();
+        let format = e.format.clone();
+        let file_formats = e.file_formats.clone();
+        let name = e.name.clone();
+        self.load_with_formats(Some(id), name, recent, None, None, format, file_formats, move || e.open_files());
     }
 
     /// Shows the menu of `t` at the pointer.

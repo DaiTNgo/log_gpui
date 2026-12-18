@@ -3,7 +3,8 @@
 //! `RemoteCommandSource`, or a test's fake), its Breaks, and where it stands
 //! (Paused, cleared, reading older lines, reconnecting). The lines are kept
 //! in memory and read through a Line Index, so new lines are only added: the
-//! Log Space built from them takes the new rows at its end. No nsh in here.
+//! Log Space built from them takes the new rows at its end. It also keeps the
+//! order the lines came in, which Row Order Received shows. No nsh in here.
 
 use crate::device::Follow;
 use crate::space::{Space, SpaceFile};
@@ -11,8 +12,10 @@ use log_core::index::BytesSource;
 use log_core::index::file::{Extended, IndexedFile};
 use log_core::index::indexing::IndexOptions;
 use log_core::index::source::ByteSource as Bytes;
+use log_core::index::view_rows::{ViewRows, pack};
 use log_core::live::source::EarlierFile;
 use log_core::live::{BreakKind, SourceCommand, SourceEvent, SourceHandle, SourceStatus};
+use log_core::row_order::RowOrder;
 use log_core::space_view::ParsedFile;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
@@ -674,6 +677,31 @@ impl LiveFile {
     }
 }
 
+/// What one pump did to the order the lines came in ([`LiveSpace::pump`]).
+struct Note {
+    /// The lines each file took at its end.
+    fresh: Vec<usize>,
+    /// Older lines a file read above what it held: `(file, from, to)`, the
+    /// places among every line it held, `from..to`.
+    front: Vec<(usize, i64, i64)>,
+}
+
+impl LiveFile {
+    /// [`Self::apply`], noting for file `i` the lines it added at the end
+    /// and the older ones it put above.
+    fn apply_noted(&mut self, ev: SourceEvent, limits: &Limits, i: usize, note: &mut Note) -> bool {
+        let (held, first) = (self.held(), self.first);
+        let structural = self.apply(ev, limits);
+        if self.first < first {
+            // Older lines read above: their places are below the first held.
+            note.front.push((i, self.first, first));
+        } else if self.held() > held {
+            note.fresh[i] += self.held() - held;
+        }
+        structural
+    }
+}
+
 fn memchr_nl(b: &[u8]) -> Option<usize> {
     b.iter().position(|c| *c == b'\n')
 }
@@ -720,6 +748,23 @@ pub struct LiveSpace {
     /// "Giờ như trong file": the rows show and are ordered by the time in the
     /// file, whatever `clock_offsets` holds (which is kept, not cleared).
     pub raw_time: bool,
+    /// How its rows are ordered (openspec `row-order`): Received (the
+    /// default of a Live Log Space), Time or File. Read by every build
+    /// ([`Plan`]); change it with [`Self::set_row_order`].
+    pub order: RowOrder,
+    /// The order the lines came in, `(LiveFile::uid, place among every line
+    /// the file held)` (the key of `Space::row_key`), whatever `order` is,
+    /// so a switch back to Received finds it. Each pump that took lines adds
+    /// them at the end, sorted by their own time ([`Space::sort_tick`]); the
+    /// Live Window trim drops a file's lines that left; older lines read
+    /// (Load more, an earlier Generation) go in front as one block. Kept for
+    /// as long as the space is kept (a Dormant tab keeps it, closing the last
+    /// tab drops it with the space).
+    arrived: VecDeque<(u64, i64)>,
+    /// The pumps that took new lines since the last build taken in. More
+    /// than one and a build in Received is made from `arrived`, not by
+    /// sorting all of those lines together.
+    ticks: u32,
 }
 
 /// The largest Clock Offset of a place, in milliseconds (±1 hour).
@@ -734,6 +779,7 @@ pub struct Prepared {
     had: Vec<usize>,
     first: Vec<i64>,
     version: u64,
+    ticks: u32,
 }
 
 /// What a build of a Live Log Space is made from ([`LiveSpace::plan`]): cheap
@@ -750,18 +796,71 @@ pub struct Plan {
     had: Vec<usize>,
     first: Vec<i64>,
     version: u64,
+    /// How the rows are ordered ([`LiveSpace::order`]).
+    order: RowOrder,
+    /// The order the lines came in ([`LiveSpace::arrived`]) and each file's
+    /// `uid`, to build in Received from scratch (taken only when there is no
+    /// `base` to add to).
+    arrived: Option<Vec<(u64, i64)>>,
+    uids: Vec<u64>,
+    ticks: u32,
+}
+
+/// The rows of the lines in `arrived`, each as (file, line in it): a line
+/// whose file is no longer here, or that is not held, is left out.
+fn arrival_rows(arrived: &[(u64, i64)], uids: &[u64], first: &[i64], held: &[usize]) -> Vec<u64> {
+    let mut out = Vec::with_capacity(arrived.len());
+    // Lines come in runs of one file: the last one found is tried first.
+    let mut last = 0;
+    for &(uid, seq) in arrived {
+        let f = if uids.get(last) == Some(&uid) {
+            last
+        } else {
+            match uids.iter().position(|u| *u == uid) {
+                Some(f) => f,
+                None => continue,
+            }
+        };
+        last = f;
+        let line = seq - first[f];
+        if line >= 0 && (line as usize) < held[f] {
+            out.push(pack(f, line as usize));
+        }
+    }
+    out
 }
 
 impl Plan {
     /// The slow part of a build: new lines added to the last build, else the
-    /// space built again from its files.
+    /// space built again from its files, in the order of `order`.
     pub fn build(self, buckets: usize, labels: usize) -> Prepared {
-        let appended = self.base.as_ref().and_then(|(b, had)| b.appended(had));
-        let space = match appended {
-            Some(s) => s,
-            None => Space::of_read_with(self.name, self.files, self.reading, self.alone, buckets, labels),
+        let Plan { base, name, files, reading, alone, had, first, version, order, arrived, uids, ticks } = self;
+        let grown = base.as_ref().and_then(|(b, h)| match order {
+            RowOrder::Time => b.appended(h),
+            // A tick is sorted by its own time and goes after every row there is.
+            RowOrder::Received => b.appended_in(h, RowOrder::Received),
+            // Lines of a file go in the middle of the rows: built again.
+            RowOrder::File | RowOrder::Auto => None,
+        });
+        let space = match (grown, order) {
+            (Some(s), _) => s,
+            (None, RowOrder::Time) => Space::of_read_with(name, files, reading, alone, buckets, labels),
+            (None, RowOrder::Received) => {
+                let rows: Vec<u64> = match (&base, arrived) {
+                    (_, Some(a)) => arrival_rows(&a, &uids, &first, &had),
+                    // Added to the last build, which could not take them: its rows, then this tick's.
+                    (Some((b, h)), None) => (0..b.len()).filter_map(|n| b.place(n)).chain(Space::sort_tick(&files, h)).map(|(f, l)| pack(f, l)).collect(),
+                    (None, None) => Vec::new(),
+                };
+                Space::of_arrival_with(name, files, ViewRows::Merged(rows.into()), reading, alone, buckets, labels)
+            }
+            (None, RowOrder::File | RowOrder::Auto) => {
+                // One file after another, each in its own line order.
+                let rows: Vec<u64> = had.iter().enumerate().flat_map(|(f, n)| (0..*n).map(move |l| pack(f, l))).collect();
+                Space::of_arrival_with(name, files, ViewRows::Merged(rows.into()), reading, alone, buckets, labels)
+            }
         };
-        Prepared { space: Arc::new(space), had: self.had, first: self.first, version: self.version }
+        Prepared { space: Arc::new(space), had, first, version, ticks }
     }
 }
 
@@ -770,7 +869,7 @@ pub const LINES_PER_PUMP: usize = 20_000;
 
 impl LiveSpace {
     pub fn new(name: String, limits: Limits) -> Self {
-        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, source_formats: BTreeMap::new(), reading: Default::default(), version: 0, hidden: false, clock_offsets: BTreeMap::new(), raw_time: false }
+        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, source_formats: BTreeMap::new(), reading: Default::default(), version: 0, hidden: false, clock_offsets: BTreeMap::new(), raw_time: false, order: RowOrder::Received, arrived: VecDeque::new(), ticks: 0 }
     }
 
     /// Works out the Log Format its files are read with, from how many it
@@ -880,7 +979,8 @@ impl LiveSpace {
             self.clock_offsets.insert(device.to_string(), ms);
         }
         self.version += 1;
-        self.rebuild = true;
+        // The offset orders the rows in Time only: elsewhere it is kept, not applied.
+        self.rebuild |= self.order.is_time();
         true
     }
 
@@ -893,7 +993,7 @@ impl LiveSpace {
         }
         self.raw_time = raw;
         self.version += 1;
-        self.rebuild = true;
+        self.rebuild |= self.order.is_time();
         true
     }
 
@@ -906,13 +1006,54 @@ impl LiveSpace {
 
     /// The Clock Offset in force for the rows of file `file` (its place in
     /// `files`), in milliseconds: its place's offset, or 0 while `raw_time`
-    /// is on. The TIMESTAMP cell of such a row shows the time in the file
-    /// plus this, and `+1.20s` beside it when it is not 0. 0 for no such file.
+    /// is on, or whatever the offset is when the Row Order is not Time (the
+    /// offsets are kept, and apply again in Time). The TIMESTAMP cell of such
+    /// a row shows the time in the file plus this, and `+1.20s` beside it
+    /// when it is not 0. 0 for no such file.
     pub fn offset_for_row(&self, file: usize) -> i64 {
         match self.files.get(file) {
-            Some(f) if !self.raw_time => self.clock_offset(f.place()),
+            Some(f) if self.order.is_time() && !self.raw_time => self.clock_offset(f.place()),
             _ => 0,
         }
+    }
+
+    /// The Row Order a Log Space opens with, as kept with it: a value that
+    /// does not fit a Live Log Space (Auto) is the default, Received. Asks
+    /// for no build: it has none yet.
+    pub fn load_order(&mut self, order: RowOrder) {
+        self.order = if order.allowed(true) { order } else { RowOrder::default_for(true) };
+    }
+
+    /// The same space with Row Order `order` (see [`Self::load_order`]).
+    #[must_use]
+    pub fn with_order(mut self, order: RowOrder) -> Self {
+        self.load_order(order);
+        self
+    }
+
+    /// Orders the rows by `order` from now on: built from scratch next time
+    /// (from the order the lines came in for Received), and a build under
+    /// way is not taken in. Returns whether it changed: false for the same
+    /// order, or one a Live Log Space cannot have (Auto).
+    pub fn set_row_order(&mut self, order: RowOrder) -> bool {
+        if self.order == order || !order.allowed(true) {
+            return false;
+        }
+        self.order = order;
+        self.version += 1;
+        self.rebuild = true;
+        true
+    }
+
+    /// Builds again from what it holds, whatever the Row Order (the order of the files changed).
+    pub fn force_rebuild(&mut self) {
+        self.version += 1;
+        self.rebuild = true;
+    }
+
+    /// Forgets the lines of the file with `uid` in the order they came in.
+    fn forget(&mut self, uid: u64) {
+        self.arrived.retain(|&(u, _)| u != uid);
     }
 
     pub fn add(&mut self, f: LiveFile) {
@@ -930,7 +1071,8 @@ impl LiveSpace {
     /// (a Remote File from its offset on the Device, a Local Live File from
     /// the byte reached; a file rotated or cut meanwhile gives its Break).
     /// What they sent before is left in their channels for the next pump.
-    /// Returns whether it changed.
+    /// The order the lines came in is kept meanwhile (a Dormant tab), and
+    /// goes with the space when its last tab closes. Returns whether it changed.
     pub fn set_hidden(&mut self, hidden: bool) -> bool {
         if self.hidden == hidden {
             return false;
@@ -978,16 +1120,22 @@ impl LiveSpace {
     }
 
     /// Takes what the sources sent. Returns whether anything shown changed.
+    /// The lines it takes are added, sorted by their own time, to the order
+    /// the lines came in ([`Self::arrived`]).
     pub fn pump(&mut self) -> bool {
         let mut changed = false;
         let limits = self.limits;
-        for f in &mut self.files {
+        // What this pump did to the order: new lines at the end of each file,
+        // older lines read above, and the files whose oldest lines left.
+        let mut note = Note { fresh: vec![0; self.files.len()], front: Vec::new() };
+        let mut trimmed: Vec<usize> = Vec::new();
+        for (i, f) in self.files.iter_mut().enumerate() {
             let mut taken = 0;
             // What waited while Paused first, in the order it came (Resume
             // leaves it to the pump, off the UI thread).
             if self.paused.is_none() {
                 while let Some(ev) = f.pending.pop_front() {
-                    let structural = f.apply(ev, &limits);
+                    let structural = f.apply_noted(ev, &limits, i, &mut note);
                     self.rebuild |= structural;
                     changed = true;
                 }
@@ -998,7 +1146,7 @@ impl LiveSpace {
                     SourceEvent::Append { lines, .. } | SourceEvent::Tail { lines, .. } => lines.len().max(1),
                     _ => 1,
                 };
-                // While Paused, lines wait; how the connection is shows at once.
+                // While Paused, lines wait; how the connection is shown at once.
                 let now_too = matches!(ev, SourceEvent::Status(_) | SourceEvent::Problem(_) | SourceEvent::Processes(_));
                 if self.paused.is_some() && !now_too {
                     if let SourceEvent::Append { lines, .. } = &ev {
@@ -1008,16 +1156,88 @@ impl LiveSpace {
                     changed = true;
                     continue;
                 }
-                let structural = f.apply(ev, &limits);
+                let structural = f.apply_noted(ev, &limits, i, &mut note);
                 self.rebuild |= structural;
                 changed = true;
             }
             if f.keep_window(&limits) {
                 self.rebuild = true;
                 changed = true;
+                trimmed.push(i);
             }
         }
+        self.record(note, &trimmed);
         changed
+    }
+
+    /// Writes what a pump took in the order the lines came in: the lines of
+    /// the files in `trimmed` that left the Live Window go, older lines read
+    /// go in front as one block (in file order, an older Generation above),
+    /// and the new lines of every file go at the end, sorted by their own time
+    /// (no Clock Offset), then by file, then by line.
+    fn record(&mut self, note: Note, trimmed: &[usize]) {
+        if !trimmed.is_empty() {
+            let cut: Vec<(u64, i64)> = trimmed.iter().map(|&i| (self.files[i].uid, self.files[i].first)).collect();
+            self.arrived.retain(|&(uid, seq)| !cut.iter().any(|&(u, first)| u == uid && seq < first));
+        }
+        let mut front = note.front;
+        if !front.is_empty() {
+            // One block: file after file, each from its oldest line up.
+            front.sort_unstable();
+            let mut block: Vec<(u64, i64)> = Vec::new();
+            for (i, from, to) in front {
+                let f = &self.files[i];
+                let (lo, hi) = (from.max(f.first), to.min(f.next_seq()));
+                block.extend((lo..hi).map(|seq| (f.uid, seq)));
+            }
+            for e in block.into_iter().rev() {
+                self.arrived.push_front(e);
+            }
+        }
+        let fresh: Vec<usize> = self.files.iter().zip(&note.fresh).map(|(f, n)| (*n).min(f.held())).collect();
+        if fresh.iter().any(|&n| n > 0) {
+            let had: Vec<usize> = self.files.iter().zip(&fresh).map(|(f, n)| f.held() - n).collect();
+            let files = self.space_files();
+            for (i, line) in Space::sort_tick(&files, &had) {
+                let f = &self.files[i];
+                self.arrived.push_back((f.uid, f.first + line as i64));
+            }
+            self.ticks += 1;
+        }
+        let held: usize = self.files.iter().map(LiveFile::held).sum();
+        if self.arrived.len() != held {
+            self.repair_arrived();
+        }
+    }
+
+    /// The files as a build reads them, but for what a row key and a Clock
+    /// Offset add ([`Self::plan`]).
+    fn space_files(&self) -> Vec<SpaceFile> {
+        self.files.iter().map(|f| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone())).collect()
+    }
+
+    /// Makes `arrived` say every line held once, whatever went wrong: what is
+    /// right in it stays in its order, the lines it misses come at the end.
+    fn repair_arrived(&mut self) {
+        log::warn!("live space {}: the order lines came in did not match the lines held ({} against {}); repaired", self.name, self.arrived.len(), self.files.iter().map(LiveFile::held).sum::<usize>());
+        let mut seen: Vec<Vec<bool>> = self.files.iter().map(|f| vec![false; f.held()]).collect();
+        let files = &self.files;
+        self.arrived.retain(|&(uid, seq)| {
+            let Some(i) = files.iter().position(|f| f.uid == uid) else { return false };
+            let line = seq - files[i].first;
+            if line < 0 || line as usize >= seen[i].len() || seen[i][line as usize] {
+                return false;
+            }
+            seen[i][line as usize] = true;
+            true
+        });
+        for (f, seen) in self.files.iter().zip(&seen) {
+            for (line, _) in seen.iter().enumerate().filter(|(_, s)| !**s) {
+                self.arrived.push_back((f.uid, f.first + line as i64));
+            }
+        }
+        // Rows keep the place of a line, so the next build starts again.
+        self.rebuild = true;
     }
 
     pub fn pause(&mut self) {
@@ -1056,6 +1276,8 @@ impl LiveSpace {
             f.older_left = false;
             f.send(SourceCommand::Clear);
         }
+        // Nothing held: the order the lines came in starts again.
+        self.arrived.clear();
         self.rebuild = true;
         freed
     }
@@ -1106,14 +1328,19 @@ impl LiveSpace {
     /// them here would leave Load more nothing to read.)
     pub fn back_to_window(&mut self, mut follow: impl FnMut(&LiveFile) -> Option<SourceHandle>) {
         let limits = self.limits;
+        let mut restarted = Vec::new();
         for f in &mut self.files {
             if f.window <= limits.window && f.loading.is_none() {
                 continue;
             }
             if let Some(h) = follow(f) {
                 f.restart(h, limits.window);
+                restarted.push(f.uid);
                 self.rebuild = true;
             }
+        }
+        for uid in restarted {
+            self.forget(uid);
         }
     }
 
@@ -1161,6 +1388,7 @@ impl LiveSpace {
         }
         let f = self.files.remove(i);
         f.send(SourceCommand::Close);
+        self.forget(f.uid);
         // Its Source File's Log Format goes, unless a file of the same name stays.
         let key = f.format_key();
         if !self.files.iter().any(|x| x.format_key() == key) {
@@ -1182,6 +1410,9 @@ impl LiveSpace {
         f.status = SourceStatus::Connecting;
         f.asked = false;
         f.asks = 0;
+        let uid = f.uid;
+        // Read again from scratch: its lines start again in the order they came in.
+        self.forget(uid);
         self.rebuild = true;
         true
     }
@@ -1197,6 +1428,8 @@ impl LiveSpace {
         f.first = old.next_seq();
         f.swapped = true;
         let old = std::mem::replace(old, f);
+        // The new file has a uid of its own, so its lines start fresh; the old file's go.
+        self.forget(old.uid);
         self.rebuild = true;
         self.apply_format();
         Some(old.name)
@@ -1246,13 +1479,19 @@ impl LiveSpace {
             return None;
         }
         let alone = self.alone_formats();
-        // The last build is added to only while each file reads the same alone.
+        // The last build is added to only while each file reads the same alone, and
+        // while what is added is the lines of one pump (Received): the order they
+        // came in is that of the pump's own sorting; more pumps are built from it.
+        // A file's lines go in the middle of the rows in File order.
+        let adds = !(self.order == RowOrder::Received && self.ticks > 1) && !matches!(self.order, RowOrder::File | RowOrder::Auto);
         let base = match (&self.built, self.rebuild) {
-            (Some(b), false) if b.alone_formats_are(&alone) => Some((b.clone(), self.had.clone())),
+            (Some(b), false) if adds && b.alone_formats_are(&alone) => Some((b.clone(), self.had.clone())),
             _ => None,
         };
         let files = self.files.iter().enumerate().map(|(i, f)| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone()).with_clock_offset_ms(self.offset_for_row(i)).with_row_key(f.uid, f.first)).collect();
-        Some(Plan { base, name: self.name.clone(), files, reading: self.reading.clone(), alone, had: now, first: self.files.iter().map(|f| f.first).collect(), version: self.version })
+        // The order the lines came in, for a build from scratch in Received.
+        let arrived = (base.is_none() && self.order == RowOrder::Received).then(|| self.arrived.iter().copied().collect());
+        Some(Plan { base, name: self.name.clone(), files, reading: self.reading.clone(), alone, had: now, first: self.files.iter().map(|f| f.first).collect(), version: self.version, order: self.order, arrived, uids: self.files.iter().map(|f| f.uid).collect(), ticks: self.ticks })
     }
 
     /// A file waits on a lost connection or on a sign-in: the UI keeps
@@ -1275,6 +1514,7 @@ impl LiveSpace {
         for f in &mut self.files {
             f.swapped = false;
         }
+        self.ticks = self.ticks.saturating_sub(p.ticks);
         self.rebuild = false;
         self.version += 1;
         Some(p.space)
@@ -1408,7 +1648,8 @@ mod tests {
         let (mut pay, tx2, _rx2) = fake(100);
         pay.name = "payment".into();
         pay.what = Follow::File("/srv/payment/app.log".into());
-        let mut s = LiveSpace::new("checkout-prod".into(), Limits::default());
+        // Merged by time: the Clock Offset orders the rows only there (row-order).
+        let mut s = LiveSpace::new("checkout-prod".into(), Limits::default()).with_order(RowOrder::Time);
         s.add(api);
         s.add(pay);
         tx1.try_send(SourceEvent::Tail { lines: vec!["2026-12-08 10:42:07.112 INFO api POST /api/checkout".into()], generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
@@ -1439,7 +1680,8 @@ mod tests {
         let (mut wrk, tx_wrk, _rx2) = fake(10);
         wrk.name = "worker.log".into();
         wrk.what = Follow::File("/var/log/worker.log".into());
-        let mut s = LiveSpace::new("api".into(), Limits { window: 10, step: 10, full: 100 });
+        // Merged by time: a line of the other file lands above the view (in Received it would come last).
+        let mut s = LiveSpace::new("api".into(), Limits { window: 10, step: 10, full: 100 }).with_order(RowOrder::Time);
         // worker.log first: taking it out moves app.log to place 0.
         s.add(wrk);
         s.add(app);
@@ -1537,7 +1779,7 @@ mod tests {
         let (mut pay, tx2, _rx2) = fake(100);
         pay.name = "payment".into();
         pay.what = Follow::File("/srv/payment/app.log".into());
-        let mut s = LiveSpace::new("checkout-prod".into(), Limits::default());
+        let mut s = LiveSpace::new("checkout-prod".into(), Limits::default()).with_order(RowOrder::Time);
         s.add(api);
         s.add(pay);
         s.set_clock_offset("prod-2", 1200);
@@ -1935,6 +2177,298 @@ mod tests {
         let sp = s.commit(p).unwrap();
         assert_eq!(msgs(&sp).first().map(String::as_str), Some("api line 15"));
         assert_eq!(sp.len(), 10);
+    }
+
+    // ----- Row Order (openspec `row-order`): the order the lines came in, and Received
+
+    fn append(tx: &async_channel::Sender<SourceEvent>, lines: Vec<String>) {
+        tx.try_send(SourceEvent::Append { lines, bytes: vec![], streams: None, arrival_ms: None }).unwrap();
+    }
+
+    fn backfill(tx: &async_channel::Sender<SourceEvent>, lines: Vec<String>) {
+        tx.try_send(SourceEvent::Backfill { lines, generation: 0, bytes: vec![] }).unwrap();
+    }
+
+    /// A Live Log Space in Received (its default) of `app.log` and `worker.log`,
+    /// with the sender of each one's source, and the uid of each.
+    fn received(window: usize) -> (LiveSpace, async_channel::Sender<SourceEvent>, async_channel::Sender<SourceEvent>, u64, u64) {
+        let (app, tx_app, _r1) = fake(window);
+        let (mut wrk, tx_wrk, _r2) = fake(window);
+        wrk.name = "worker.log".into();
+        wrk.what = Follow::File("/var/log/worker.log".into());
+        let mut s = LiveSpace::new("api".into(), Limits { window, step: 10, full: 1000 });
+        s.add(app);
+        s.add(wrk);
+        let (a, w) = (s.files[0].uid, s.files[1].uid);
+        (s, tx_app, tx_wrk, a, w)
+    }
+
+    /// The order the lines came in, as a list.
+    fn arrived(s: &LiveSpace) -> Vec<(u64, i64)> {
+        s.arrived.iter().copied().collect()
+    }
+
+    #[test]
+    fn a_live_space_starts_in_received_and_keeps_only_orders_it_can_have() {
+        let mut s = LiveSpace::new("api".into(), Limits::default());
+        assert_eq!(s.order, RowOrder::Received);
+        // Auto is for a Static Log Space.
+        assert!(!s.set_row_order(RowOrder::Auto));
+        assert!(!s.set_row_order(RowOrder::Received), "the same order changes nothing");
+        s.load_order(RowOrder::Auto);
+        assert_eq!(s.order, RowOrder::Received);
+        s.load_order(RowOrder::File);
+        assert_eq!(s.order, RowOrder::File);
+        let version = s.version;
+        assert!(s.set_row_order(RowOrder::Time));
+        assert_eq!((s.order, s.version, s.rebuild), (RowOrder::Time, version + 1, true));
+    }
+
+    #[test]
+    fn received_adds_a_lagging_devices_line_at_the_end_without_building_the_space_again() {
+        let (mut s, tx_app, tx_wrk, a, w) = received(100);
+        tail(&tx_app, vec![at(1, 0, "app 1"), at(2, 0, "app 2")]);
+        s.pump();
+        let first = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&first), vec!["app 1", "app 2"]);
+        // worker.log's line is 10:00:01.500: by time it goes between the two; as received it goes last.
+        append(&tx_wrk, vec![at(1, 500, "wrk 1")]);
+        s.pump();
+        let next = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&next), vec!["app 1", "app 2", "wrk 1"]);
+        assert_eq!(next.lineage(), first.lineage(), "added to the last build: no rebuild");
+        assert_eq!(arrived(&s), vec![(a, 0), (a, 1), (w, 0)]);
+        // The row keeps the key of its line.
+        assert_eq!(next.row_key(2), Some((w, 0)));
+        // The same lag in Time is a space built again, with the line in its place.
+        assert!(s.set_row_order(RowOrder::Time));
+        let by_time = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&by_time), vec!["app 1", "wrk 1", "app 2"]);
+        assert_ne!(by_time.lineage(), next.lineage());
+    }
+
+    #[test]
+    fn a_tick_is_sorted_by_its_own_time_then_by_file_and_goes_after_every_row() {
+        let (mut s, tx_app, tx_wrk, _a, _w) = received(100);
+        tail(&tx_app, vec![at(1, 0, "app 1")]);
+        s.pump();
+        let first = s.build(8, 2).unwrap();
+        // One tick: app at :03, worker at :02.900 and at :03 too. The worker's earlier line comes
+        // first; the equal times keep the file order (app.log before worker.log).
+        append(&tx_app, vec![at(3, 0, "app 3")]);
+        append(&tx_wrk, vec![at(3, 0, "wrk 3"), at(2, 900, "wrk 2.9")]);
+        s.pump();
+        let next = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&next), vec!["app 1", "wrk 2.9", "app 3", "wrk 3"]);
+        assert_eq!(next.lineage(), first.lineage());
+        // Its lines are in the sequence in that order.
+        let keys: Vec<Option<(u64, i64)>> = (0..4).map(|n| next.row_key(n)).collect();
+        assert_eq!(keys.iter().map(|k| k.map(|k| k.0)).collect::<Vec<_>>(), vec![Some(s.files[0].uid), Some(s.files[1].uid), Some(s.files[0].uid), Some(s.files[1].uid)]);
+        assert_eq!(arrived(&s).len(), 4);
+    }
+
+    #[test]
+    fn the_order_lines_came_in_is_kept_in_time_and_found_again_in_received() {
+        let (mut s, tx_app, tx_wrk, _a, _w) = received(100);
+        tail(&tx_app, vec![at(1, 0, "app 1"), at(3, 0, "app 3")]);
+        s.pump();
+        s.build(8, 2);
+        append(&tx_wrk, vec![at(2, 0, "wrk 2")]);
+        s.pump();
+        let received = msgs(&s.build(8, 2).unwrap());
+        assert_eq!(received, vec!["app 1", "app 3", "wrk 2"]);
+        // In Time the lines still arrive, and are recorded.
+        assert!(s.set_row_order(RowOrder::Time));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 1", "wrk 2", "app 3"]);
+        append(&tx_app, vec![at(4, 0, "app 4")]);
+        append(&tx_wrk, vec![at(3, 500, "wrk 3.5")]);
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 1", "wrk 2", "app 3", "wrk 3.5", "app 4"]);
+        // Back: the rows come in the order the lines came, the Time ones included.
+        assert!(s.set_row_order(RowOrder::Received));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 1", "app 3", "wrk 2", "wrk 3.5", "app 4"]);
+        // One file after another.
+        assert!(s.set_row_order(RowOrder::File));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 1", "app 3", "app 4", "wrk 2", "wrk 3.5"]);
+    }
+
+    #[test]
+    fn two_pumps_before_a_build_keep_each_ticks_own_order() {
+        let (mut s, tx_app, tx_wrk, _a, _w) = received(100);
+        tail(&tx_app, vec![at(5, 0, "app 5")]);
+        s.pump();
+        s.build(8, 2);
+        // Two pumps, then one build (the first was not taken in): the lines of
+        // the second tick are not sorted in among those of the first.
+        append(&tx_app, vec![at(7, 0, "app 7")]);
+        s.pump();
+        append(&tx_wrk, vec![at(6, 0, "wrk 6")]);
+        s.pump();
+        let sp = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&sp), vec!["app 5", "app 7", "wrk 6"]);
+        // Built again from the sequence, the same.
+        s.set_row_order(RowOrder::Time);
+        s.set_row_order(RowOrder::Received);
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 5", "app 7", "wrk 6"]);
+    }
+
+    #[test]
+    fn a_trim_drops_only_the_lines_that_left_and_keeps_the_order_of_the_rest() {
+        let (mut s, tx_app, tx_wrk, a, w) = received(10);
+        tail(&tx_app, (1..7).map(|i| at(i, 0, &format!("app {i}"))).collect());
+        s.pump();
+        s.build(8, 2);
+        append(&tx_wrk, vec![at(3, 500, "wrk 1"), at(4, 500, "wrk 2")]);
+        s.pump();
+        let before = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&before), vec!["app 1", "app 2", "app 3", "app 4", "app 5", "app 6", "wrk 1", "wrk 2"]);
+        let key = before.row_key(5);
+        // app.log holds 12 lines, past its Live Window of 10 and a tenth: app 1 and app 2 leave.
+        append(&tx_app, (7..13).map(|i| at(i, 0, &format!("app {i}"))).collect());
+        s.pump();
+        assert_eq!(s.files[0].held(), 10);
+        let after = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&after), vec!["app 3", "app 4", "app 5", "app 6", "wrk 1", "wrk 2", "app 7", "app 8", "app 9", "app 10", "app 11", "app 12"]);
+        // The row of app 6 moved up two, its key stayed.
+        assert_eq!((after.row_key(3), key), (key, Some((a, 5))));
+        assert!(arrived(&s).iter().all(|&(u, seq)| u != a || seq >= 2), "{:?}", arrived(&s));
+        assert_eq!(arrived(&s).iter().filter(|&&(u, _)| u == w).count(), 2);
+        // Built again from the sequence (a switch there and back): the same rows.
+        s.set_row_order(RowOrder::Time);
+        s.set_row_order(RowOrder::Received);
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), msgs(&after));
+    }
+
+    #[test]
+    fn older_lines_go_on_top_as_one_block_in_file_order_the_oldest_generation_above() {
+        let (mut s, tx_app, tx_wrk, a, w) = received(100);
+        tail(&tx_app, vec![at(10, 0, "app 10")]);
+        tail(&tx_wrk, vec![at(11, 0, "wrk 11")]);
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 10", "wrk 11"]);
+        // Load more: both files read older lines; app.log reads twice in one pump, the second read older.
+        backfill(&tx_app, vec![at(8, 0, "app 8"), at(9, 0, "app 9")]);
+        backfill(&tx_app, vec![at(6, 0, "app 6"), at(7, 0, "app 7")]);
+        backfill(&tx_wrk, vec![at(7, 500, "wrk 7.5")]);
+        s.pump();
+        let sp = s.build(8, 2).unwrap();
+        // One block (app.log's lines, then worker.log's) above the rows there were, which did not move.
+        assert_eq!(msgs(&sp), vec!["app 6", "app 7", "app 8", "app 9", "wrk 7.5", "app 10", "wrk 11"]);
+        assert_eq!(arrived(&s), vec![(a, -4), (a, -3), (a, -2), (a, -1), (w, -1), (a, 0), (w, 0)]);
+        // The keys of the lines there were are the same.
+        assert_eq!((sp.row_key(5), sp.row_key(6)), (Some((a, 0)), Some((w, 0))));
+        // A new line still goes at the end.
+        append(&tx_wrk, vec![at(5, 0, "wrk 5")]);
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()).last().map(String::as_str), Some("wrk 5"));
+    }
+
+    #[test]
+    fn paused_lines_are_added_when_resumed_in_the_order_they_came() {
+        let (mut s, tx_app, _tx_wrk, a, _w) = received(100);
+        tail(&tx_app, vec![at(1, 0, "app 1")]);
+        s.pump();
+        s.build(8, 2);
+        s.pause();
+        append(&tx_app, vec![at(2, 0, "app 2")]);
+        append(&tx_app, vec![at(3, 0, "app 3")]);
+        s.pump();
+        // Pause does not touch the order: what waits is not in it yet.
+        assert_eq!(arrived(&s), vec![(a, 0)]);
+        assert!(s.plan().is_none());
+        s.resume();
+        s.pump();
+        assert_eq!(arrived(&s), vec![(a, 0), (a, 1), (a, 2)]);
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 1", "app 2", "app 3"]);
+    }
+
+    #[test]
+    fn a_file_swapped_removed_cleared_or_read_again_leaves_the_order() {
+        let (mut s, tx_app, tx_wrk, a, w) = received(100);
+        tail(&tx_app, vec![at(1, 0, "app 1"), at(2, 0, "app 2")]);
+        s.pump();
+        s.build(8, 2);
+        tail(&tx_wrk, vec![at(1, 500, "wrk 1")]);
+        s.pump();
+        s.build(8, 2);
+        assert_eq!(arrived(&s), vec![(a, 0), (a, 1), (w, 0)]);
+        // Edit… swaps worker.log for another file: its lines go, the new file starts fresh.
+        let (mut c, tx_c, _rc) = fake(100);
+        c.name = "other.log".into();
+        c.what = Follow::File("/var/log/other.log".into());
+        let c_uid = c.uid;
+        assert_eq!(s.swap(1, c), Some("worker.log".to_string()));
+        assert_eq!(arrived(&s), vec![(a, 0), (a, 1)]);
+        tail(&tx_c, vec![at(4, 0, "other 4")]);
+        s.pump();
+        assert_eq!(arrived(&s), vec![(a, 0), (a, 1), (c_uid, 1)], "places go on from the old file's");
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 1", "app 2", "other 4"]);
+        // The file read again from scratch (a new Starting Time) starts again; the other file's lines stay.
+        let (tx2, events) = async_channel::unbounded();
+        let (commands, _r2) = async_channel::unbounded();
+        assert!(s.reread(0, SourceHandle { events, commands }));
+        assert_eq!(arrived(&s), vec![(c_uid, 1)]);
+        tx2.try_send(SourceEvent::Tail { lines: vec![at(9, 0, "app 9")], generation: 0, bytes: vec![], end_offset: 0 }).unwrap();
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["other 4", "app 9"]);
+        // A file taken out takes its lines.
+        assert!(s.remove(1).is_some());
+        assert_eq!(arrived(&s).len(), 1);
+        assert!(arrived(&s).iter().all(|&(u, _)| u == a));
+        // Clear: the sequence starts again.
+        assert_eq!(s.clear(), 1);
+        assert!(arrived(&s).is_empty());
+        append(&tx2, vec![at(10, 0, "app 10")]);
+        s.pump();
+        assert_eq!(arrived(&s).len(), 1);
+    }
+
+    #[test]
+    fn a_dormant_space_keeps_the_order_lines_came_in() {
+        let (mut s, tx_app, tx_wrk, _a, _w) = received(100);
+        tail(&tx_app, vec![at(2, 0, "app 2")]);
+        s.pump();
+        s.build(8, 2);
+        let before = arrived(&s);
+        // No tab reads it: its sources are Paused and it reads nothing; the order stays.
+        assert!(s.set_hidden(true));
+        s.pump();
+        assert_eq!(arrived(&s), before);
+        assert!(s.set_hidden(false));
+        // A line sent meanwhile comes with the next pump, after the rows there are.
+        append(&tx_wrk, vec![at(1, 0, "wrk 1")]);
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 2", "wrk 1"]);
+    }
+
+    #[test]
+    fn the_clock_offset_is_kept_but_applies_only_in_time() {
+        let (mut s, tx_app, tx_wrk, _a, _w) = received(100);
+        // api.log is on prod-1, worker.log on prod-2 (whose clock is 1.2 s slow).
+        s.files[0].device = "prod-1".into();
+        tail(&tx_app, vec!["2026-12-08 10:42:07.112 INFO api one".into()]);
+        s.pump();
+        s.build(8, 2);
+        tail(&tx_wrk, vec!["2026-12-08 10:42:05.980 INFO payment two".into()]);
+        s.pump();
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api one", "payment two"]);
+        // Received: set and kept, but it neither orders the rows nor shows (no build is asked for).
+        assert!(s.set_clock_offset("prod-2", 1200));
+        assert_eq!(s.clock_offset("prod-2"), 1200);
+        assert_eq!((s.offset_for_row(0), s.offset_for_row(1)), (0, 0));
+        assert!(s.build(8, 2).is_none());
+        // Time: the offset applies as it was set; raw time takes it off, still kept.
+        assert!(s.set_row_order(RowOrder::Time));
+        assert_eq!((s.offset_for_row(0), s.offset_for_row(1)), (0, 1200));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api one", "payment two"]);
+        assert!(s.set_raw_time(true));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["payment two", "api one"]);
+        assert!(s.set_raw_time(false));
+        s.build(8, 2);
+        // Back in Received it is ignored again, and still there.
+        assert!(s.set_row_order(RowOrder::Received));
+        assert_eq!((s.clock_offset("prod-2"), s.offset_for_row(1)), (1200, 0));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["api one", "payment two"]);
     }
 
     #[test]

@@ -9,7 +9,10 @@
 //! row opens its tab (or shows the one it has), its files merged; a click on
 //! a file opens its File View, a tab of its own. A right-click, or the ⋯ of a
 //! hovered row, shows what can be done to it (`actions`). A space's row
-//! can be dragged up or down to put the Log Space elsewhere in the list.
+//! can be dragged up or down to put the Log Space elsewhere in the list; a
+//! file of a space of several can be dragged onto another file to put it
+//! elsewhere in the order of the Log Space's files (the files of a Rotation
+//! Chain are one block, and move together).
 
 use crate::actions::Target;
 use crate::kit::*;
@@ -22,6 +25,13 @@ use nsh_core::{DragEvent, DragValue};
 #[derive(Clone, Copy)]
 struct SpaceDrag(u64);
 
+/// Payload carried when dragging a file row of a Log Space (its place in the space).
+#[derive(Clone, Copy)]
+struct FileDrag {
+    space: u64,
+    file: usize,
+}
+
 /// The sidebar's own state: the spaces whose files are hidden.
 #[derive(Clone, Copy)]
 pub struct Sidebar {
@@ -30,11 +40,14 @@ pub struct Sidebar {
     pub hover: Signal<Option<(u64, Option<usize>)>>,
     /// Drop destination currently hovered during a space drag: `(target_id, below)`.
     drop_over: Signal<Option<(u64, bool)>>,
+    /// Drop destination currently hovered during a file drag: `(space, file, below)`, the file
+    /// being the one at the edge of the block the dragged file would go next to.
+    file_over: Signal<Option<(u64, usize, bool)>>,
 }
 
 impl Sidebar {
     pub fn new() -> Self {
-        Sidebar { collapsed: signal(Vec::new()), hover: signal(None), drop_over: signal(None) }
+        Sidebar { collapsed: signal(Vec::new()), hover: signal(None), drop_over: signal(None), file_over: signal(None) }
     }
 }
 
@@ -159,6 +172,9 @@ struct SpaceRow {
     /// A space of one file whose lines have no time of their own (the "Arrival time" flag on its row).
     arrival: bool,
     files: Vec<FileRow>,
+    /// The places of its files as the sidebar lists and drags them: in the order of the Log
+    /// Space's files, a Rotation Chain together as one block (empty: a space of one file).
+    blocks: Vec<Vec<usize>>,
 }
 
 /// One file's row under its Log Space.
@@ -210,6 +226,8 @@ fn tree_of(w: Ws) -> Tree {
                     ([one], None) => format!("{} · Static", one.1),
                     (fs, None) => format!("Static Log Space · {} files · {}", fs.len(), common_dir(fs.iter().map(|f| std::path::Path::new(&f.1)))),
                 };
+                // The names the order and the Rotation Chains are worked out from.
+                let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
                 let files: Vec<FileRow> = files
                     .into_iter()
                     .enumerate()
@@ -230,6 +248,7 @@ fn tree_of(w: Ws) -> Tree {
                     .collect();
                 let arrival = matches!(files.as_slice(), [one] if one.arrival);
                 SpaceRow {
+                    blocks: if files.len() > 1 { e.file_blocks(&names.iter().map(String::as_str).collect::<Vec<_>>()) } else { Vec::new() },
                     id,
                     name: e.name.clone(),
                     open: !collapsed.contains(&id),
@@ -262,6 +281,7 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
     for e in rows {
         let id = e.id;
         let files = e.files;
+        let blocks = e.blocks;
         let many = files.len() > 1;
         let open = e.open;
         let arrival_here = e.arrival;
@@ -350,21 +370,70 @@ fn spaces_tree(w: Ws, tree: Tree) -> View {
             })
             .child(hovered(w, outer.child(more(w, (id, None), Target::Space(id), dot_id)), (id, None)));
         if many && open {
-            for (i, f) in files.into_iter().enumerate() {
+            // In the order of the Log Space's files (each row keeps its place `i` in the space).
+            let listed: Vec<usize> = if blocks.is_empty() { (0..files.len()).collect() } else { blocks.concat() };
+            let mut by_place: Vec<Option<FileRow>> = files.into_iter().map(Some).collect();
+            for i in listed {
+                let Some(f) = by_place.get_mut(i).and_then(Option::take) else { continue };
                 let on = shown == Some((id, Some(i)));
-                let file_row = row_ground(view().h(px(size::ROW_H)).flex_row().items_center().pl(px(FILE_INDENT - sp::XS)), on).child(
+                let preview_name = f.name.clone();
+                let blocks_here = blocks.clone();
+                let file_row = row_ground(view().h(px(size::ROW_H)).relative().flex_row().items_center().pl(px(FILE_INDENT - sp::XS)), on).child(
                     row_of(ic::FILE, f.name, f.device, on, f.missing.then(|| id_missing(id, Some(i))), f.utf16.then(|| id_utf16(id, Some(i))))
                         .flex_1()
                         .min_w(px(0.0))
                         .cursor_pointer()
                         .test_id(&format!("space-{id}-file-{i}"))
                         .tooltip(tip(f.tooltip))
+                        .drag_value(DragValue::new(FileDrag { space: id, file: i }))
+                        .drag_preview(space_preview(ic::FILE, preview_name))
                         .on_press(move || {
                             w.follow_off();
                             w.open_entry(id, Some(i))
                         })
                         .on_context_menu(move |_: &ContextMenuEvent| w.popup_actions(Target::File(id, i))),
                 );
+                // Dropped on another file of the same space: its block goes there. The line shows
+                // above or below the block the dragged file would go next to (the edge file of it).
+                let file_row = file_row
+                    .can_drop(move |val: &DragValue| val.downcast_ref::<FileDrag>().is_some_and(|d| d.space == id && d.file != i))
+                    .on_drag_over({
+                        let blocks = blocks_here.clone();
+                        move |ev: &DragEvent| {
+                            let Some(&FileDrag { space, file }) = ev.value.downcast_ref::<FileDrag>() else { return };
+                            if space != id {
+                                return;
+                            }
+                            let Some(below) = crate::saved::block_drop_below(&blocks, file, i) else { return };
+                            let Some(block) = blocks.iter().find(|b| b.contains(&i)) else { return };
+                            let edge = if below { block.last() } else { block.first() };
+                            if let Some(&edge) = edge
+                                && sb.file_over.get_untracked() != Some((id, edge, below))
+                            {
+                                sb.file_over.set(Some((id, edge, below)));
+                            }
+                        }
+                    })
+                    .on_drag_leave(move |_: &DragEvent| {
+                        if sb.file_over.get_untracked().is_some_and(|(s, ..)| s == id) {
+                            sb.file_over.set(None);
+                        }
+                    })
+                    .on_drop(move |ev: &DragEvent| {
+                        sb.file_over.set(None);
+                        let Some(&FileDrag { space, file }) = ev.value.downcast_ref::<FileDrag>() else { return };
+                        if space == id {
+                            w.move_file(id, file, i);
+                        }
+                    })
+                    .child(when(
+                        move || sb.file_over.get().is_some_and(|(s, f, _)| s == id && f == i),
+                        move || {
+                            let below = sb.file_over.get().is_some_and(|(_, _, b)| b);
+                            let line = view().absolute().left(px(sp::XS)).right(px(sp::XS)).h(px(sp::XXS)).bg(rgb(pal::ACCENT.get())).test_id(&format!("space-{id}-file-drop-{i}"));
+                            if below { line.bottom(px(0.0)) } else { line.top(px(0.0)) }
+                        },
+                    ));
                 // Most of its lines do not match the Log Space's Log Format (ADR-0022).
                 let file_row = if f.mismatch {
                     file_row.child(
@@ -580,5 +649,19 @@ mod tests {
         assert_eq!(space_drop_below(&order, 20, 20), None, "same space: no drop");
         assert_eq!(space_drop_below(&order, 10, 20), Some(true), "down onto next: line below");
         assert_eq!(space_drop_below(&order, 10, 30), Some(true), "down onto last: line below");
+    }
+
+    #[test]
+    fn a_rotation_chain_block_takes_the_drop_line_at_its_edge() {
+        // app.log.1 (0), app.log (2) are one block; worker.log (1) is another.
+        let blocks = vec![vec![0, 2], vec![1]];
+        // Dragging worker.log up onto app.log: above the block, at its first file.
+        let below = crate::saved::block_drop_below(&blocks, 1, 2).unwrap();
+        assert!(!below);
+        assert_eq!(blocks.iter().find(|b| b.contains(&2)).and_then(|b| b.first()), Some(&0));
+        // Dragging app.log down onto worker.log: below it.
+        assert_eq!(crate::saved::block_drop_below(&blocks, 2, 1), Some(true));
+        // Two files of one chain are one block: no drop.
+        assert_eq!(crate::saved::block_drop_below(&blocks, 0, 2), None);
     }
 }

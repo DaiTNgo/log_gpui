@@ -329,7 +329,17 @@ pub fn shifted_time(w: Ws, r: &crate::file::ParsedRow) -> Option<String> {
     if ms == 0 || text.is_empty() {
         return None;
     }
+    // The Clock Offset applies only in the Row Order Time: in any other the cell shows the file's own time.
+    if !time_order_shown(w) {
+        return None;
+    }
     crate::live_sources::shown_time(text, ms)
+}
+
+/// Whether the rows of the Log Space shown are ordered by time (Row Order Time), which is
+/// when Clock Offsets and "Giờ như trong file" apply. Not tracked.
+fn time_order_shown(w: Ws) -> bool {
+    w.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.space.row_order().is_time()))
 }
 
 /// The name of the process a Logcat line came from: its `pid` looked up in
@@ -359,7 +369,8 @@ pub fn time_extra_chars(w: Ws) -> usize {
     let any = w.file.with_untracked(|f| f.as_ref().map(|f| f.id)).is_some_and(|id| {
         w.live.info.with_untracked(|m| m.get(&id).is_some_and(|i| i.files.iter().any(|f| f.offset_ms != 0)))
     });
-    if any { crate::live_sources::SUFFIX_CHARS } else { 0 }
+    // Outside Time no offset is shown beside a time.
+    if any && time_order_shown(w) { crate::live_sources::SUFFIX_CHARS } else { 0 }
 }
 
 /// The Live state in the status bar: the connection (Follow is [`follow_chip`]).
@@ -761,6 +772,12 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             sep: formats_sep,
             run: Box::new(|| {}),
         });
+    }
+    // Order ▸ and Sort files by ▸: on the space's row, when it follows several files.
+    if matches!(t, Target::Space(_)) {
+        out.extend(crate::actions::order_items(w, id, info.files.len()));
+        // Every line the Live Window holds, in the order shown, as one file.
+        out.push(Item { sub: None, label: "Copy as one file", sep: false, run: Box::new(move || crate::copy_one_file::copy_as_one_file(w, id)) });
     }
     let rename_t = match t {
         Target::File(id, i) if info.files.len() > 1 => Target::File(id, i),
