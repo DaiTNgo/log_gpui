@@ -24,10 +24,10 @@ mod fake_shell;
 
 pub use adb::{AdbInfo, AdbRemote, LogcatSpec};
 pub use remote::{
-    CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, Pipe, Remote, ResumeFrom, Router, Shell, ShellIn, download_until, glob_newest, glob_picks, is_glob, remote, set_remote,
+    CANCELLED, ConnEvent, ExecOut, FileEntry, FileStat, Follow, PairError, Paired, Pipe, Remote, ResumeFrom, Router, Shell, ShellIn, Wrote, beside, download_until, glob_newest, glob_picks, is_glob, local_meta, mode_to_set, remote, set_local_mtime, set_remote, write_tag,
 };
 pub use ssh::SshRemote;
-pub use store::Store;
+pub use store::{HOST_MESSAGE, Invalid, PORT_MESSAGE, Store, free_name_by};
 #[cfg(any(test, feature = "testing"))]
 pub use fake::FakeRemote;
 
@@ -74,17 +74,16 @@ impl Kind {
             Kind::Browser => "Reads the Console of the tabs of Chrome or Edge.",
         }
     }
-    /// Whether a Device of this type has a Device Shell (`ssh`): only SSH
-    /// for now; ADB gets `adb shell` with Device Files (openspec
-    /// `adb-files`). The others' tab is the part that chooses what to read.
+    /// Whether a Device of this type has a Device Shell (`ssh`, `adb shell`):
+    /// SSH and ADB. The others' tab is the part that chooses what to read.
     /// The one place that says so.
     pub fn has_shell(self) -> bool {
-        matches!(self, Kind::Ssh)
+        matches!(self, Kind::Ssh | Kind::Adb)
     }
-    /// Whether a Device of this type has Device Files (and Transfers): only
-    /// SSH for now; ADB with `adb-files`.
+    /// Whether a Device of this type has Device Files (and Transfers): SSH
+    /// and ADB.
     pub fn has_files(self) -> bool {
-        matches!(self, Kind::Ssh)
+        matches!(self, Kind::Ssh | Kind::Adb)
     }
     /// Whether a Device of this type runs Terminal Commands: only SSH and
     /// ADB. The Commands tab's "Connection Types" row, "Run on" and the run
@@ -208,6 +207,19 @@ impl Device {
         }
     }
 
+    /// The name Add gives this Device when its Name is empty, before it is made free: SSH and
+    /// Telnet the host, a Browser `browser-<port>`, ADB the serial (or, over Wi-Fi, the address),
+    /// Serial its port. Empty when there is nothing to name it by yet.
+    pub fn default_name(&self) -> String {
+        match self.kind {
+            Kind::Ssh | Kind::Telnet => self.host.trim().to_string(),
+            Kind::Browser if self.port == 0 => String::new(),
+            Kind::Browser => format!("browser-{}", self.port),
+            Kind::Adb => [self.adb_serial.trim(), self.host.trim()].into_iter().find(|s| !s.is_empty()).unwrap_or_default().to_string(),
+            Kind::Serial => self.serial_port.trim().to_string(),
+        }
+    }
+
     /// Changes the Connection Type, as the form's "Connect with" does: the port goes to the new
     /// kind's usual one (22, 23, 5555, 9222) while it still holds the old kind's usual one, so a
     /// port the user typed stays. Host and the other fields keep their text.
@@ -216,6 +228,17 @@ impl Device {
             self.port = Device::new("", kind).port;
         }
         self.kind = kind;
+    }
+
+    /// How an SSH Device signs in, as a Server keeps it.
+    pub fn auth(&self) -> log_core::remote::server::AuthMethod {
+        use log_core::remote::server::AuthMethod;
+        match self.sign_in {
+            SignIn::Agent => AuthMethod::Agent { socket: Default::default(), preferred_key: None },
+            SignIn::Key => AuthMethod::Key { path: self.key_path.clone() },
+            SignIn::Password if self.asks => AuthMethod::KeyboardInteractive,
+            SignIn::Password => AuthMethod::Password,
+        }
     }
 
     /// ADB: its default app (the Device Variable `package`) as written,
@@ -370,11 +393,6 @@ pub fn dir_of(path: &str) -> String {
 pub fn vars_text(vars: &[(String, String)]) -> String {
     vars.iter().map(|(n, v)| format!("{n} = {v}")).collect::<Vec<_>>().join("\n")
 }
-
-/// The names a Device Variable cannot have, as the Settings hint says them:
-/// `args` and names of only digits are what is typed after a command;
-/// `device` and `user` are the Device's own.
-pub const RESERVED_VARS: &str = "args, device, user or only digits";
 
 /// A line of the Variables field that is not kept, and why.
 #[derive(Clone, PartialEq, Debug)]
@@ -542,8 +560,8 @@ mod tests {
         let built: Vec<Kind> = Kind::ALL.into_iter().filter(|k| k.built()).collect();
         assert_eq!(built, vec![Kind::Ssh, Kind::Adb, Kind::Browser]);
         assert!(!Kind::Serial.built() && !Kind::Telnet.built());
-        // ADB reads its Logcat and runs commands; Files and the Shell come with `adb-files`.
-        assert!(Kind::Adb.runs_commands() && !Kind::Adb.has_files() && !Kind::Adb.has_shell());
+        // ADB reads its Logcat, runs commands, and has Files and a Shell like SSH.
+        assert!(Kind::Adb.runs_commands() && Kind::Adb.has_files() && Kind::Adb.has_shell());
     }
 
     #[test]
@@ -603,13 +621,12 @@ mod tests {
     }
 
     #[test]
-    fn only_ssh_has_a_shell_and_files_ssh_and_adb_run_commands() {
+    fn ssh_and_adb_have_a_shell_files_and_run_commands() {
         assert_eq!(Kind::ALL.len(), 5);
         assert_eq!(Kind::command_kinds(), vec![Kind::Ssh, Kind::Adb]);
         for k in Kind::ALL {
-            let ssh = k == Kind::Ssh;
             let ssh_or_adb = matches!(k, Kind::Ssh | Kind::Adb);
-            assert_eq!((k.has_shell(), k.has_files(), k.runs_commands()), (ssh, ssh, ssh_or_adb), "{k:?}");
+            assert_eq!((k.has_shell(), k.has_files(), k.runs_commands()), (ssh_or_adb, ssh_or_adb, ssh_or_adb), "{k:?}");
             // Connecting at all is only what is built.
             assert_eq!(Device::new("x", k).supported(), k.built());
         }

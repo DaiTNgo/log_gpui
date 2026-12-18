@@ -9,6 +9,10 @@
 //! `read_rotated`). The Break between two Generations, and the one at the
 //! top, name the file of their own Generation (devices-review 12).
 //!
+//! The Live Log Space follows one file, so its Row Order (Received) shows its
+//! lines as a file's own order, and the older Generations read above it come
+//! as one block on top (the same rows as by time).
+//!
 //! Its own test binary: the config folder and the fake are per process.
 //! Needs the `[patch]` of `.cargo/config.toml`: run `bench/make-qjs-patch.sh` first.
 

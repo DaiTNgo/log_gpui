@@ -38,6 +38,10 @@ _Avoid_: Stream, Stream Column (that is a Remote Command's stdout/stderr), file 
 The tab where every app-wide setting is changed, opened by the gear in the title bar or ⌘,. Its pages are Appearance, Log view, Live & remote, Memory, Agents, Keymap, Log Formats and Terminal commands. A change applies at once and is kept; a changed value can be put back to its default.
 _Avoid_: Preferences, options, config window.
 
+**Data Font**:
+The font of the log rows and of all monospace text, and the size of the log rows, both set on the Appearance page of Settings (Data Font: a family name as installed on this computer, empty or not found: the IBM Plex Mono the app brings; Data Font Size: 8 to 32 pt). Rows grow in height with the size, columns in width. The UI text (IBM Plex Sans) and the Terminal keep their own font.
+_Avoid_: Text size, editor font.
+
 
 **Keymap**:
 Which Shortcut runs which Command of the Command Palette, changed on the Keymap page of Settings and kept in `keymap.json` as the changed Commands only. A Command can have several Shortcuts; giving one a Shortcut another Command had moves it. A Shortcut without ⌘ or ⌥ works only while no text field has the cursor. The Fixed Keys (Esc, the arrow keys, ⌘C, ⌘1–⌘9, ⌘Tab) cannot be taken. The Focus Window keeps its own fixed keys.
@@ -103,9 +107,17 @@ _Avoid_: SSH file, server log.
 A file on a Device that holds an earlier Generation of a Remote File: it sits in the same folder and is recognised by its name (`<name>.<N>`, `<name>-<YYYYMMDD>`, `<name>-<YYYY-MM-DD>`, with or without a `.gz`, `.bz2`, `.xz` or `.zst` suffix). A Rotated File is not a Remote File of its own: it shows as the Generations above the current file.
 _Avoid_: Backup file, old log, archive log.
 
+**Rotation Chain**:
+The files of a Static Log Space whose names mark them as rotations of one file: `<name>.<N>`, with or without a compression suffix, or `<name>-<YYYYMMDD>` and `<name>-<YYYY-MM-DD>` (the same name rules as a Rotated File). By default the highest number is the oldest, as in logrotate; the direction of the numbering is set per Log Space. In Auto order a Rotation Chain is read file after file, oldest first, and then merged by time with the other files. In the file list it is dragged as one block. It is a notion of the Static Log Space: on a Device the same files are Rotated Files, shown as Generations.
+_Avoid_: Log set, rotation group, Generation (that is a stretch of lines of one live file).
+
 **Remote Copy**:
 The content of a Remote File and the Rotated Files chosen, read whole once into the app's data folder and added to a Static Log Space as `<server>:<path>`. A Remote Copy is static and read-only: it does not follow the file on the Device until the user chooses Reload.
 _Avoid_: Download, snapshot, cached file.
+
+**Copy as one file**:
+An action of a Live Log Space that writes every line its Live Window holds, in the order shown (Filter and Quick Hide do not count), Continuation Lines included, to one file `<Log Space name>-<YYYYMMDD-HHMMSS>.log` in the `copies` folder of the app's data folder, and opens it as a new Static Log Space. The text of each line is unchanged and nothing is added to it, so any editor reads the file. A hidden companion `<same>.log.sources` records the Source File of each line; when the app opens a `.log` that has a companion with one entry per line, the Source Column names the original Source Files and the Row Order is File, so the rows keep the order they were copied in. Without its companion the file opens as one plain file. It is written off the UI thread, with progress in the status bar.
+_Avoid_: Export, Save as, Save output (that writes what one Remote Command printed), Snapshot.
 
 **Live Glob**:
 A glob on one Device, kept by a Live Log Space, whose matching files are the space's Remote Files, including files that appear after it was added. The glob may only be in the file name. Edit… changes its pattern, folder or Device in place: files that still match go on untouched, files that stop matching are removed (not Gone), new matches are added, and the dialog previews `+N files · −M files · K kept` first.
@@ -116,8 +128,16 @@ The list of where a Live Log Space gets its lines, opened from the top bar of it
 _Avoid_: Inputs, feeds, streams (a Stream is the output channel of a Remote Command).
 
 **Clock Offset**:
-A number of milliseconds the user sets for one Device in one Live Log Space (not for the Device itself), 0 by default, in steps of 100 ms from −1 hour to +1 hour, kept with the Log Space across restarts. The time of every line from that Device is its time in the file plus the offset for ordering on the timeline, Time Range, Go to Time and Time Delta; the time parsed in the Line Index is never changed. The TIMESTAMP cell of an adjusted line shows the adjusted time with the offset (`10:42:07.180 +1.20s`), and the switch "Times as in the file" in Sources shows and orders the lines by the original times, keeping the offsets. The app never sets or changes an offset by itself (L8). ⌘Z undoes the last change.
+A number of milliseconds the user sets for one Device in one Live Log Space (not for the Device itself), 0 by default, in steps of 100 ms from −1 hour to +1 hour, kept with the Log Space across restarts. The time of every line from that Device is its time in the file plus the offset for ordering on the timeline, Time Range, Go to Time and Time Delta; the time parsed in the Line Index is never changed. The TIMESTAMP cell of an adjusted line shows the adjusted time with the offset (`10:42:07.180 +1.20s`), and the switch "Times as in the file" in Sources shows and orders the lines by the original times, keeping the offsets. The app never sets or changes an offset by itself (L8). It shows, and it orders the rows, only when the Row Order is Time. ⌘Z undoes the last change.
 _Avoid_: Time shift, skew correction, timezone (an offset beyond an hour is a timezone, out of scope), auto-sync.
+
+**Row Order**:
+A setting of each Log Space that decides how its rows are ordered: **Received** (a Live Log Space only: the lines in the order the app got them, the way `tail -f` and logcat show them; a tick's lines are sorted by their own time and then added at the end, so a build only adds rows at the end or drops them from the front), **Time** (merged by timestamp), **File** (one file after another, each in its own line order, in the order of the files of the Log Space) and **Auto** (a Static Log Space only: each Rotation Chain in File order, merged by Time with the other files). A Live Log Space starts in Received and a Static Log Space in Auto (ADR-0036). It is kept with the Log Space across restarts. The app records the order lines arrived in even in Time, so the user can switch back and forth; switching keeps the line being read and the selected line. Clock Offset shows and applies only in Time (the values set are kept). Received is the order of arrival of lines to the app, not an **Arrival Time**: Arrival Time is a time given to one line that has none of its own, and the Row Order of a Log Space does not give any line a time.
+_Avoid_: Sort order, Sort by, ordering mode, Receive order.
+
+**Late Line**:
+A line, not a Continuation Line, whose own time is earlier than the newest time among the rows above it, so it shows out of time order: a Device that lags, or a clock that went back. Its TIMESTAMP cell is muted with ↩ and a tooltip says how late it is. It is shown in every Row Order that is not Time. Where rows are not in time order, Time Gap skips Late Lines, the Inspector's Time band shows negative values, Go to time goes to the first row from the top whose time is at or after the target, and the first and last time of the Log Space are its real minimum and maximum. A Late Line only says the time went backwards; it does not tell a line written late from a wrong clock.
+_Avoid_: Out-of-order line, Delayed line, Straggler.
 
 **Stopped Live Glob**:
 A Live Glob the user has stopped watching: the files it already brought keep reading live, but it adds no new matching files until the user resumes it. Stopping is not Pause: lines keep arriving.
@@ -196,7 +216,7 @@ A question the server asks while signing in (keyboard-interactive), such as a pa
 _Avoid_: 2FA dialog, OTP box.
 
 **Jump Server**:
-A Device that the app connects through to reach another Device that is not directly reachable.
+A Device that the app connects through to reach another Device that is not directly reachable. It is always a saved SSH Device, chosen under Route in the form of the Device that goes through it; the form's Route menu also offers "Add new Jump Server…", a small panel (host, port, user, name, how to sign in) that saves the new SSH Device at once and chooses it, so the user need not leave the form to Add it first. The new Device is an ordinary Device; the choice is a draft of the form like the rest, kept by its Save or Add.
 _Avoid_: Bastion, proxy, jump host.
 
 ### Live

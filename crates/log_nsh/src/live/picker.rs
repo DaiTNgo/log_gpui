@@ -928,7 +928,7 @@ const OPT_FIELD_SM_W: f32 = 150.0; // token-ok: a file name, glob or time field
 
 /// A mono field of Options, `w_px` wide.
 fn opt_field(w_px: f32, label: &'static str, id: &'static str) -> nsh_core::element::Input {
-    input().w(px(w_px)).h(px(size::BTN)).px(px(sp::SM)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).font_family(MONO).text_size(px(font::MONO)).label(label).test_id(id)
+    input().w(px(w_px)).h(px(size::BTN)).px(px(sp::SM)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).font_family(crate::kit::mono_family()).text_size(px(font::MONO)).label(label).test_id(id)
 }
 
 /// The folder and the file name (or glob) apart: each edits the typed path.
@@ -953,7 +953,12 @@ fn folder_files(w: Ws) -> View {
 /// Start from (Follow), or Rotated (Copy).
 fn start_row(w: Ws) -> impl IntoElement {
     let o = w.pk.opt;
+    // An ADB Device's files have no Starting Time and no Rotated Files (openspec adb-files): the row is not there.
+    let adb = computed(move || w.dev.get(&typed_parts(w).0).is_some_and(|d| d.kind == device::Kind::Adb));
     dynamic(move || {
+        if adb.get() {
+            return view();
+        }
         if o.copy.get() {
             let rot = o.rot.get();
             let (_, _, _) = typed_parts(w);

@@ -52,6 +52,16 @@ fn until(app: &mut Headless, what: &str, f: impl Fn(&Headless) -> bool) {
     panic!("never: {what}\n{:?}", texts(app));
 }
 
+/// When the file `p` of this computer last changed, in seconds.
+fn secs(p: &Path) -> u64 {
+    std::fs::metadata(p).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+fn set_secs(p: &Path, s: u64) {
+    let f = std::fs::OpenOptions::new().write(true).open(p).unwrap();
+    f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(s)).unwrap();
+}
+
 fn uri(p: &Path) -> String {
     format!("file://{}", p.display())
 }
@@ -150,6 +160,9 @@ fn device_files_transfer() {
     until(&mut app, "folder sent", |_| fake.content("/srv/app/conf/sub/b.yaml").as_deref() == Some("b"));
     app.press("id:dev-panel-transfers").unwrap();
     until(&mut app, "folder uploaded", |a| has_part(a, "Uploaded · 2/2 files"));
+    // The folder keeps its time on the Device.
+    let tree_secs = secs(&tree);
+    until(&mut app, "folder time kept", |_| fake.mtime_of("/srv/app/conf/") == Some(tree_secs));
     app.press("id:dev-xclear").unwrap();
 
     // ---- A name already there: asked; Keep both, Skip, Overwrite.
@@ -181,13 +194,82 @@ fn device_files_transfer() {
     app.press("id:dev-clash-over").unwrap();
     until(&mut app, "overwritten", |_| fake.content("/srv/app/config.yaml").as_deref() == Some("new: 2\n"));
 
-    // ---- A folder downloads whole, its tree kept, under a name free in the Download folder.
-    std::fs::create_dir_all(root.join("downloads/logs")).unwrap();
+    // ---- An Overwrite cancelled halfway leaves the file as it was.
+    app.press("id:dev-panel-transfers").unwrap();
+    app.press("id:dev-xclear").unwrap();
+    app.press("id:dev-panel-files").unwrap();
+    fake.set_upload_ms(3000);
+    std::fs::write(&cfg, "newer: 3\n").unwrap();
+    app.drop_files("id:dev-drop-target", vec![uri(&cfg)]).unwrap();
+    until(&mut app, "asked to overwrite", |a| shows(a, "id:dev-clash"));
+    app.press("id:dev-clash-over").unwrap();
+    app.press("id:dev-panel-transfers").unwrap();
+    let running = || (1..400).map(|i| format!("id:dev-x-cancel-{i}")).collect::<Vec<_>>();
+    until(&mut app, "the overwrite runs", |a| running().iter().any(|s| shows(a, s)));
+    let c = running().into_iter().find(|s| shows(&app, s)).unwrap();
+    app.press(&c).unwrap();
+    until(&mut app, "cancelled", |a| has_part(a, "Cancelled"));
+    settle(&mut app, 300);
+    assert_eq!(fake.content("/srv/app/config.yaml").as_deref(), Some("new: 2\n"), "the file is as it was");
+    fake.set_upload_ms(50);
+    app.press("id:dev-xclear").unwrap();
+
+    // ---- A connection lost halfway through an Overwrite: the same.
+    fake.cut_uploads(true);
+    app.press("id:dev-panel-files").unwrap();
+    app.drop_files("id:dev-drop-target", vec![uri(&cfg)]).unwrap();
+    until(&mut app, "asked to overwrite again", |a| shows(a, "id:dev-clash"));
+    app.press("id:dev-clash-over").unwrap();
+    app.press("id:dev-panel-transfers").unwrap();
+    until(&mut app, "failed", |a| has_part(a, "Failed: Connection lost"));
+    assert_eq!(fake.content("/srv/app/config.yaml").as_deref(), Some("new: 2\n"), "the file is as it was");
+    fake.cut_uploads(false);
+    app.press("id:dev-xclear").unwrap();
+    app.press("id:dev-panel-files").unwrap();
+
+    // ---- A new file keeps the local file's time and mode.
+    let script = local.join("deploy.sh");
+    std::fs::write(&script, "#!/bin/sh\n").unwrap();
+    set_secs(&script, 1_700_000_000);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    app.drop_files("id:dev-drop-target", vec![uri(&script)]).unwrap();
+    until(&mut app, "script sent", |_| fake.has("/srv/app/deploy.sh"));
+    assert_eq!(fake.mtime_of("/srv/app/deploy.sh"), Some(1_700_000_000), "its time kept");
+    #[cfg(unix)]
+    assert_eq!(fake.perm_of("/srv/app/deploy.sh"), 0o755, "its mode kept");
+
+    // ---- An Overwrite keeps the mode of the file it replaces.
+    fake.put("/srv/app/secret.env", "a=1\n");
+    fake.set_perm("/srv/app/secret.env", 0o600);
+    let secret = local.join("secret.env");
+    std::fs::write(&secret, "b=2\n").unwrap();
+    app.drop_files("id:dev-drop-target", vec![uri(&secret)]).unwrap();
+    until(&mut app, "asked about secret.env", |a| shows(a, "id:dev-clash"));
+    app.press("id:dev-clash-over").unwrap();
+    until(&mut app, "secret.env replaced", |_| fake.content("/srv/app/secret.env").as_deref() == Some("b=2\n"));
+    assert_eq!(fake.perm_of("/srv/app/secret.env"), 0o600, "its mode stays");
+
+    // ---- A file written in place: its row says so.
+    fake.write_in_place("/srv/app/notes.txt");
+    let notes = local.join("notes.txt");
+    std::fs::write(&notes, "n\n").unwrap();
+    app.drop_files("id:dev-drop-target", vec![uri(&notes)]).unwrap();
+    app.press("id:dev-panel-transfers").unwrap();
+    until(&mut app, "in place said", |a| has_part(a, "Uploaded · written in place"));
+    app.press("id:dev-xclear").unwrap();
+    app.press("id:dev-panel-files").unwrap();
+
+    // ---- A folder downloads whole, its tree kept, under a name free in the Device's folder of the Download folder.
+    std::fs::create_dir_all(root.join("downloads/prod-2/logs")).unwrap();
     until(&mut app, "logs listed", |a| shows(a, "id:dev-file-logs"));
     app.press("id:dev-file-logs").unwrap();
     app.press("id:dev-download").unwrap();
-    until(&mut app, "folder downloaded", |_| root.join("downloads/logs (1)/deep/two.log").exists());
-    assert_eq!(std::fs::read_to_string(root.join("downloads/logs (1)/one.log")).unwrap(), "1\n");
+    until(&mut app, "folder downloaded", |_| root.join("downloads/prod-2/logs (1)/deep/two.log").exists());
+    assert_eq!(std::fs::read_to_string(root.join("downloads/prod-2/logs (1)/one.log")).unwrap(), "1\n");
     app.press_key("escape").unwrap();
 
     // ---- Delete a folder that holds files: the count first, then all of it goes.

@@ -39,6 +39,7 @@ use crate::os_words::{LOCAL_DEVICE, shown_device_here, shown_source_here};
 use crate::saved::{SourceSpec, SpaceEntry, SpaceKind, ViewState};
 use crate::state::*;
 use held::{Limits, LiveFile, LiveSpace, Prepared, Top};
+use log_core::row_order::RowOrder;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -161,6 +162,9 @@ pub struct Info {
     /// `raw_time` is on), and "Giờ như trong file" (Sources).
     pub offsets: Vec<(String, i64)>,
     pub raw_time: bool,
+    /// How its rows are ordered ([`held::LiveSpace::order`]); None until it is known.
+    /// Clock Offsets and "Giờ như trong file" show and apply in Time only.
+    pub order: Option<RowOrder>,
     /// Breaks drawn above rows of the merged view, by row.
     pub breaks: Arc<BTreeMap<usize, String>>,
     /// Breaks below the last row.
@@ -481,11 +485,15 @@ fn follow_open(
         let (kept, kept_files) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.format.clone(), e.live_file_formats.clone())).unwrap_or_default());
         // Its Clock Offsets and "Giờ như trong file", as kept.
         let (kept_offsets, kept_raw) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.clock_offsets.clone(), e.raw_time)).unwrap_or_default());
+        // Its Row Order, as kept.
+        let kept_order = kept_row_order(w, id);
         let shared = s.entry(id).or_insert_with(|| {
             let mut ls = LiveSpace::new(space_name.clone(), lim);
             ls.format = kept;
             ls.source_formats = kept_files;
             ls.load_clock(kept_offsets, kept_raw);
+            ls.load_order(kept_order);
+            ls.set_listed(kept_file_order(w, id));
             Arc::new(Mutex::new(ls))
         });
         let mut guard = lock(shared);
@@ -1466,6 +1474,7 @@ fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
             .collect(),
         offsets: sources::devices_in(ls).into_iter().map(|d| (d.clone(), ls.clock_offset(&d))).collect(),
         raw_time: ls.raw_time,
+        order: Some(ls.order),
         breaks: Arc::new(breaks),
         trailing: ls.trailing_breaks(),
         can_load_more: ls.can_load_more(),
@@ -1684,6 +1693,75 @@ pub fn set_raw_time(w: Ws, id: u64, raw: bool) -> bool {
     keep_clock(w, id, None, Some(raw));
     tick_space(w, id, true);
     true
+}
+
+/// The Row Order the Live Log Space `id` opens with: the one kept with it
+/// (`SpaceEntry::row_order`), else Received. A new space may be given another
+/// by the environment variable named in [`crate::row_order::ENV_LIVE_ORDER`]
+/// (tests that read a merged timeline set Time with it).
+pub(crate) fn kept_row_order(w: Ws, id: u64) -> RowOrder {
+    let kept = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).and_then(|e| e.row_order));
+    kept.filter(|o| o.allowed(true)).unwrap_or_else(crate::row_order::live_default)
+}
+
+/// The order the user listed the files of the Live Log Space `id` in
+/// (`SpaceEntry::file_order`); empty: as they are held.
+pub(crate) fn kept_file_order(w: Ws, id: u64) -> Vec<usize> {
+    w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.file_order.clone()).unwrap_or_default())
+}
+
+/// The Live Log Space `id` is ordered by `order` from now on: its rows are
+/// built again at once, from the order the lines came in or by time or file.
+/// The line at the top of the view and the selected line stay (`keep_place`
+/// maps the selection by the row key; the top row is found again here and
+/// the list scrolled to it); with Follow on the view goes to the newest row
+/// of the new order. `false` when it is no Live Log Space here, or it cannot
+/// have `order`.
+pub(crate) fn switch_row_order(w: Ws, id: u64, order: RowOrder) -> bool {
+    // The line at the top of the Main View: by its key, which no order changes.
+    let following = w.live.at_end.get_untracked();
+    let main = w.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.id == id && f.part.is_none()));
+    let top = w
+        .live
+        .view_rows
+        .get_untracked()
+        .filter(|_| main && !following)
+        .and_then(|(top, _)| w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.row_key(top))));
+    let Some(changed) = with_space(id, |ls| ls.set_row_order(order)) else { return false };
+    if !changed {
+        return true;
+    }
+    tick_space(w, id, true);
+    // A File View shows its file in the file's own order: nothing moved there.
+    if !main {
+        return true;
+    }
+    // Rows were not added: what the build says is new below the view is not.
+    w.live.unseen.set(0);
+    if following {
+        w.list.scroll_to_end(false);
+        return true;
+    }
+    if let Some(key) = top {
+        let found = w.file.with_untracked(|f| f.as_ref().filter(|f| f.id == id && f.part.is_none()).map(|f| rows_now(&f.space, [(key, usize::MAX)].into())));
+        if let Some(n) = found.and_then(|rows| rows.get(&key).copied()).filter(|&n| n != usize::MAX) {
+            w.list.scroll_to_index(n as u32, percentage(0.0), px(0.0), false);
+        }
+    }
+    true
+}
+
+/// Builds the Live Log Space `id` again now with what it holds (its files were put in another order).
+pub(crate) fn rebuild_now(w: Ws, id: u64) {
+    let listed = kept_file_order(w, id);
+    if with_space(id, |ls| {
+        ls.set_listed(listed);
+        ls.force_rebuild()
+    })
+    .is_some()
+    {
+        tick_space(w, id, true);
+    }
 }
 
 /// The Clock Offsets and the switch of the Live Log Space `id` go in its
@@ -1912,6 +1990,7 @@ pub fn install(w: Ws) {
     watch::install(w);
     new_lines::install(w);
     edit::install(w);
+    crate::copy_one_file::install(w);
 }
 
 /// What the Terminal takes before a command runs on the Live Log Space

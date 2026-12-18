@@ -4,7 +4,7 @@
 //! ([`Clash`]), and the walk of a recursive Delete.
 
 use super::*;
-use super::files_view::{free_local, keep_both_name};
+use super::files_view::{free_local, keep_both_name, local_name};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicBool;
@@ -27,6 +27,8 @@ struct Job {
     remote: String,
     /// Its size when known beforehand (a folder's files): the row's total.
     size: u64,
+    /// Install APK…: `local` is installed on the Device, not copied (`remote` is not used).
+    install: bool,
 }
 
 #[derive(Default)]
@@ -61,6 +63,9 @@ struct Failed {
     files: Vec<(bool, PathBuf, String, u64)>,
     root: PathBuf,
 }
+
+/// What an upload row adds when a file was written in place.
+pub const IN_PLACE: &str = "written in place";
 
 /// A folder's row shows its bytes at most this often.
 const SHOW_EVERY_MS: u64 = 100;
@@ -109,7 +114,17 @@ fn job(tid: u64, up: bool, local: PathBuf, remote: String, size: u64) -> Job {
         s.set(v + 1);
         v
     });
-    Job { tid, seq, up, local, remote, size }
+    Job { tid, seq, up, local, remote, size, install: false }
+}
+
+/// What a failed install says: the device's reason, then the hint for a
+/// reason a setting of the phone causes (`INSTALL_FAILED_USER_RESTRICTED`:
+/// Xiaomi's "Install via USB"), none for the others.
+fn install_words(reason: &str) -> String {
+    match log_core::adb::install::hint(reason) {
+        Some(hint) => format!("{reason} — {hint}"),
+        None => reason.to_string(),
+    }
 }
 
 /// Starts waiting files while fewer than [`at_once`] run.
@@ -154,7 +169,7 @@ fn start(w: Ws, name: &str, j: Job) {
             }
         });
         spawn(async move {
-            let Job { up, local, remote: remote_path, .. } = j;
+            let Job { up, local, remote: remote_path, install, .. } = j;
             let (l2, r2) = (local.clone(), remote_path.clone());
             let r = blocking(move || {
                 // About ten writes a second at most: each one wakes every reader of `w.dev.rt`,
@@ -170,18 +185,37 @@ fn start(w: Ws, name: &str, j: Job) {
                     let _ = ptx.send((a, b));
                 };
                 let remote = device::remote();
-                if up { remote.upload(&d, &l2, &r2, &progress, &stop) } else { device::download_until(&*remote, &d, &r2, &l2, &progress, &stop) }
+                // Ok(true): written in place (no `.part` file could be made beside it).
+                if install {
+                    // The word it ends with ("Installed") is the row's own: only a refusal is kept.
+                    remote.install(&d, &l2, &progress, &stop).map(|_| false)
+                } else if up {
+                    remote.upload(&d, &l2, &r2, &progress, &stop).map(|w| w == device::Wrote::InPlace)
+                } else {
+                    device::download_until(&*remote, &d, &r2, &l2, &progress, &stop).map(|()| false)
+                }
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
+            // The device's reason, with the hint a setting of the phone calls for.
+            let r = if install { r.map_err(|e| if e == device::CANCELLED { e } else { install_words(&e) }) } else { r };
             if let Err(e) = &r {
                 if e != device::CANCELLED {
-                    let op = if up { "upload" } else { "download" };
+                    let op = if install { "install" } else if up { "upload" } else { "download" };
                     log::warn!("{op} file failed: {remote_path} (Device {name}, local {}): {e}", local.display());
                 }
             }
             QUEUES.with(|q| q.borrow_mut().entry(name.clone()).or_default().running -= 1);
-            if r.as_ref().is_err_and(|e| e != device::CANCELLED) {
+            if r == Ok(true) {
+                w.dev.update(&name, |rt| {
+                    if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == tid) {
+                        t.note = IN_PLACE.to_string();
+                    }
+                });
+            }
+            let r = r.map(|_| ());
+            // An install is not copied again by Retry: the files are not copies.
+            if !install && r.as_ref().is_err_and(|e| e != device::CANCELLED) {
                 FAILED.with(|f| f.borrow_mut().entry(tid).or_default().files.push((up, local, remote_path, size)));
             }
             file_ended(w, &name, tid, seq, size, r);
@@ -358,13 +392,48 @@ pub fn retry(w: Ws, name: &str, tid: u64) {
 /// One file, as its own Transfer row.
 pub fn file(w: Ws, name: &str, up: bool, local: PathBuf, remote_path: String, then: impl FnOnce(Result<PathBuf, String>) + 'static) {
     let what = if up {
-        format!("{} → {name}:{}", base(&local.display().to_string()), device::dir_of(&remote_path))
+        format!("{} → {name}:{}", local_name(&local.display().to_string()), device::dir_of(&remote_path))
     } else {
         // The file as saved: a download may get another name than it has on the Device.
         format!("{name}:{remote_path} → {}", local.display())
     };
     let tid = add_row(w, name, up, what, None, 0, local.clone(), Box::new(then));
     queue(w, name, vec![job(tid, up, local, remote_path, 0)]);
+}
+
+/// Install APK…: each `.apk` of `paths` (files of this computer) is its own
+/// Transfer row "Install shop.apk", its progress the bytes sent, ending
+/// "Installed" or the device's reason. Cancel stops it. Over ADB only.
+pub fn install(w: Ws, name: &str, paths: Vec<PathBuf>) {
+    let Some(d) = w.dev.get(name) else { return };
+    if d.kind != Kind::Adb {
+        w.say(format!("{name} cannot install apps"));
+        return;
+    }
+    let (apks, others): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("apk")));
+    if !others.is_empty() {
+        let names: Vec<String> = others.iter().map(|p| base(&p.display().to_string())).collect();
+        w.say(format!("Install APK… takes .apk files: not {}", names.join(", ")));
+    }
+    for local in apks {
+        let file = base(&local.display().to_string());
+        let (n, f) = (name.to_string(), file.clone());
+        let done: Done = Box::new(move |r| match r {
+            Ok(_) => w.say(format!("Installed {f} on {n}")),
+            Err(e) if e == device::CANCELLED => {}
+            Err(e) => w.say(format!("Could not install {f} on {n}: {e}")),
+        });
+        let total = std::fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
+        let tid = add_row(w, name, true, format!("Install {file}"), None, total, local.clone(), done);
+        w.dev.update(name, |rt| {
+            if let Some(t) = rt.transfers.iter_mut().find(|t| t.id == tid) {
+                t.install = true;
+            }
+        });
+        let mut j = job(tid, true, local, String::new(), 0);
+        j.install = true;
+        queue(w, name, vec![j]);
+    }
 }
 
 /// A folder's files, as one Transfer row: `files` are (local, remote, size).
@@ -521,7 +590,7 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
                 // What the folder holds now: a name taken, and its size and time.
                 let here: Vec<FileEntry> = r.list(&d, &d2).unwrap_or_default();
                 for p in paths {
-                    let b = base(&p.display().to_string());
+                    let b = local_name(&p.display().to_string());
                     if p.is_dir() {
                         let top = format!("{d2}{b}/");
                         let (dirs, files) = local_tree(&p);
@@ -546,7 +615,13 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
                                 go.push((local, remote, size));
                             }
                         }
-                        folders.push((p.clone(), top, go, errs.into_iter().next()));
+                        // The folders' times, set once their files are in (innermost first).
+                        let mut times: Vec<(String, u64)> = dirs.iter().filter_map(|sub| device::local_meta(&p.join(sub.trim_end_matches('/'))).0.map(|t| (format!("{top}{sub}"), t))).collect();
+                        times.sort_by_key(|(path, _)| std::cmp::Reverse(path.matches('/').count()));
+                        if let Some(t) = device::local_meta(&p).0 {
+                            times.push((top.clone(), t));
+                        }
+                        folders.push((p.clone(), top, go, errs.into_iter().next(), times));
                     } else {
                         let remote = format!("{d2}{b}");
                         if let Some(e) = here.iter().find(|e| e.name == b && !e.is_dir) {
@@ -565,13 +640,33 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
                 let dir = dir.clone();
                 file(w, &n, true, local, remote, move |r| ended_one(w, &n2, true, &dir, r));
             }
-            for (local, top, files, err) in folders {
+            for (local, top, files, err, times) in folders {
                 if let Some(e) = err {
                     w.say(format!("Could not make {top}: {e}"));
                 }
-                let what = format!("{}/ → {n}:{}", base(&local.display().to_string()), dir);
+                let what = format!("{}/ → {n}:{}", local_name(&local.display().to_string()), dir);
                 let (n2, dir2) = (n.clone(), dir.clone());
-                folder(w, &n, true, what, local, files, Box::new(move |r| ended_one(w, &n2, true, &dir2, r.map(|_| PathBuf::new()))));
+                folder(w, &n, true, what, local, files, Box::new(move |r| {
+                    if r.as_ref().is_err_and(|e| e == device::CANCELLED) {
+                        return ended_one(w, &n2, true, &dir2, r);
+                    }
+                    let (n3, dir3) = (n2.clone(), dir2.clone());
+                    let Some(d) = w.dev.get(&n2) else { return };
+                    w.root.run(|| {
+                        spawn(async move {
+                            let _ = blocking(move || {
+                                let remote = device::remote();
+                                for (path, t) in times {
+                                    if let Err(e) = remote.set_mtime(&d, &path, t) {
+                                        log::debug!("could not set the time of {path}: {e}");
+                                    }
+                                }
+                            })
+                            .await;
+                            ended_one(w, &n3, true, &dir3, r.map(|_| PathBuf::new()));
+                        })
+                    });
+                }));
             }
             if !clashes.is_empty() {
                 w.dev.update(&n, |rt| rt.clashes.extend(clashes));
@@ -587,13 +682,14 @@ pub fn upload(w: Ws, name: &str, paths: Vec<PathBuf>, dir: String) {
 // ----- downloads ----------------------------------------------------------------
 
 /// Downloads the files and folders `items` (full paths, a folder ending in
-/// `/`) of the Device. `to` None: into the Download folder, each under a
-/// name nothing there has. `to` Some (Download to…): into that folder, a
+/// `/`) of the Device. `to` None: into `<Download folder>/<Device>/`, each
+/// under a name nothing there has. `to` Some (Download to…): into that folder, a
 /// name already there asked about, a folder there merged.
 pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
     let Some(d) = w.dev.get(name) else { return };
     let ask = to.is_some();
-    let to = to.unwrap_or_else(super::downloads_dir);
+    // A quick download goes to a folder of the Device's own in the Download folder.
+    let to = to.unwrap_or_else(|| super::downloads_dir().join(super::files_view::folder_name(name)));
     let (files, dirs): (Vec<String>, Vec<String>) = items.into_iter().partition(|p| !p.ends_with('/'));
     // Files: one row each, as before.
     let targets = if ask { files.iter().map(|f| to.join(base(f))).collect() } else { super::targets_numbered(&to, &files) };
@@ -639,12 +735,16 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
                         let tree = r.walk(&d, &top);
                         let mut go = Vec::new();
                         let mut clashes = Vec::new();
+                        let mut times: Vec<(PathBuf, u64)> = Vec::new();
                         let made = std::fs::create_dir_all(&root);
                         if let Ok(tree) = &tree {
                             for (rel, e) in tree {
                                 let local = root.join(rel.trim_end_matches('/'));
                                 if e.is_dir {
                                     let _ = std::fs::create_dir_all(&local);
+                                    if let Some(t) = e.modified {
+                                        times.push((local.clone(), t));
+                                    }
                                 } else if ask && local.exists() {
                                     clashes.push(ClashItem { up: false, local, remote: format!("{top}{rel}"), remote_meta: Some((e.size, e.modified)) });
                                 } else {
@@ -653,13 +753,15 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
                             }
                         }
                         let err = tree.err().or(made.err().map(|e| e.to_string()));
-                        (top, root, go, clashes, err)
+                        // Innermost first: a file written into a folder changes its time.
+                        times.sort_by_key(|(p, _)| std::cmp::Reverse(p.components().count()));
+                        (top, root, go, clashes, err, times)
                     })
                     .collect::<Vec<_>>()
             })
             .await
             .unwrap_or_default();
-            for (top, root, go, clashes, err) in plan {
+            for (top, root, go, clashes, err, times) in plan {
                 if let Some(e) = err {
                     w.say(format!("Could not download {}: {e}", base(&top)));
                     continue;
@@ -667,7 +769,12 @@ pub fn download(w: Ws, name: &str, items: Vec<String>, to: Option<PathBuf>) {
                 let what = format!("{n}:{top} → {}", crate::picker::tilde(&root));
                 let (n2, top2) = (n.clone(), top.clone());
                 folder(w, &n, false, what, root, go, Box::new(move |r| match r {
-                    Ok(saved) => w.say(format!("Saved {n2}:{top2} as {}", crate::picker::tilde(&saved))),
+                    Ok(saved) => {
+                        for (p, t) in &times {
+                            device::set_local_mtime(p, *t);
+                        }
+                        w.say(format!("Saved {n2}:{top2} as {}", crate::picker::tilde(&saved)))
+                    }
                     Err(e) if e == device::CANCELLED => {}
                     Err(e) => w.say(format!("Could not download {}: {e}", base(&top2))),
                 }));
@@ -797,4 +904,18 @@ pub fn stop_delete(name: &str) {
             s.store(true, Ordering::SeqCst);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::install_words;
+
+    #[test]
+    fn a_failed_install_says_the_reason_then_its_hint_when_there_is_one() {
+        assert_eq!(
+            install_words("INSTALL_FAILED_USER_RESTRICTED: Install canceled by user"),
+            "INSTALL_FAILED_USER_RESTRICTED: Install canceled by user — On Xiaomi, turn on Developer options \u{203a} Install via USB"
+        );
+        assert_eq!(install_words("INSTALL_FAILED_OLDER_SDK: Requires newer sdk"), "INSTALL_FAILED_OLDER_SDK: Requires newer sdk");
+    }
 }

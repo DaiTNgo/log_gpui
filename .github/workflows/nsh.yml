@@ -1,9 +1,10 @@
 # DRAFT: the Native Shell UI (crates/log_nsh): nsh check and nsh test.
 #
-# Run only on a developer's Mac so far; neither job below has run on GitHub's runners yet, so
-# both are `continue-on-error` and never turn the workflow red. Remove it from the macOS job
-# after its first green run (task 4.1 / 1.12 of the openspec change migrate-to-native-shell).
-# Windows has NOT been run at all: it is a follow-up job, kept apart so it can be changed alone.
+# Run only on a developer's Mac so far; none of the three OS jobs below has run on GitHub's
+# runners yet, so they are `continue-on-error` and never turn the workflow red. Remove it from
+# each job after its first green run (task 4.1 / 1.12 of the openspec change
+# migrate-to-native-shell; .scratch/nsh-platform-hardcodes/issues/11). Each OS is its own job,
+# kept apart so it can be changed alone. `nsh-pin` is not continue-on-error: it only reads files.
 #
 # crates/log_nsh has a Cargo workspace of its own, so the root `cargo` jobs of ci.yml never see it.
 name: nsh
@@ -24,10 +25,25 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # The nsh CLI must be the version the nsh-* crates in crates/log_nsh/Cargo.toml are pinned
-  # to (`=0.9.0`): change both together. The install scripts take it as a release tag.
-  NSH_VERSION: v0.9.0
+  # to (`=0.10.0`): change both together; the `nsh-pin` job fails when they differ. The install
+  # scripts take it as a release tag.
+  NSH_VERSION: v0.10.0
 
 jobs:
+  # NSH_VERSION above and every `nsh-* = "=X.Y.Z"` pin in crates/log_nsh/Cargo.toml agree.
+  nsh-pin:
+    name: nsh version matches the crate pins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare NSH_VERSION with Cargo.toml
+        run: |
+          want="${NSH_VERSION#v}"
+          pins=$(grep -oE '^nsh-[a-z-]+ = (\{ version = )?"=[0-9.]+"' crates/log_nsh/Cargo.toml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -u)
+          echo "NSH_VERSION: $want"; echo "pins: $pins"
+          [ -n "$pins" ] || { echo "no nsh-* pin found in crates/log_nsh/Cargo.toml"; exit 1; }
+          [ "$pins" = "$want" ] || { echo "NSH_VERSION ($want) differs from the nsh-* pins ($pins)"; exit 1; }
+
   nsh-macos:
     name: nsh check and test (macOS)
     runs-on: macos-latest
@@ -76,6 +92,40 @@ jobs:
         run: |
           irm https://nsh.dev/install.ps1 | iex
           Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:LOCALAPPDATA 'nsh\bin')
+      - name: Check nsh version
+        run: |
+          nsh --version
+          nsh --version | grep -qF "${NSH_VERSION#v}" || { echo "nsh is not ${NSH_VERSION#v}"; exit 1; }
+      - run: nsh check
+      - run: nsh test
+
+  nsh-linux:
+    name: nsh check and test (Linux, best effort)
+    runs-on: ubuntu-latest
+    continue-on-error: true # not run yet: do not claim Linux works until this is green
+    defaults:
+      run:
+        working-directory: crates/log_nsh
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # nsh-platform-linux draws with GTK 4 and Pango; the rest is what ci.yml installs for
+      # log_core's tests. A guess until the first run: add what the build asks for.
+      - name: Linux system libraries
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libpango1.0-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcb1-dev libx11-xcb-dev libvulkan-dev libasound2-dev libfontconfig-dev libssl-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/log_nsh
+      # install.sh reads NSH_VERSION (set above), as in the macOS job.
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Check nsh version
         run: |
           nsh --version

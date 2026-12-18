@@ -131,15 +131,43 @@ fn devices_dock_and_device_tab() {
     assert!(shows(&app, "id:dev-settings") && has(&app, "Not connected"), "{:?}", texts(&app));
     assert!(shows(&app, "id:statusbar-device") && !shows(&app, "id:statusbar"), "per-tab status bar");
     assert!(has(&app, "deploy@10.20.4.12"), "address: {:?}", texts(&app));
+    // The same section index as the Add Device dialog's, left of the form: the SSH sections, the top one marked, a click marks.
+    let marked = |app: &Headless, name: &str| app.screen().accessibility_state(&format!("id:set-index-{name}")).unwrap().selected;
+    for name in ["connection", "sign-in", "route", "default-logs", "variables", "tags", "agents"] {
+        assert!(shows(&app, &format!("id:set-index-{name}")), "Settings lists {name}: {:?}", texts(&app));
+    }
+    assert!(bounds(&app, "set-index").0 + bounds(&app, "set-index").2 <= bounds(&app, "dev-settings-body").0 + 0.5, "the index is left of the form");
+    assert!(marked(&app, "connection") && !marked(&app, "agents"));
+    app.press("id:set-index-agents").unwrap();
+    assert!(marked(&app, "agents") && !marked(&app, "connection"), "a click marks its section");
+    settle(&mut app, 800);
+    app.press("id:set-index-connection").unwrap();
+    settle(&mut app, 800);
     // What follows in the status bar holds still through the connection's states (ticket 23, rows 2 and 3).
     let addr = bounds(&app, "dev-addr");
-    // Sign in: Route stays where it is whichever way is chosen, and with the "asks more" switch (ticket 23, row 12).
+    // Sign in: the notes of ssh-agent and Password are one line each, so Route stays where it is between them; Key file
+    // adds its field and pushes it; "asks more" says on the switch's second line that it never reconnects (add-device-ux 04).
+    app.press("id:set-signin-ssh-agent").unwrap();
+    settle(&mut app, 150);
     let route = bounds(&app, "set-route");
-    for id in ["set-signin-key-file", "set-signin-password", "set-signin-ssh-agent", "set-asks", "set-asks"] {
-        app.press(&format!("id:{id}")).unwrap();
-        settle(&mut app, 150);
-        assert_eq!(bounds(&app, "set-route").1, route.1, "after {id}: note {:?}, line {:?}", bounds(&app, "set-signin-note"), bounds(&app, "set-asks-line"));
-    }
+    app.press("id:set-signin-password").unwrap();
+    settle(&mut app, 150);
+    assert_eq!(bounds(&app, "set-route").1, route.1, "Password note is one line like ssh-agent's");
+    app.press("id:set-signin-key-file").unwrap();
+    settle(&mut app, 150);
+    assert!(bounds(&app, "set-route").1 > route.1, "the Key file field pushes Route: {:?}", bounds(&app, "set-signin-note"));
+    app.press("id:set-signin-ssh-agent").unwrap();
+    settle(&mut app, 150);
+    assert_eq!(bounds(&app, "set-route").1, route.1);
+    let said = has_start(&app, "Answers are never stored, so");
+    app.press("id:set-asks").unwrap();
+    settle(&mut app, 150);
+    assert_ne!(has_start(&app, "Answers are never stored, so"), said, "the switch's second line changes with it: {:?}", texts(&app));
+    app.press("id:set-asks").unwrap();
+    settle(&mut app, 150);
+    assert_eq!(has_start(&app, "Answers are never stored, so"), said);
+    assert_eq!(bounds(&app, "set-route").1, route.1, "back where it was: {:?}", bounds(&app, "set-asks-line"));
+    assert!(!has_start(&app, "After a lost connection it reconnects"), "no sentence for the normal case");
     settle(&mut app, 600);
 
     // ---- A double click connects; there is no Disconnect (closing the tab is).
@@ -217,7 +245,7 @@ fn devices_dock_and_device_tab() {
     settle(&mut app, 150);
     assert!(has(&app, "Follow in a Log Space") && has(&app, "Open a copy") && has(&app, "Download") && has(&app, "Delete…"), "{:?}", texts(&app));
     app.press("id:dev-m-download").unwrap();
-    until(&mut app, "downloaded", |_| root.join("downloads/app.log.1").exists());
+    until(&mut app, "downloaded", |_| root.join("downloads/prod-2/app.log.1").exists());
 
     // ---- Dropping a file uploads it; Transfers does not take over the dock, the status bar says it.
     let local = root.join("build.tar.gz");
@@ -316,10 +344,10 @@ fn devices_dock_and_device_tab() {
     until(&mut app, "stg-db disconnected", |_| fake.disconnected.lock().unwrap().iter().any(|d| d == "stg-db"));
     assert!(!shows(&app, "id:tab-page-device-stg-db"));
 
-    // ---- ADB: listed and set up; a click opens its Settings, the gear its tab (a stub).
+    // ---- ADB: listed and set up; a click opens its Settings, the gear its tab (not connected: Connect).
     app.press("id:dev-pixel-7").unwrap();
     settle(&mut app, 200);
-    assert!(has(&app, "ADB · not built yet"), "{:?}", texts(&app));
+    assert!(has(&app, "Not connected") && !has(&app, "ADB · not built yet"), "{:?}", texts(&app));
     assert!(shows(&app, "id:dev-settings") && has(&app, "Connect with") && has(&app, "Tags") && has(&app, "Default Logs"), "{:?}", texts(&app));
     assert!(!has(&app, "Device Group"));
     app.type_text("id:set-tag-new", "usb").unwrap();
@@ -328,6 +356,10 @@ fn devices_dock_and_device_tab() {
     app.press("id:set-save").unwrap();
     settle(&mut app, 200);
     assert!(has(&app, "Saved pixel-7"), "{:?}", texts(&app));
+    // A Connection Type not built yet (Serial): its tab is a stub, and the gear closes Settings.
+    app.press("id:dev-board-01").unwrap();
+    settle(&mut app, 200);
+    assert!(has(&app, "Serial · not built yet"), "{:?}", texts(&app));
     app.press("id:dev-gear").unwrap();
     settle(&mut app, 200);
     assert!(shows(&app, "id:dev-unsupported"), "the gear closes Settings");
@@ -336,6 +368,19 @@ fn devices_dock_and_device_tab() {
     assert!(shows(&app, "id:dev-pixel-7") && !shows(&app, "id:dev-prod-2"), "the new tag is found: {:?}", texts(&app));
     let saved = Store::load().devices().into_iter().find(|d| d.name == "pixel-7").unwrap();
     assert_eq!(saved.tags, vec!["lab", "android", "usb"]);
+
+    // ---- On a Device's own Settings, "Settings › Agents" opens that page; the draft stays.
+    app.clear("id:dev-filter").unwrap();
+    settle(&mut app, 150);
+    app.press("id:dev-prod-2").unwrap();
+    settle(&mut app, 300);
+    app.type_text("id:set-tag-new", "kept").unwrap();
+    app.submit("id:set-tag-new").unwrap();
+    settle(&mut app, 150);
+    app.press("id:set-agents-link").unwrap();
+    until(&mut app, "the Agents page of Settings", |a| has(a, "Allow control") && !shows(a, "id:set-agents-link"));
+    app.press("id:dev-prod-2").unwrap();
+    until(&mut app, "the draft is still there", |a| shows(a, "id:set-tag-x-kept"));
 
     let _ = std::fs::remove_dir_all(&root);
 }

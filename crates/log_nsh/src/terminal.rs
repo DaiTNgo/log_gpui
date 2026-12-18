@@ -1187,7 +1187,7 @@ fn line_with_save(w: Ws, i: usize, l: &Line) -> View {
             input()
                 .w(px(SAVE_NAME_W))
                 .h(px(size::BTN))
-                .font_family(MONO)
+                .font_family(crate::kit::mono_family())
                 .text_size(px(font::MONO))
                 .label("Command name")
                 .value(typed)
@@ -1530,7 +1530,7 @@ fn prompt_row(w: Ws) -> View {
         .child(
             input()
                 .flex_1()
-                .font_family(MONO)
+                .font_family(crate::kit::mono_family())
                 .text_size(px(font::MD))
                 .placeholder(move || if t.feeding.with(Option::is_some) { "input for the running command".to_string() } else { "/ command · ! shell".to_string() })
                 .label("Terminal")

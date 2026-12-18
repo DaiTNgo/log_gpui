@@ -6,7 +6,9 @@
 use crate::file::{GoTo, ParsedRow, Stats, clock, clock_ms};
 use log_core::filter_index::{ViewIndex, ViewIndexRead};
 use log_core::log_format::{FormatChoice, LogFormat};
-use log_core::space_view::{ParsedFile, build_space_view_with_offsets};
+use log_core::index::view_rows::ViewRows;
+use log_core::row_order::{RotationNumbering, RowOrder};
+use log_core::space_view::{ParsedFile, build_space_view_listed, build_space_view_with_offsets, space_index};
 use log_core::text_metrics::text_cells;
 use log_core::view_data::{BoundRows, ViewData};
 use log_core::workspace::log_space::LogFile;
@@ -40,6 +42,9 @@ pub struct SpaceFile {
     /// A Live file's id and the place of its first line held among every
     /// line it held ([`Space::row_key`]); None in a Static Log Space.
     row_key: Option<(u64, i64)>,
+    /// A copy made by Copy as one file (`copy_one_file`): the Source File of
+    /// each of its lines, shown in the SOURCE column in place of `name`.
+    row_sources: Option<Arc<crate::copy_one_file::SourceMap>>,
 }
 
 /// The Log Format a Log Space reads its lines with (ADR-0022), and the
@@ -101,6 +106,13 @@ pub struct Space {
     widest: usize,
     /// The Log Format its lines are read with.
     pub reading: Reading,
+    /// How the rows are ordered (`RowOrder`). Every constructor that does not
+    /// say means Time. Clock Offset applies only in Time.
+    order: RowOrder,
+    /// What a space that is not in time order keeps about the times of its
+    /// rows (Late Lines, the earliest and latest row, whether Go to time can
+    /// halve). Empty in Time and in a space of one file.
+    skew: Skew,
 }
 
 /// How many of a file's longest lines are always read to find its widest
@@ -196,11 +208,47 @@ impl Levels {
     }
 }
 
+/// What a [`Space`] whose rows are not in time order keeps about their
+/// times, extended as rows are added at the end (openspec `row-order`, D5,
+/// D6). Shared in chunks with the builds it was appended to.
+#[derive(Clone)]
+struct Skew {
+    /// For each row, the greatest own time (µs) of the rows above it
+    /// (`i64::MIN`: none above).
+    above: log_core::chunked::Chunked<i64>,
+    /// The greatest own time (µs) of the rows so far.
+    max_own: i64,
+    /// The greatest effective timestamp (µs) of the rows so far.
+    max_ts: i64,
+    /// A row whose file has no timestamp at all was seen (Time puts them
+    /// after every timed row).
+    untimed: bool,
+    /// Every row's effective timestamp is at or after the one above it, and
+    /// the rows with none come last: Go to time can halve over them.
+    ordered: bool,
+    /// The row with the earliest and the row with the latest own time
+    /// (µs, row): the first of the earliest, the last of the latest.
+    min: Option<(i64, usize)>,
+    max: Option<(i64, usize)>,
+}
+
+impl Default for Skew {
+    fn default() -> Self {
+        Skew { above: Default::default(), max_own: i64::MIN, max_ts: i64::MIN, untimed: false, ordered: true, min: None, max: None }
+    }
+}
+
+/// The time (µs) a line has of its own, none for a Continuation Line or a
+/// line with none.
+fn own_time_of(m: &log_core::index::meta::LineMeta) -> Option<i64> {
+    (m.has_time() && m.flags & log_core::index::meta::flags::OWN_TS != 0 && m.parent_dist == 0).then_some(m.ts_us)
+}
+
 impl SpaceFile {
     /// A file already read (the lines a Live file holds), called `name`;
     /// `path` is what it is known by (`prod-2:/var/log/api/app.log`).
     pub fn read(name: String, path: PathBuf, parsed: ParsedFile) -> Self {
-        Self { source: Arc::from(name.as_str()), name, path, parsed, missing: false, mismatch: false, held: true, offset_us: 0, row_key: None }
+        Self { source: Arc::from(name.as_str()), name, path, parsed, missing: false, mismatch: false, held: true, offset_us: 0, row_key: None, row_sources: None }
     }
 
     /// It starts with a UTF-16 byte order mark: it has no lines, and the
@@ -224,11 +272,25 @@ impl SpaceFile {
 
     /// The same file, for another Log Space made from it.
     fn again(&self) -> Self {
-        Self { name: self.name.clone(), source: self.source.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch, held: self.held, offset_us: self.offset_us, row_key: self.row_key }
+        Self { name: self.name.clone(), source: self.source.clone(), path: self.path.clone(), parsed: self.parsed.clone(), missing: self.missing, mismatch: self.mismatch, held: self.held, offset_us: self.offset_us, row_key: self.row_key, row_sources: self.row_sources.clone() }
     }
 
     pub fn line_count(&self) -> usize {
         self.parsed.len()
+    }
+
+    /// Its lines come with the Source File of each (a copy made by Copy as one file).
+    pub fn has_row_sources(&self) -> bool {
+        self.row_sources.is_some()
+    }
+
+    /// The Source File of line `line`: its own name, or the one its copy's `.sources` gives.
+    fn source_of(&self, line: usize) -> Arc<str> {
+        self.row_sources.as_ref().and_then(|m| m.name_of(line)).cloned().unwrap_or_else(|| self.source.clone())
+    }
+
+    fn source_name(&self, line: usize) -> &str {
+        self.row_sources.as_ref().and_then(|m| m.name_of(line)).map_or(self.name.as_str(), |n| &**n)
     }
 }
 
@@ -279,6 +341,19 @@ pub fn file_names(paths: &[PathBuf], taken: &[String]) -> Vec<String> {
             n
         })
         .collect()
+}
+
+/// In a Log Space of several files, marks each file most of whose lines the
+/// Log Format of `reading` does not match (`mismatch`).
+fn mark_mismatches(files: &mut [SpaceFile], reading: &Reading) {
+    if files.len() > 1 {
+        if let Some(f) = &reading.format {
+            for file in files.iter_mut().filter(|x| !x.missing) {
+                let (miss, seen) = crate::formats::mismatches(&file.parsed, f);
+                file.mismatch = seen > 0 && miss * 2 > seen;
+            }
+        }
+    }
 }
 
 impl Space {
@@ -371,6 +446,49 @@ impl Space {
         labels: usize,
         progress: Option<Arc<std::sync::atomic::AtomicU64>>,
     ) -> io::Result<Self> {
+        Self::open_in_with_progress_ordered(lib, name, paths, names, kept, file_formats, buckets, labels, progress, RowOrder::Time, RotationNumbering::default(), &[])
+    }
+
+    /// As [`Space::open_in_with`], with the rows in Row Order `order` and the
+    /// Rotation Chains of the files numbered as `numbering` says (the Log
+    /// Space's saved values). Received is for a Live Log Space only: here it
+    /// is read as Time.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_in_with_ordered(
+        lib: &[LogFormat],
+        name: String,
+        paths: &[PathBuf],
+        names: &[String],
+        kept: Option<FormatChoice>,
+        file_formats: &BTreeMap<usize, FormatChoice>,
+        buckets: usize,
+        labels: usize,
+        order: RowOrder,
+        numbering: RotationNumbering,
+    ) -> io::Result<Self> {
+        Self::open_in_with_progress_ordered(lib, name, paths, names, kept, file_formats, buckets, labels, None, order, numbering, &[])
+    }
+
+    /// As [`Space::open_in_with_progress`], with the rows in Row Order
+    /// `order` and the Rotation Chains numbered as `numbering` says. `listed` is
+    /// the order the user listed the files in (`SpaceEntry::file_order`, places
+    /// in `paths`; empty: as given), which File order, Auto and two lines of
+    /// the same time follow; the rows name the files by their place in `paths`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_in_with_progress_ordered(
+        lib: &[LogFormat],
+        name: String,
+        paths: &[PathBuf],
+        names: &[String],
+        kept: Option<FormatChoice>,
+        file_formats: &BTreeMap<usize, FormatChoice>,
+        buckets: usize,
+        labels: usize,
+        progress: Option<Arc<std::sync::atomic::AtomicU64>>,
+        order: RowOrder,
+        numbering: RotationNumbering,
+        listed: &[usize],
+    ) -> io::Result<Self> {
         let own: Vec<Option<LogFormat>> = paths.iter().map(|p| crate::formats::format_for(lib, p)).collect();
         // What each file reads with shown alone: its Source File's Log Format, else its own.
         let alone_formats: Vec<Option<LogFormat>> = own.iter().enumerate().map(|(i, o)| log_core::log_format::alone_format(lib, file_formats.get(&i), o.as_ref()).cloned()).collect();
@@ -401,8 +519,14 @@ impl Space {
         let mut given: Vec<String> = names.iter().take(paths.len()).cloned().collect();
         let rest = file_names(&paths[given.len()..], &given);
         given.extend(rest);
-        let files = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { source: Arc::from(name.as_str()), name, path, parsed, missing, mismatch: false, held: false, offset_us: 0, row_key: None }).collect();
-        Ok(Self::of_with(name, files, reading, Some(alone_formats), buckets, labels))
+        let mut files: Vec<SpaceFile> = parsed.into_iter().zip(given).map(|((path, parsed, missing), name)| SpaceFile { source: Arc::from(name.as_str()), name, path, parsed, missing, mismatch: false, held: false, offset_us: 0, row_key: None, row_sources: None }).collect();
+        // A copy of Copy as one file read alone: its `.sources` gives each line's Source File.
+        if let [one] = files.as_mut_slice() {
+            one.row_sources = crate::copy_one_file::load_for(&one.path, one.line_count());
+        }
+        // Received is a Live Log Space's: a Static one reads it as Time.
+        let order = if order.allowed(false) { order } else { RowOrder::Time };
+        Ok(Self::of_ordered(name, files, reading, Some(alone_formats), order, numbering, listed, buckets, labels))
     }
 
     /// A Log Space of files already read: merged by timestamp, then counted.
@@ -415,17 +539,29 @@ impl Space {
     /// [`Space::of`] with the Log Format each file reads with when shown
     /// alone, in the order of `files` (`alone_formats`; None: every file
     /// reads as the space does, so a file shown alone is not read again).
-    fn of_with(name: String, mut files: Vec<SpaceFile>, reading: Reading, alone_formats: Option<Vec<Option<LogFormat>>>, buckets: usize, labels: usize) -> Self {
+    fn of_with(name: String, files: Vec<SpaceFile>, reading: Reading, alone_formats: Option<Vec<Option<LogFormat>>>, buckets: usize, labels: usize) -> Self {
+        Self::of_ordered(name, files, reading, alone_formats, RowOrder::Time, RotationNumbering::default(), &[], buckets, labels)
+    }
+
+    /// [`Space::of_with`] with the rows in Row Order `order` (Clock Offset is
+    /// applied only in Time) and the Rotation Chains numbered as `numbering`.
+    /// Received is not built here (`of_arrival_with`).
+    #[allow(clippy::too_many_arguments)]
+    fn of_ordered(
+        name: String,
+        mut files: Vec<SpaceFile>,
+        reading: Reading,
+        alone_formats: Option<Vec<Option<LogFormat>>>,
+        order: RowOrder,
+        numbering: RotationNumbering,
+        listed: &[usize],
+        buckets: usize,
+        labels: usize,
+    ) -> Self {
+        let places = files.len();
         let mut alone_formats = alone_formats.unwrap_or_else(|| files.iter().map(|_| reading.format.clone()).collect());
         alone_formats.resize(files.len(), reading.format.clone());
-        if files.len() > 1 {
-            if let Some(f) = &reading.format {
-                for file in files.iter_mut().filter(|x| !x.missing) {
-                    let (miss, seen) = crate::formats::mismatches(&file.parsed, f);
-                    file.mismatch = seen > 0 && miss * 2 > seen;
-                }
-            }
-        }
+        mark_mismatches(&mut files, &reading);
         // A file opened twice (same path) is there once, the first time.
         let mut logs: Vec<LogFile> = Vec::new();
         let mut ordered = Vec::new();
@@ -438,15 +574,63 @@ impl Space {
                 alone_ordered.push(alone_format);
             }
         }
-        let offsets_us: Vec<i64> = ordered.iter().map(|sf| sf.offset_us).collect();
-        let built = build_space_view_with_offsets(&logs.iter().zip(&ordered).map(|(l, sf)| (l, &sf.parsed)).collect::<Vec<_>>(), &offsets_us);
-        let parsed = logs.into_iter().zip(&ordered).map(|(l, sf)| (l.file_id, sf.parsed.clone())).collect();
-        let alone = ordered.iter().map(|_| OnceLock::new()).collect();
+        // Clock Offset orders the rows (and is added to their times) in Time only.
+        let offsets_us: Vec<i64> = if order.is_time() { ordered.iter().map(|sf| sf.offset_us).collect() } else { Vec::new() };
+        let refs = logs.iter().zip(&ordered).map(|(l, sf)| (l, &sf.parsed)).collect::<Vec<_>>();
+        // One file has one order: its lines.
+        // The user's listing holds for the files as given: a file left out (the same path twice) puts it out of use.
+        let listed = if ordered.len() == places { listed } else { &[] };
+        let built = if ordered.len() <= 1 { build_space_view_with_offsets(&refs, &offsets_us) } else { build_space_view_listed(&refs, &offsets_us, order, numbering, listed) };
+        Self::assembled(name, logs, ordered, alone_ordered, built.view, built.index, reading, order, buckets, labels)
+    }
+
+    /// A Live Log Space's build in Received: the rows are `rows`, the order
+    /// the lines arrived in (as (file place, line) packed, from the arrival
+    /// sequence of the caller; nothing is sorted here), over `files` as given
+    /// (none is left out: the places in `rows` are theirs). The Filter index
+    /// is built over those rows. Clock Offset is not applied.
+    pub fn of_arrival_with(name: String, files: Vec<SpaceFile>, rows: ViewRows, reading: Reading, alone_formats: Vec<Option<LogFormat>>, buckets: usize, labels: usize) -> Self {
+        use log_core::index::meta::NO_TIME;
+        let mut files = files;
+        let mut alone_formats = alone_formats;
+        alone_formats.resize(files.len(), reading.format.clone());
+        mark_mismatches(&mut files, &reading);
+        let logs: Vec<LogFile> = files.iter().map(|sf| LogFile::from_path(&sf.path.to_string_lossy())).collect();
+        // The files and their Markers as a build of no rows has them: only
+        // the rows are the caller's.
+        let none = ParsedFile::empty();
+        let skeleton = build_space_view_with_offsets(&logs.iter().map(|l| (l, &none)).collect::<Vec<_>>(), &[]);
+        let mut view = skeleton.view;
+        view.rows = rows;
+        // A file with no timestamp at all: its first line has none.
+        let untimed: Vec<usize> = files.iter().enumerate().filter(|(_, sf)| sf.parsed.indexed.as_ref().and_then(|ix| ix.meta(0)).is_some_and(|m| m.ts_us == NO_TIME)).map(|(i, _)| i).collect();
+        let index = space_index(&logs.iter().zip(&files).map(|(l, sf)| (l, &sf.parsed)).collect::<Vec<_>>(), &view.rows, &untimed);
+        Self::assembled(name, logs, files, alone_formats, view, index, reading, RowOrder::Received, buckets, labels)
+    }
+
+    /// A space of `files` (their `logs`, in the same order) with the rows
+    /// and Filter index built, counted for the status bar and the ruler.
+    #[allow(clippy::too_many_arguments)]
+    fn assembled(
+        name: String,
+        logs: Vec<LogFile>,
+        files: Vec<SpaceFile>,
+        alone_formats: Vec<Option<LogFormat>>,
+        view: log_core::view_data::ViewData,
+        index: ViewIndex,
+        reading: Reading,
+        order: RowOrder,
+        buckets: usize,
+        labels: usize,
+    ) -> Self {
+        let parsed = logs.into_iter().zip(&files).map(|(l, sf)| (l.file_id, sf.parsed.clone())).collect();
+        let alone = files.iter().map(|_| OnceLock::new()).collect();
         let lineage = LINEAGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut out = Self { name, files: ordered, view: built.view, parsed, index: built.index, stats: Stats::default(), buckets, labels, alone, alone_formats: alone_ordered, levels: Levels::default(), lineage, widest: 0, reading };
-        let mut levels = Levels::default();
-        out.stats = out.count(0, Stats::default(), &mut levels);
+        let mut out = Self { name, files, view, parsed, index, stats: Stats::default(), buckets, labels, alone, alone_formats, levels: Levels::default(), lineage, widest: 0, reading, order, skew: Skew::default() };
+        let (mut levels, mut skew) = (Levels::default(), Skew::default());
+        out.stats = out.count(0, Stats::default(), &mut levels, &mut skew);
         out.levels = levels;
+        out.skew = skew;
         out.widest = out.widest_from(&[]);
         out
     }
@@ -467,46 +651,94 @@ impl Space {
     /// they go after the rows there are, merged among themselves by time.
     /// `None` when a new line sorts before the last row, or the files'
     /// columns changed: then only a build from scratch places it.
+    /// (Row Order Time; [`Space::appended_in`] for the others.)
     pub fn appended(&self, had: &[usize]) -> Option<Self> {
+        self.appended_in(had, RowOrder::Time)
+    }
+
+    /// [`Space::appended`] for a space in Row Order `order`; `None` when this
+    /// space is in another (a space of one file has one order: its lines).
+    /// - Received: the lines of the tick are sorted by their own time, with no
+    ///   Clock Offset (`sort_tick`), and added at the end with no check of the
+    ///   time of the last row. `None` only when a file shrank.
+    /// - Time and Auto: as `appended`.
+    /// - File: a file's new lines follow its block, so only the last file with
+    ///   lines can grow; `None` otherwise.
+    pub fn appended_in(&self, had: &[usize], order: RowOrder) -> Option<Self> {
         use log_core::filter_index::ViewIndex;
         use log_core::index::meta::{NO_TIME, flags::HAS_TIME};
         let many = self.files.len() > 1;
-        // (time, file, line) of each new line.
-        let mut new: Vec<(f64, usize, usize)> = Vec::new();
+        if many && order != self.order {
+            return None;
+        }
+        // How many lines the files took; a file that has fewer than it had was rewritten.
+        let mut grew = 0;
         for (i, f) in self.files.iter().enumerate() {
             let from = *had.get(i)?;
             let to = f.parsed.len();
             if to < from {
                 return None;
             }
-            let Some(indexed) = f.parsed.indexed.as_ref() else { continue };
-            for line in from..to {
-                let meta = indexed.meta(line)?;
-                if many && meta.flags & HAS_TIME == 0 && meta.parent_dist == 0 {
-                    return None;
-                }
-                // The time it sorts by: its own plus its file's Clock Offset.
-                let at = if meta.ts_us == NO_TIME { meta.ts_us } else { meta.ts_us.saturating_add(f.offset_us) };
-                new.push((at as f64 / 1e6, i, line));
-            }
+            grew += to - from;
         }
         let before = self.len();
+        // The new rows, as (file, line), in the order they go.
+        let new: Vec<(usize, usize)> = match order {
+            RowOrder::Received if many => {
+                let new = Self::sort_tick(&self.files, had);
+                if new.len() != grew {
+                    return None;
+                }
+                new
+            }
+            RowOrder::File if many => {
+                // The only file that took lines, and no file after it has any.
+                let mut grown = self.files.iter().enumerate().filter(|(i, f)| f.parsed.len() > had[*i]).map(|(i, _)| i);
+                let (Some(last), None) = (grown.next(), grown.next()) else { return None };
+                if self.files[last + 1..].iter().any(|f| f.parsed.len() > 0) {
+                    return None;
+                }
+                (had[last]..self.files[last].parsed.len()).map(|line| (last, line)).collect()
+            }
+            _ => {
+                // (time, file, line) of each new line.
+                let mut new: Vec<(f64, usize, usize)> = Vec::new();
+                for (i, f) in self.files.iter().enumerate() {
+                    let from = had[i];
+                    let to = f.parsed.len();
+                    let Some(indexed) = f.parsed.indexed.as_ref() else { continue };
+                    for line in from..to {
+                        let meta = indexed.meta(line)?;
+                        if many && meta.flags & HAS_TIME == 0 && meta.parent_dist == 0 {
+                            return None;
+                        }
+                        // The time it sorts by: its own plus its file's Clock Offset (Time only).
+                        let at = if meta.ts_us == NO_TIME { meta.ts_us } else { meta.ts_us.saturating_add(self.offset_of(i)) };
+                        new.push((at as f64 / 1e6, i, line));
+                    }
+                }
+                if new.is_empty() {
+                    return None;
+                }
+                if many {
+                    new.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+                    if let Some(last) = before.checked_sub(1) {
+                        let (last_file, _) = self.view.get(last)?;
+                        let last_ts = self.index.read(&self.view.rows).effective_timestamp(last)?;
+                        let (ts, file, _) = new[0];
+                        if ts < last_ts || (ts == last_ts && file < last_file) {
+                            return None;
+                        }
+                    }
+                }
+                new.into_iter().map(|(_, f, line)| (f, line)).collect()
+            }
+        };
         if new.is_empty() {
             return None;
         }
-        if many {
-            new.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-            if let Some(last) = before.checked_sub(1) {
-                let (last_file, _) = self.view.get(last)?;
-                let last_ts = self.index.read(&self.view.rows).effective_timestamp(last)?;
-                let (ts, file, _) = new[0];
-                if ts < last_ts || (ts == last_ts && file < last_file) {
-                    return None;
-                }
-            }
-        }
         let mut view = self.view.clone();
-        view.rows.extend(new.iter().map(|&(_, f, line)| log_core::index::view_rows::pack(f, line)).collect());
+        view.rows.extend(new.iter().map(|&(f, line)| log_core::index::view_rows::pack(f, line)).collect());
         let index = match &self.index {
             // Only the columns the new lines changed are added up again;
             // the others are shared with this build's.
@@ -525,7 +757,7 @@ impl Space {
             .map(|(i, cell)| {
                 let next = OnceLock::new();
                 if let Some(one) = cell.get().filter(|_| !self.alone_is_read_again(i)) {
-                    let grown = if had.get(i) == Some(&self.files[i].line_count()) { Some(one.clone()) } else { one.appended(&had[i..=i]).map(Arc::new) };
+                    let grown = if had.get(i) == Some(&self.files[i].line_count()) { Some(one.clone()) } else { one.appended_in(&had[i..=i], one.order).map(Arc::new) };
                     if let Some(s) = grown {
                         let _ = next.set(s);
                     }
@@ -548,13 +780,68 @@ impl Space {
             lineage: self.lineage,
             widest: 0,
             reading: self.reading.clone(),
+            order: self.order,
+            skew: Skew::default(),
         };
-        let mut levels = self.levels.clone();
-        out.stats = out.count(before, self.stats.clone(), &mut levels);
+        let (mut levels, mut skew) = (self.levels.clone(), self.skew.clone());
+        out.stats = out.count(before, self.stats.clone(), &mut levels, &mut skew);
         out.levels = levels;
+        out.skew = skew;
         // Only the new lines are looked at.
         out.widest = self.widest.max(out.widest_from(had));
         Some(out)
+    }
+
+    /// The lines `files` took since file `i` had `had[i]` lines, as (file,
+    /// line in it) in the order Received adds them (a tick of a Live Log
+    /// Space): by their own time, with no Clock Offset, then by file, then by
+    /// line. A line with no time of its own goes right after the line it
+    /// continues. One whose Parent Line came in an earlier tick (or that has
+    /// none) is kept in line order after the last line of its file in the
+    /// tick, and a file with no line of its own time in the tick puts them
+    /// last of all.
+    pub fn sort_tick(files: &[SpaceFile], had: &[usize]) -> Vec<(usize, usize)> {
+        /// A line with a time of its own and the lines that follow it without one.
+        struct Unit {
+            at: i64,
+            file: usize,
+            lines: std::ops::Range<usize>,
+        }
+        let mut units: Vec<Unit> = Vec::new();
+        let mut orphans: Vec<Vec<usize>> = vec![Vec::new(); files.len()];
+        for (i, f) in files.iter().enumerate() {
+            let Some(indexed) = f.parsed.indexed.as_ref() else { continue };
+            let mut open = false;
+            for line in had.get(i).copied().unwrap_or(0)..f.parsed.len() {
+                let Some(m) = indexed.meta(line) else { break };
+                if let Some(at) = own_time_of(&m) {
+                    units.push(Unit { at, file: i, lines: line..line + 1 });
+                    open = true;
+                } else if open {
+                    if let Some(unit) = units.last_mut() {
+                        unit.lines.end = line + 1;
+                    }
+                } else {
+                    orphans[i].push(line);
+                }
+            }
+        }
+        units.sort_by(|a, b| a.at.cmp(&b.at).then(a.file.cmp(&b.file)).then(a.lines.start.cmp(&b.lines.start)));
+        let mut last_of: Vec<Option<usize>> = vec![None; files.len()];
+        for (k, u) in units.iter().enumerate() {
+            last_of[u.file] = Some(k);
+        }
+        let mut out = Vec::with_capacity(units.iter().map(|u| u.lines.len()).sum::<usize>() + orphans.iter().map(Vec::len).sum::<usize>());
+        for (k, u) in units.iter().enumerate() {
+            out.extend(u.lines.clone().map(|line| (u.file, line)));
+            if last_of[u.file] == Some(k) {
+                out.extend(std::mem::take(&mut orphans[u.file]).into_iter().map(|line| (u.file, line)));
+            }
+        }
+        for (i, lines) in orphans.into_iter().enumerate() {
+            out.extend(lines.into_iter().map(|line| (i, line)));
+        }
+        out
     }
 
     /// The row of line `line` of file `file`, if it is shown.
@@ -609,7 +896,7 @@ impl Space {
         file.parsed = ParsedFile::from_indexed(indexed);
         let Some(reading_file) = file.parsed.indexed.clone() else { return self.alone(i) };
         let reading = Reading::of(format.clone(), self.reading.kept.clone());
-        let build = |file: &SpaceFile| Self::of_with(f.name.clone(), vec![file.again()], reading.clone(), Some(vec![format.clone()]), self.buckets, self.labels);
+        let build = |file: &SpaceFile| Self::of_ordered(f.name.clone(), vec![file.again()], reading.clone(), Some(vec![format.clone()]), self.order, RotationNumbering::default(), &[], self.buckets, self.labels);
         let mut shown: Option<Arc<Space>> = None;
         let (mut had, mut last) = (0usize, std::time::Instant::now() - STEP_EVERY);
         let mut more = !from_cache;
@@ -625,7 +912,7 @@ impl Space {
             let len = file.parsed.len();
             let due = !more || last.elapsed() >= STEP_EVERY;
             if due && (len != had || shown.is_none()) {
-                let next = match shown.as_ref().and_then(|s| s.appended(&[had])) {
+                let next = match shown.as_ref().and_then(|s| s.appended_in(&[had], s.order)) {
                     Some(grown) => Arc::new(grown),
                     None => Arc::new(build(&file)),
                 };
@@ -700,7 +987,7 @@ impl Space {
     fn read_alone(&self, i: usize, f: &SpaceFile) -> Space {
         if !self.alone_is_read_again(i) {
             // Its lines as this space read them: with this space's Log Format.
-            return Self::of(f.name.clone(), vec![f.again()], self.reading.clone(), self.buckets, self.labels);
+            return Self::of_ordered(f.name.clone(), vec![f.again()], self.reading.clone(), None, self.order, RotationNumbering::default(), &[], self.buckets, self.labels);
         }
         let format = self.alone_formats[i].clone();
         let reading = Reading::of(format.clone(), self.reading.kept.clone());
@@ -733,7 +1020,7 @@ impl Space {
                 }
             };
         }
-        Self::of_with(f.name.clone(), vec![file], reading, Some(vec![format]), self.buckets, self.labels)
+        Self::of_ordered(f.name.clone(), vec![file], reading, Some(vec![format]), self.order, RotationNumbering::default(), &[], self.buckets, self.labels)
     }
 
     pub fn len(&self) -> usize {
@@ -753,7 +1040,7 @@ impl Space {
 
     /// Whether the rows come from more than one file (the SOURCE column shows).
     pub fn is_merged(&self) -> bool {
-        self.files.len() > 1
+        self.files.len() > 1 || self.files.iter().any(SpaceFile::has_row_sources)
     }
 
     /// Row `n`'s file (by place) and line in it.
@@ -771,8 +1058,8 @@ impl Space {
 
     /// The name of row `n`'s file, from the view's rows: nothing is read.
     pub fn file_name(&self, n: usize) -> Option<&str> {
-        let (f, _) = self.at(n)?;
-        self.files.get(f).map(|f| f.name.as_str())
+        let (f, line) = self.at(n)?;
+        self.files.get(f).map(|f| f.source_name(line))
     }
 
     /// Row `n`'s file (its place in `files`) and line in that file (0-based).
@@ -784,11 +1071,14 @@ impl Space {
     /// Space to the next, while rows are merged in above it or older lines
     /// leave: its file's id and its place among every line that file held.
     /// The Main View keys its rows by it, so the line in view keeps its
-    /// place on screen. None in a Static Log Space.
+    /// place on screen. A Static Log Space's is (the file's place, its line):
+    /// its rows do not change, but a switch of Row Order moves them.
     pub fn row_key(&self, n: usize) -> Option<(u64, i64)> {
         let (f, line) = self.at(n)?;
-        let (uid, first) = self.files.get(f)?.row_key?;
-        Some((uid, first + line as i64))
+        Some(match self.files.get(f)?.row_key {
+            Some((uid, first)) => (uid, first + line as i64),
+            None => (f as u64, line as i64),
+        })
     }
 
     /// Rows `from..from + count`, parsed (time, level, tag, message, source).
@@ -809,10 +1099,11 @@ impl Space {
             // (`entries_in`: only these lines, not the 256 around a line).
             let run = places[i..].iter().enumerate().take_while(|(k, p)| **p == Some((f, line + k))).count();
             let file = &self.files[f];
-            for e in file.parsed.entries_in(line..line + run) {
+            for (k, e) in file.parsed.entries_in(line..line + run).into_iter().enumerate() {
+                let source = file.source_of(line + k);
                 out.push(match e {
-                    Some(e) => ParsedRow::of(&e, file.source.clone()),
-                    None => ParsedRow { source: file.source.clone(), ..ParsedRow::default() },
+                    Some(e) => ParsedRow::of(&e, source),
+                    None => ParsedRow { source, ..ParsedRow::default() },
                 });
             }
             i += run;
@@ -827,7 +1118,7 @@ impl Space {
         use log_core::index::meta::flags::OWN_TS;
         let (f, line) = self.at(n)?;
         let m = self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?;
-        let own = (m.has_time() && m.flags & OWN_TS != 0).then_some(m.ts_us.saturating_add(self.files[f].offset_us));
+        let own = (m.has_time() && m.flags & OWN_TS != 0).then_some(m.ts_us.saturating_add(self.offset_of(f)));
         Some((own, m.parent_dist > 0))
     }
 
@@ -1018,7 +1309,7 @@ impl Space {
         crate::probe::raw();
         let (f, line) = self.at(n)?;
         let file = &self.files[f];
-        Some((file.parsed.line(line).map(|t| t.to_string()).unwrap_or_default(), file.name.clone()))
+        Some((file.parsed.line(line).map(|t| t.to_string()).unwrap_or_default(), file.source_name(line).to_string()))
     }
 
     /// The first row whose clock is at or after `target` (ms since midnight),
@@ -1030,7 +1321,14 @@ impl Space {
     /// order), day by day; the row found is then read and its clock checked
     /// against its timestamp. When they differ (a time with a zone, no Line
     /// Index), the rows are read from the top instead.
+    ///
+    /// When the rows are not in time order (`in_time_order`) there is no
+    /// halving: the rows are read from the top, and the first at or after
+    /// `target` is the answer, a Late Line among them.
     pub fn first_at_or_after(&self, target: u64) -> Option<(usize, String)> {
+        if !self.in_time_order() {
+            return self.first_at_or_after_by_reading(target);
+        }
         match self.first_at_or_after_by_index(target) {
             Some(Some(found)) => Some(found),
             Some(None) => None,
@@ -1049,7 +1347,7 @@ impl Space {
         let ts = |n: usize| -> Option<i64> {
             let (f, line) = self.at(n)?;
             let t = self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?.ts_us;
-            Some(if t == NO_TIME { t } else { t.saturating_add(self.files[f].offset_us) })
+            Some(if t == NO_TIME { t } else { t.saturating_add(self.offset_of(f)) })
         };
         let own = |n: usize| -> Option<bool> {
             let (f, line) = self.at(n)?;
@@ -1129,13 +1427,53 @@ impl Space {
     pub fn own_time(&self, n: usize) -> Option<i64> {
         let (f, line) = self.at(n)?;
         let m = self.files[f].parsed.indexed.as_ref()?.meta(line)?;
-        (m.flags & log_core::index::meta::flags::OWN_TS != 0).then_some(m.ts_us.saturating_add(self.files[f].offset_us))
+        (m.flags & log_core::index::meta::flags::OWN_TS != 0).then_some(m.ts_us.saturating_add(self.offset_of(f)))
     }
 
     /// File `file`'s Clock Offset in µs (0 for a file that has none, or no
-    /// such file): the time of its rows is the time in the file plus this.
+    /// such file, or when the rows are not in Row Order Time): the time of its
+    /// rows is the time in the file plus this. The offset set on the file is
+    /// kept for when the space is in Time again.
     pub fn offset_us(&self, file: usize) -> i64 {
-        self.files.get(file).map_or(0, |f| f.offset_us)
+        self.offset_of(file)
+    }
+
+    fn offset_of(&self, file: usize) -> i64 {
+        if self.order.is_time() { self.files.get(file).map_or(0, |f| f.offset_us) } else { 0 }
+    }
+
+    /// How the rows are ordered.
+    pub fn row_order(&self) -> RowOrder {
+        self.order
+    }
+
+    /// Whether the times of the rows go the way the rows do, so a time can be
+    /// found by halves: Time always, a space of one file (its lines), and the
+    /// other orders when no row is earlier than the one above and the rows
+    /// with no time come last.
+    pub fn in_time_order(&self) -> bool {
+        !self.skewed() || self.skew.ordered
+    }
+
+    /// Whether the rows may be out of time order, and the space keeps what
+    /// says so ([`Skew`]): not in Time, and of more than one file.
+    fn skewed(&self) -> bool {
+        !self.order.is_time() && self.files.len() > 1
+    }
+
+    /// How much earlier (seconds) row `row`'s own time is than the newest own
+    /// time above it, when it is a Late Line: it has a time of its own (not a
+    /// Continuation Line) that is below one above it. None for any other row,
+    /// and for every row in Time.
+    pub fn late(&self, row: usize) -> Option<f64> {
+        if !self.skewed() {
+            return None;
+        }
+        let (f, line) = self.at(row)?;
+        let m = self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?;
+        let own = own_time_of(&m)?;
+        let above = *self.skew.above.get(row)?;
+        (own < above).then(|| above.saturating_sub(own) as f64 / 1e6)
     }
 
     /// The row whose timestamp row `n` goes by: itself when it has one, its
@@ -1187,13 +1525,49 @@ impl Space {
         }
     }
 
+    /// Takes the rows after those `skew` has (a build's before it was added
+    /// to, or none): the greatest own time above each, whether the rows are in
+    /// time order, and the rows with the earliest and the latest own time.
+    fn track(&self, skew: &mut Skew) {
+        use log_core::index::meta::NO_TIME;
+        let n = self.len();
+        if skew.above.len() > n {
+            *skew = Skew::default();
+        }
+        // Each file's index is locked once, not once a row.
+        let data: Vec<_> = self.files.iter().map(|f| f.parsed.indexed.as_ref().map(|ix| ix.indexed.data.read())).collect();
+        for row in skew.above.len()..n {
+            let meta = self.at(row).and_then(|(f, line)| data.get(f)?.as_ref()?.file.meta.get(line).copied());
+            skew.above.push(skew.max_own);
+            let Some(m) = meta else { continue };
+            if m.ts_us == NO_TIME {
+                skew.untimed = true;
+            } else if skew.untimed || m.ts_us < skew.max_ts {
+                skew.ordered = false;
+            } else {
+                skew.max_ts = m.ts_us;
+            }
+            if let Some(t) = own_time_of(&m) {
+                skew.max_own = skew.max_own.max(t);
+                if skew.min.is_none_or(|(least, _)| t < least) {
+                    skew.min = Some((t, row));
+                }
+                if skew.max.is_none_or(|(most, _)| t >= most) {
+                    skew.max = Some((t, row));
+                }
+            }
+        }
+    }
+
     /// Error / Warn counts in `buckets` stretches, `labels` clock labels, the
     /// first and last clock. The rows from `from` on are counted (and their
     /// levels added to `levels`); `st` holds the counts of the rows before.
     /// The levels come from the Line Index: no line is read for them. The
     /// clocks are those of the first and the last row that has one, looked
-    /// for among the `CLOCK_TRIES` rows with a time at either end.
-    fn count(&self, from: usize, mut st: Stats, levels: &mut Levels) -> Stats {
+    /// for among the `CLOCK_TRIES` rows with a time at either end; when the
+    /// rows are not in time order, those of the rows with the earliest and
+    /// the latest time (`skew`, which holds what the rows before `from` were).
+    fn count(&self, from: usize, mut st: Stats, levels: &mut Levels, skew: &mut Skew) -> Stats {
         use std::collections::VecDeque;
         let (buckets, labels) = (self.buckets, self.labels);
         let n = self.len();
@@ -1234,6 +1608,16 @@ impl Space {
         }
         if let Some(t) = tail.iter().rev().find_map(clock_of) {
             st.last_ms = Some(t);
+        }
+        if self.skewed() {
+            // The first and the last row are not the earliest and the latest.
+            self.track(skew);
+            if let Some(t) = skew.min.and_then(|(_, row)| clock_of(&row)) {
+                st.first_ms = Some(t);
+            }
+            if let Some(t) = skew.max.and_then(|(_, row)| clock_of(&row)) {
+                st.last_ms = Some(t);
+            }
         }
         // The stretches and the clock labels are over every row, counted from the levels kept.
         st.buckets = levels.buckets(buckets.max(1));
@@ -1820,5 +2204,156 @@ mod tests {
             s = s.appended(&had).expect("appended");
         }
         println!("{} rows: a batch of 50 lines added in {:.2?}", s.len(), t.elapsed() / batches);
+    }
+
+    /// A file read from bytes that grow, and the bytes.
+    fn growing(text: &str) -> (Arc<log_core::index::BytesSource>, ParsedFile) {
+        let src = Arc::new(log_core::index::BytesSource::new(text.as_bytes().to_vec()));
+        let file = ParsedFile::from_indexed(log_core::index::file::IndexedFile::index_now(src.clone(), Default::default()).unwrap());
+        (src, file)
+    }
+
+    /// Adds `text` to a file made by `growing`, and takes it up.
+    fn grow(src: &log_core::index::BytesSource, file: &ParsedFile, text: &str) {
+        src.append(text.as_bytes());
+        file.indexed.as_ref().unwrap().extend().unwrap();
+    }
+
+    /// A Live Log Space in Received from the files' first tick.
+    fn received_of(files: Vec<SpaceFile>) -> Space {
+        let first = Space::sort_tick(&files, &vec![0; files.len()]);
+        let rows = ViewRows::Merged(first.iter().map(|&(f, l)| log_core::index::view_rows::pack(f, l)).collect::<Vec<_>>().into());
+        let n = files.len();
+        Space::of_arrival_with("r".into(), files, rows, Reading::default(), vec![None; n], 4, 2)
+    }
+
+    fn messages(s: &Space) -> Vec<String> {
+        s.parsed(0, s.len()).iter().map(|r| r.message().to_string()).collect()
+    }
+
+    #[test]
+    fn received_adds_a_lagging_device_at_the_end_with_no_clock_offset() {
+        let (_, a) = growing("2026-12-08 10:00:02.000 INFO api a one\n");
+        let (b_src, b) = growing("2026-12-08 10:00:00.500 WARN gw b one\n");
+        let files = |offset_ms: i64| vec![SpaceFile::read("a.log".into(), "h:/a".into(), a.clone()), SpaceFile::read("b.log".into(), "h:/b".into(), b.clone()).with_clock_offset_ms(offset_ms)];
+        // b has a Clock Offset of a minute: Received does not use it.
+        let s = received_of(files(60_000));
+        assert_eq!((s.row_order(), messages(&s)), (RowOrder::Received, vec!["gw b one".to_string(), "api a one".to_string()]));
+        assert!(s.in_time_order());
+        let time = Space::of_read("t".into(), files(0), Reading::default(), 4, 2);
+        // b's next line is older than the last row (a one).
+        grow(&b_src, &b, "2026-12-08 10:00:01.500 INFO gw b two\n");
+        assert!(time.appended(&[1, 1]).is_none(), "by time it sorts before the last row: a build from scratch");
+        let t = s.appended_in(&[1, 1], RowOrder::Received).expect("Received adds it at the end");
+        assert_eq!(messages(&t), vec!["gw b one", "api a one", "gw b two"]);
+        assert_eq!((t.lineage(), t.row_order(), t.at(2)), (s.lineage(), RowOrder::Received, Some((1, 1))));
+        assert!(s.appended_in(&[1, 1], RowOrder::Time).is_none(), "another order is another build");
+        // Times as in the file: row 1 (10:00:02) is half a second after row 2 (10:00:01.5).
+        assert_eq!(t.own_time(1).unwrap() - t.own_time(2).unwrap(), 500_000);
+        assert_eq!(t.offset_us(1), 0);
+        // A Late Line, how late; the others are not.
+        assert_eq!((t.late(0), t.late(1), t.late(2)), (None, None, Some(0.5)));
+        assert!(!t.in_time_order());
+        // The earliest and the latest time, not those of the first and last row.
+        assert_eq!((t.stats.first_ms, t.stats.last_ms), (clock_ms("10:00:00.500"), clock_ms("10:00:02")));
+        assert!(t.has_time(GoTo::At(clock_ms("10:00:02").unwrap())).is_some());
+        // Counted as a build from scratch counts.
+        let fresh = received_of(files(60_000));
+        assert_eq!((t.stats.first_ms, t.stats.last_ms), (fresh.stats.first_ms, fresh.stats.last_ms));
+    }
+
+    #[test]
+    fn go_to_time_reads_the_rows_in_order_over_a_late_line() {
+        // a: ten lines 10:00:00..09, then one at 10:05:01. b: 10:00:00, and a Late Line at 10:04:59 after it.
+        let mut a = (0..10).map(|i| format!("2026-12-08 10:00:{i:02}.000 INFO api a {i}\n")).collect::<String>();
+        a.push_str("2026-12-08 10:05:01.000 INFO api a ten\n");
+        let (_, a) = growing(&a);
+        let (b_src, b) = growing("2026-12-08 10:00:00.000 INFO gw b zero\n");
+        let files = || vec![SpaceFile::read("a.log".into(), "h:/a".into(), a.clone()), SpaceFile::read("b.log".into(), "h:/b".into(), b.clone())];
+        let s = received_of(files());
+        assert_eq!(s.len(), 12);
+        let ten = s.row_of(0, 10).unwrap();
+        assert_eq!(ten, 11);
+        grow(&b_src, &b, "2026-12-08 10:04:59.000 INFO gw b late\n");
+        let t = s.appended_in(&[11, 1], RowOrder::Received).expect("appended");
+        assert_eq!((t.len(), t.late(12)), (13, Some(2.0)));
+        assert!(!t.in_time_order());
+        // Not row 12, the Late Line: the first row from the top at or after the time.
+        for at in ["10:05:00", "10:04:59", "10:01:00"] {
+            assert_eq!(t.first_at_or_after(clock_ms(at).unwrap()).map(|(n, _)| n), Some(ten), "{at}");
+        }
+        assert_eq!(t.first_at_or_after(clock_ms("10:05:02").unwrap()), None);
+        // The span is the real one.
+        assert_eq!((t.stats.first_ms, t.stats.last_ms), (clock_ms("10:00:00"), clock_ms("10:05:01")));
+    }
+
+    #[test]
+    fn the_span_is_the_earliest_and_the_latest_time_not_the_first_and_last_row() {
+        // Received: the first row is 10:00:05, a Late Line in the middle has 10:00:01, the last row has 10:00:04.
+        let a = "2026-12-08 10:00:05.000 INFO api a one\n2026-12-08 10:00:04.000 INFO api a two\n";
+        let b = "2026-12-08 10:00:01.000 INFO gw b one\n";
+        let files = vec![SpaceFile::read("a.log".into(), "h:/a".into(), ParsedFile::from_text(a)), SpaceFile::read("b.log".into(), "h:/b".into(), ParsedFile::from_text(b))];
+        let rows = ViewRows::Merged(vec![log_core::index::view_rows::pack(0, 0), log_core::index::view_rows::pack(1, 0), log_core::index::view_rows::pack(0, 1)].into());
+        let s = Space::of_arrival_with("r".into(), files, rows, Reading::default(), vec![None, None], 4, 2);
+        assert_eq!((s.stats.first_ms, s.stats.last_ms), (clock_ms("10:00:01"), clock_ms("10:00:05")));
+        assert_eq!((s.late(1), s.late(2)), (Some(4.0), Some(1.0)));
+        // Go to time over a minimum that is a Late Line: the first row at or after it from the top.
+        assert_eq!(s.first_at_or_after(clock_ms("10:00:01").unwrap()).map(|(n, _)| n), Some(0));
+    }
+
+    #[test]
+    fn a_tick_is_sorted_by_the_lines_own_time_then_file_then_line() {
+        // a: 10:00:03 with a Continuation Line, then 10:00:01. b: 10:00:02.900, then 10:00:03.
+        let (a_src, a) = growing("2026-12-08 10:00:03.000 INFO a one\n  at a.Frame\n2026-12-08 10:00:01.000 INFO a two\n");
+        let (b_src, b) = growing("2026-12-08 10:00:02.900 WARN b one\n2026-12-08 10:00:03.000 INFO b two\n");
+        let files = vec![SpaceFile::read("a.log".into(), "h:/a".into(), a.clone()), SpaceFile::read("b.log".into(), "h:/b".into(), b.clone())];
+        // The Continuation Line goes right after its parent; the same time: file order.
+        assert_eq!(Space::sort_tick(&files, &[0, 0]), vec![(0, 2), (1, 0), (0, 0), (0, 1), (1, 1)]);
+        // Only what came after `had`.
+        assert_eq!(Space::sort_tick(&files, &[3, 1]), vec![(1, 1)]);
+        assert_eq!(Space::sort_tick(&files, &[3, 2]), Vec::new());
+        // A Continuation Line whose parent came in an earlier tick stays in line order, after its file's last line of the tick.
+        grow(&a_src, &a, "  at b.Frame\n2026-12-08 10:00:04.000 INFO a three\n");
+        grow(&b_src, &b, "2026-12-08 10:00:03.500 INFO b three\n");
+        assert_eq!(Space::sort_tick(&files, &[3, 2]), vec![(1, 2), (0, 4), (0, 3)]);
+    }
+
+    #[test]
+    fn file_order_puts_a_file_after_a_file_and_marks_what_goes_back() {
+        let d = Dir::new("file_order");
+        let a = d.file("a.log", "2026-12-08 10:04:00.000 INFO api a1\n2026-12-08 10:05:00.000 INFO api a2\n");
+        let b = d.file("b.log", "2026-12-08 10:00:00.000 INFO gw b1\n2026-12-08 10:04:30.000 INFO gw b2\n2026-12-08 10:06:00.000 INFO gw b3\n");
+        let open = |order| Space::open_in_with_ordered(&[], "x".into(), &[a.clone(), b.clone()], &[], None, &BTreeMap::new(), 4, 2, order, RotationNumbering::default()).unwrap();
+        let s = open(RowOrder::File);
+        assert_eq!((s.row_order(), messages(&s)), (RowOrder::File, ["api a1", "api a2", "gw b1", "gw b2", "gw b3"].map(String::from).to_vec()));
+        // b starts before a ends: its first two lines are Late Lines.
+        assert_eq!((0..5).map(|n| s.late(n)).collect::<Vec<_>>(), vec![None, None, Some(300.0), Some(30.0), None]);
+        assert!(!s.in_time_order());
+        assert_eq!((s.stats.first_ms, s.stats.last_ms), (clock_ms("10:00:00"), clock_ms("10:06:00")));
+        assert_eq!(s.first_at_or_after(clock_ms("10:04:15").unwrap()).map(|(n, _)| n), Some(1));
+        // A static row has a key: its file's place and its line.
+        assert_eq!((s.row_key(0), s.row_key(2), s.row_key(4)), (Some((0, 0)), Some((1, 0)), Some((1, 2))));
+        // By time: no Late Line, and the rows go by halves.
+        let t = open(RowOrder::Time);
+        assert_eq!(((0..5).map(|n| t.late(n)).collect::<Vec<_>>(), t.in_time_order()), (vec![None; 5], true));
+        assert_eq!(t.row_order(), RowOrder::Time);
+    }
+
+    #[test]
+    fn the_files_listed_in_another_order_are_followed_by_file_order_and_keep_their_places() {
+        let d = Dir::new("listed_order");
+        let a = d.file("a.log", "2026-12-08 10:04:00.000 INFO api a1\n2026-12-08 10:05:00.000 INFO api a2\n");
+        let b = d.file("b.log", "2026-12-08 10:00:00.000 INFO gw b1\n2026-12-08 10:04:30.000 INFO gw b2\n");
+        let open = |order, listed: &[usize]| Space::open_in_with_progress_ordered(&[], "x".into(), &[a.clone(), b.clone()], &[], None, &BTreeMap::new(), 4, 2, None, order, RotationNumbering::default(), listed).unwrap();
+        // b listed first: its rows come first, and each row still names its file by its place (a is 0, b is 1).
+        let s = open(RowOrder::File, &[1, 0]);
+        assert_eq!(messages(&s), ["gw b1", "gw b2", "api a1", "api a2"].map(String::from).to_vec());
+        assert_eq!((s.row_key(0), s.row_key(2)), (Some((1, 0)), Some((0, 0))));
+        // As added: a first.
+        assert_eq!(messages(&open(RowOrder::File, &[])), ["api a1", "api a2", "gw b1", "gw b2"].map(String::from).to_vec());
+        // A listing that is not each place once is ignored.
+        assert_eq!(messages(&open(RowOrder::File, &[1, 1])), ["api a1", "api a2", "gw b1", "gw b2"].map(String::from).to_vec());
+        // By time the listing only breaks ties, so these rows do not move.
+        assert_eq!(messages(&open(RowOrder::Time, &[1, 0])), ["gw b1", "api a1", "gw b2", "api a2"].map(String::from).to_vec());
     }
 }

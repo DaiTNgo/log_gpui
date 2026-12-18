@@ -66,6 +66,103 @@ pub fn parse(input: &str) -> Result<QuickTarget, String> {
     Ok(QuickTarget { user, host, port, path: path.to_string() })
 }
 
+/// An address typed or pasted into a Host field: `[user@]host[:port]`,
+/// `ssh://[user@]host[:port]`, or an `ssh` command line
+/// (`ssh -p 2222 -l ops host`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Address {
+    pub user: Option<String>,
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+/// Splits `input` into user, host and port; `None` when it is not one of the
+/// forms of [`Address`] (a path, a bad port, spaces in a host).
+pub fn split_address(input: &str) -> Option<Address> {
+    let input = input.trim();
+    let mut words = input.split_whitespace();
+    if words.next() == Some("ssh") {
+        return from_command(words);
+    }
+    if input.contains(char::is_whitespace) {
+        return None;
+    }
+    destination(input)
+}
+
+fn port_of(text: &str) -> Option<u16> {
+    text.parse::<u16>().ok().filter(|port| *port > 0)
+}
+
+/// `[user@]host[:port]`, with `ssh://` before it and a path after it allowed.
+fn destination(text: &str) -> Option<Address> {
+    let text = text.strip_prefix("ssh://").unwrap_or(text);
+    let text = text.split('/').next().unwrap_or(text);
+    let (user, rest) = match text.rfind('@') {
+        Some(at) if at > 0 => (Some(text[..at].to_string()), &text[at + 1..]),
+        _ => (None, text),
+    };
+    let (host, port) = if let Some(inner) = rest.strip_prefix('[') {
+        let (host, after) = inner.split_once(']')?;
+        let port = match after.strip_prefix(':') {
+            Some(digits) => Some(port_of(digits)?),
+            None if after.is_empty() => None,
+            None => return None,
+        };
+        (host, port)
+    } else if rest.matches(':').count() == 1 {
+        let (host, digits) = rest.split_once(':')?;
+        (host, Some(port_of(digits)?))
+    } else {
+        (rest, None)
+    };
+    if host.is_empty() || host.contains('@') {
+        return None;
+    }
+    Some(Address { user, host: host.to_string(), port })
+}
+
+/// The words after `ssh`: options (`-p`, `-l`, `-o Port=`, `-o User=`; the others are skipped with
+/// their value), then the destination; what follows the destination is the remote command.
+fn from_command<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<Address> {
+    const TAKE_A_VALUE: &str = "bcDEeFIiJLlmOopQRSWw";
+    let (mut port, mut user, mut found) = (None, None, None::<Address>);
+    while let Some(word) = words.next() {
+        let Some(flags) = word.strip_prefix('-').filter(|f| !f.is_empty()) else {
+            if found.is_some() {
+                break;
+            }
+            found = Some(destination(word)?);
+            continue;
+        };
+        let mut chars = flags.chars();
+        let flag = chars.next()?;
+        if !TAKE_A_VALUE.contains(flag) {
+            continue;
+        }
+        let attached = chars.as_str();
+        let value = if attached.is_empty() { words.next()? } else { attached };
+        match flag {
+            'p' => port = Some(port_of(value)?),
+            'l' => user = Some(value.to_string()),
+            'o' => {
+                if let Some((key, value)) = value.split_once('=') {
+                    if key.eq_ignore_ascii_case("port") {
+                        port = Some(port_of(value)?);
+                    } else if key.eq_ignore_ascii_case("user") {
+                        user = Some(value.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut address = found?;
+    address.user = address.user.or(user);
+    address.port = address.port.or(port);
+    Some(address)
+}
+
 /// `user@rest` (the first `@` before any `/`), else `(None, text)`.
 fn split_user(text: &str) -> (Option<String>, &str) {
     let first_slash = text.find('/').unwrap_or(text.len());
@@ -246,5 +343,54 @@ mod tests {
     fn a_name_with_a_user_or_port_is_not_looked_up_as_a_name() {
         let target = parse("ops@web1:/x").unwrap();
         assert!(matches!(resolve(&store(), &target, "me"), Resolution::New(_)));
+    }
+
+    fn a(user: Option<&str>, host: &str, port: Option<u16>) -> Address {
+        Address { user: user.map(str::to_string), host: host.into(), port }
+    }
+
+    #[test]
+    fn an_address_splits_into_user_host_and_port() {
+        let cases = [
+            ("deploy@10.20.4.12:2222", Some(a(Some("deploy"), "10.20.4.12", Some(2222)))),
+            ("deploy@host", Some(a(Some("deploy"), "host", None))),
+            ("host:2222", Some(a(None, "host", Some(2222)))),
+            ("host", Some(a(None, "host", None))),
+            ("ops@[fe80::1]:2200", Some(a(Some("ops"), "fe80::1", Some(2200)))),
+            ("fe80::1", Some(a(None, "fe80::1", None))),
+            ("ssh://ops@host:2222/var/log", Some(a(Some("ops"), "host", Some(2222)))),
+            ("  ops@host  ", Some(a(Some("ops"), "host", None))),
+            ("me@corp.com@host", Some(a(Some("me@corp.com"), "host", None))),
+            ("host:0", None),
+            ("host:abc", None),
+            ("host:70000", None),
+            ("ops@", None),
+            ("two words", None),
+            ("", None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(split_address(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn an_ssh_command_gives_its_destination_and_options() {
+        let cases = [
+            ("ssh -p 2222 deploy@host", Some(a(Some("deploy"), "host", Some(2222)))),
+            ("ssh deploy@host -p 2222", Some(a(Some("deploy"), "host", Some(2222)))),
+            ("ssh -p2222 host", Some(a(None, "host", Some(2222)))),
+            ("ssh -l ops host", Some(a(Some("ops"), "host", None))),
+            ("ssh -l ops deploy@host", Some(a(Some("deploy"), "host", None))),
+            ("ssh -i ~/.ssh/id_ed25519 -v -p 22 host", Some(a(None, "host", Some(22)))),
+            ("ssh -o Port=2200 -o User=ops host", Some(a(Some("ops"), "host", Some(2200)))),
+            ("ssh host ls -p 3", Some(a(None, "host", None))),
+            ("ssh ops@host:2222", Some(a(Some("ops"), "host", Some(2222)))),
+            ("ssh", None),
+            ("ssh -p 2222", None),
+            ("ssh -p abc host", None),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(split_address(input), expected, "{input}");
+        }
     }
 }

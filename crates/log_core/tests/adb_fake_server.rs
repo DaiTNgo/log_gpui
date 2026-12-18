@@ -6,87 +6,12 @@ use log_core::adb::devices::{self, DeviceState, Tracker};
 use log_core::adb::shell::{self, AdbExec};
 use log_core::adb::{packages, transport, AdbError, AdbServer};
 use log_core::remote::ExecEvent;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
-macro_rules! rec {
-    ($name:literal) => {
-        include_bytes!(concat!("../src/adb/testdata/", $name)).to_vec()
-    };
-}
+mod adb_support;
+use adb_support::*;
 
-/// What the fake expects next on a connection.
-enum Expect {
-    /// A service request with this name.
-    Service(&'static str),
-    /// These raw bytes (stdin packets).
-    Raw(Vec<u8>),
-    /// Nothing: wait this many milliseconds, then answer.
-    Wait(u64),
-}
-
-/// One connection's script: each expected request and the bytes answered.
-/// After the last step the connection closes, unless the script ends with
-/// a long `Wait`.
-type Script = Vec<(Expect, Vec<u8>)>;
-
-async fn read_service(s: &mut tokio::net::TcpStream) -> Option<String> {
-    let mut len = [0u8; 4];
-    s.read_exact(&mut len).await.ok()?;
-    let n = usize::from_str_radix(std::str::from_utf8(&len).ok()?, 16).ok()?;
-    let mut buf = vec![0u8; n];
-    s.read_exact(&mut buf).await.ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
-}
-
-/// A fake server. Each connection takes the first unused script whose first
-/// service is the one asked, so connections may come in any order.
-async fn fake(scripts: Vec<Script>) -> AdbServer {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap().to_string();
-    let scripts = std::sync::Arc::new(std::sync::Mutex::new(scripts.into_iter().map(Some).collect::<Vec<_>>()));
-    tokio::spawn(async move {
-        loop {
-            let Ok((mut s, _)) = listener.accept().await else { return };
-            let scripts = scripts.clone();
-            tokio::spawn(async move {
-                let Some(first) = read_service(&mut s).await else { return };
-                let script = {
-                    let mut all = scripts.lock().unwrap();
-                    all.iter_mut()
-                        .find(|sc| matches!(sc.as_ref().and_then(|v| v.first()), Some((Expect::Service(n), _)) if *n == first))
-                        .and_then(Option::take)
-                };
-                let Some(script) = script else {
-                    let msg = format!("unexpected service {first}");
-                    let _ = s.write_all(format!("FAIL{:04x}{msg}", msg.len()).as_bytes()).await;
-                    return;
-                };
-                for (i, (expect, reply)) in script.into_iter().enumerate() {
-                    match expect {
-                        Expect::Service(name) if i == 0 => assert_eq!(first, name),
-                        Expect::Service(name) => assert_eq!(read_service(&mut s).await.as_deref(), Some(name)),
-                        Expect::Raw(want) => {
-                            let mut buf = vec![0u8; want.len()];
-                            s.read_exact(&mut buf).await.unwrap();
-                            assert_eq!(buf, want);
-                        }
-                        Expect::Wait(ms) => tokio::time::sleep(std::time::Duration::from_millis(ms)).await,
-                    }
-                    if s.write_all(&reply).await.is_err() {
-                        return;
-                    }
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            });
-        }
-    });
-    AdbServer::new(addr)
-}
-
-fn device(service: &'static str, reply: Vec<u8>) -> Script {
-    vec![(Expect::Service("host:transport:emulator-5554"), b"OKAY".to_vec()), (Expect::Service(service), reply)]
-}
 
 async fn events(mut exec: AdbExec) -> Vec<ExecEvent> {
     let mut out = Vec::new();
@@ -212,6 +137,14 @@ async fn wifi_connect_that_needs_pairing() {
     let server = fake(vec![vec![(Expect::Service("host:connect:192.168.1.40:37199"), reply)]]).await;
     let err = transport::connect_wifi(&server, "192.168.1.40:37199").await.unwrap_err();
     assert!(transport::needs_pairing(&err));
+}
+
+#[tokio::test]
+async fn mdns_services_give_the_connect_port_of_a_paired_host() {
+    let lines = "adb-R58N-abc\t_adb-tls-pairing._tcp\t192.168.1.23:37000\nadb-R58N-abc\t_adb-tls-connect._tcp\t192.168.1.23:41234\n";
+    let server = fake(vec![vec![(Expect::Service("host:mdns:services"), okay_block(lines))]]).await;
+    let services = transport::mdns_services(&server).await.unwrap();
+    assert_eq!(log_core::adb::program::connect_endpoint(&services, "192.168.1.23"), Some(("192.168.1.23".to_string(), 41234)));
 }
 
 // ---------------------------------------------------------------------------
@@ -768,4 +701,54 @@ async fn an_app_with_a_system_uid_is_found_by_its_pids_only() {
     let handle = logcat_source(server, &["com.android.settings"]);
     let events = logcat_events(&handle, want.len()).await;
     assert_eq!(appended(&events), want, "{events:?}");
+}
+
+// ---------------------------------------------------------------------------
+// The Device Shell: the device's login shell in a terminal (openspec adb-files,
+// decision 3)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_login_shell_gets_its_window_size_then_input_and_a_resize() {
+    let mut exit = packet(1, b"redrawn");
+    exit.extend(packet(3, &[0]));
+    let server = fake(vec![vec![
+        (Expect::Service("host:transport:emulator-5554"), b"OKAY".to_vec()),
+        (Expect::Service("shell,v2,pty,TERM=xterm-256color:"), b"OKAY".to_vec()),
+        // Right after its OKAY: rows x cols, 0 x 0 pixels, as adb writes it.
+        (Expect::Raw(packet(5, b"24x80,0x0\0")), packet(1, b"$ ")),
+        (Expect::Raw(packet(0, b"ls\n")), packet(1, b"a b\r\n")),
+        (Expect::Raw(packet(5, b"50x132,0x0\0")), exit),
+    ]])
+    .await;
+    let exec = AdbExec::start_login(&server, "emulator-5554", true, 80, 24).await.unwrap();
+    let (mut reader, mut writer) = exec.split();
+    assert_eq!(reader.next().await, Some(ExecEvent::Stdout(b"$ ".to_vec())));
+    writer.write_stdin(b"ls\n").await.unwrap();
+    assert_eq!(reader.next().await, Some(ExecEvent::Stdout(b"a b\r\n".to_vec())));
+    writer.resize(132, 50).await.unwrap();
+    assert_eq!(reader.next().await, Some(ExecEvent::Stdout(b"redrawn".to_vec())));
+    assert_eq!(reader.next().await, Some(ExecEvent::Exited(Some(0))));
+    assert_eq!(reader.next().await, None);
+}
+
+#[tokio::test]
+async fn a_login_shell_without_v2_is_plain_and_of_a_fixed_size() {
+    // `shell:` with no window packet; a resize sends nothing (the next bytes the
+    // device gets are the next input), and bytes are not wrapped in packets.
+    let server = fake(vec![vec![
+        (Expect::Service("host:transport:emulator-5554"), b"OKAY".to_vec()),
+        (Expect::Service("shell:"), b"OKAY".to_vec()),
+        (Expect::Raw(b"ls\n".to_vec()), b"a b\n".to_vec()),
+        (Expect::Raw(b"x".to_vec()), b"y\n".to_vec()),
+    ]])
+    .await;
+    let exec = AdbExec::start_login(&server, "emulator-5554", false, 80, 24).await.unwrap();
+    let (mut reader, mut writer) = exec.split();
+    writer.write_stdin(b"ls\n").await.unwrap();
+    assert_eq!(reader.next().await, Some(ExecEvent::Stdout(b"a b\n".to_vec())));
+    writer.resize(132, 50).await.unwrap();
+    writer.close_stdin().await.unwrap();
+    writer.write_stdin(b"x").await.unwrap();
+    assert_eq!(reader.next().await, Some(ExecEvent::Stdout(b"y\n".to_vec())));
 }

@@ -70,12 +70,41 @@ pub struct Pipe {
     pub input: mpsc::UnboundedSender<ShellIn>,
 }
 
+/// What `adb pair` came to when it worked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paired {
+    /// "Paired with 192.168.1.23".
+    pub said: String,
+    /// The address and port to connect to, found by mDNS (the server's `host:mdns:services`) once paired;
+    /// None: the device did not advertise it in time.
+    pub connect: Option<(String, u16)>,
+}
+
+/// What pairing came to when it did not work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairError {
+    /// The program is not the running server's version: this is the question to put first.
+    Ask(String),
+    Failed(String),
+}
+
 /// Everything the Device tab does over the network. The calls other than
 /// `connect` block: call them from `blocking`.
 pub trait Remote: Send + Sync {
     /// Starts connecting; what happens comes on `events`, ending with `Ready` or `Failed`.
     fn connect(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>);
     fn disconnect(&self, d: &Device);
+    /// Test, for a Device as the form holds it (saved or not): reaches it and
+    /// signs in (SSH, through its Jump Servers) or reads its state (ADB), runs
+    /// nothing and leaves nothing open or saved. Its questions (a host key, a
+    /// password or passphrase, never kept) come on `events` as in
+    /// [`Remote::connect`], which gets no `Ready` or `Failed` here. Ok: what
+    /// it found ("Signed in as pi", "Pixel 7 · device"); Err: the step that
+    /// failed ("No answer from 10.0.0.5:22"). Blocks: call it from `blocking`.
+    fn probe(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) -> Result<String, String> {
+        let _ = events;
+        Err(format!("{} cannot be tested", d.name))
+    }
     fn list(&self, d: &Device, dir: &str) -> Result<Vec<FileEntry>, String>;
     fn mkdir(&self, d: &Device, path: &str) -> Result<(), String>;
     fn delete(&self, d: &Device, path: &str, is_dir: bool) -> Result<(), String>;
@@ -85,10 +114,17 @@ pub trait Remote: Send + Sync {
         let _ = (from, to);
         Err(format!("{} cannot rename files", d.name))
     }
-    /// Writes the file `local` of this computer to `remote` on the Device.
-    /// `stop` turned on (Cancel): it ends soon with "Cancelled", and what
-    /// was written of `remote` so far is deleted.
-    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String>;
+    /// Writes the file `local` of this computer to `remote` on the Device,
+    /// whole or not at all (openspec device-files-transfer, "Upload không
+    /// làm hỏng file đang có"): the bytes go to a hidden `.part` file next
+    /// to `remote`, which takes the name once every byte is there, so a file
+    /// already at `remote` stays as it was until then. It keeps the local
+    /// file's time; a new file gets the local file's mode, a file replaced
+    /// keeps its own. `stop` turned on (Cancel): it ends soon with
+    /// "Cancelled" and only the `.part` file goes. [`Wrote::InPlace`]: no
+    /// `.part` file could be made (or the file is another owner's), so the
+    /// file was written where it is.
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<Wrote, String>;
     /// Reads the file `remote` of the Device into `out`, from its first
     /// byte to its last. An error (the file is not there, the connection
     /// dropped halfway) may leave a part of it written.
@@ -104,6 +140,16 @@ pub trait Remote: Send + Sync {
         }
         // No flush to disk: a copy that can be read again.
         log_core::fs_util::write_whole_with(local, |out| self.read_file(d, remote, out, progress).map_err(std::io::Error::other)).map_err(|e: std::io::Error| e.to_string())
+    }
+    /// Install APK…: installs the app `local` (an `.apk` of this computer)
+    /// on the Device, over an app already there (the data stays). The file
+    /// is streamed to the Device; `progress` gets the bytes sent and the
+    /// total. `stop` turned on (Cancel) ends it soon with "Cancelled".
+    /// Ok: the word the Transfer ends with ("Installed"); Err: the
+    /// Device's own reason (`INSTALL_FAILED_VERSION_DOWNGRADE: …`).
+    fn install(&self, d: &Device, local: &Path, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<String, String> {
+        let _ = (local, progress, stop);
+        Err(format!("{} cannot install apps", d.name))
     }
     fn shell(&self, d: &Device, cols: u32, rows: u32) -> Result<Shell, String>;
     /// The folder the shell `pid` is in.
@@ -167,8 +213,25 @@ pub trait Remote: Send + Sync {
         None
     }
 
+    /// Pairs with an Android device by `adb pair` (Wireless debugging's pairing code), then looks
+    /// the device up by mDNS for the address and port to connect to. `sure`: the question of
+    /// [`PairError::Ask`] was answered yes. Blocks: call it from `blocking`.
+    fn pair(&self, addr: &str, code: &str, sure: bool) -> Result<Paired, PairError> {
+        let _ = (addr, code, sure);
+        Err(PairError::Failed("This cannot pair with a device".into()))
+    }
+
     /// The apps installed on an ADB Device, third-party first.
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        Err(format!("{} has no apps to list", d.name))
+    }
+
+    /// The apps installed on an ADB Device as the form holds it (saved or not,
+    /// connected or not), third-party first: reads the device adb finds by its
+    /// serial or address, once, waiting for nothing, and leaves nothing open
+    /// or saved. Err: why the list could not be had ("adb sees no device").
+    /// Blocks: call it from `blocking`.
+    fn draft_packages(&self, d: &Device) -> Result<Vec<String>, String> {
         Err(format!("{} has no apps to list", d.name))
     }
 
@@ -198,6 +261,12 @@ pub trait Remote: Send + Sync {
     fn chmod(&self, d: &Device, path: &str, mode: u32) -> Result<(), String> {
         let _ = (path, mode);
         Err(format!("{} cannot change permissions", d.name))
+    }
+
+    /// Sets when the file or folder `path` last changed (seconds since the epoch).
+    fn set_mtime(&self, d: &Device, path: &str, secs: u64) -> Result<(), String> {
+        let _ = (path, secs);
+        Err(format!("{} cannot set file times", d.name))
     }
 
     /// The signed-in user's home folder on the Device (ending in `/`).
@@ -266,12 +335,90 @@ pub fn download_until(r: &dyn Remote, d: &Device, remote: &str, local: &Path, pr
     if let Some(dir) = local.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let r = log_core::fs_util::write_whole_with(local, |out| r.read_file(d, remote, &mut StopWriter { out, stop }, progress).map_err(std::io::Error::other)).map_err(|e: std::io::Error| e.to_string());
-    if stop.load(std::sync::atomic::Ordering::SeqCst) && r.is_err() { Err(CANCELLED.into()) } else { r }
+    let res = log_core::fs_util::write_whole_with(local, |out| r.read_file(d, remote, &mut StopWriter { out, stop }, progress).map_err(std::io::Error::other)).map_err(|e: std::io::Error| e.to_string());
+    if stop.load(std::sync::atomic::Ordering::SeqCst) && res.is_err() {
+        return Err(CANCELLED.into());
+    }
+    res?;
+    // The copy keeps the time the file has on the Device.
+    if let Ok(v) = r.stat_many(d, &[remote.to_string()]) {
+        if let Some(Some((_, Some(secs)))) = v.into_iter().next() {
+            set_local_mtime(local, secs);
+        }
+    }
+    Ok(())
 }
 
 /// What a transfer stopped by Cancel ends with.
 pub const CANCELLED: &str = "Cancelled";
+
+/// How [`Remote::upload`] wrote a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrote {
+    /// Through a `.part` file renamed when whole.
+    Whole,
+    /// Where it is: no `.part` file could be made next to it, or it is
+    /// another owner's (a rename would make it the uploader's).
+    InPlace,
+}
+
+/// `.<name>.<tag>.<ext>` in the folder of `path` (a path on the Device):
+/// the hidden file an upload writes first (`part`), or where the file it
+/// replaces waits meanwhile (`old`).
+pub fn beside(path: &str, tag: &str, ext: &str) -> String {
+    let dir = dir_of(path);
+    format!("{dir}.{}.{tag}.{ext}", &path[dir.len().min(path.len())..])
+}
+
+/// Six random hex digits: the tag of an upload's `.part` file, so two
+/// uploads of one file never share it.
+pub fn write_tag() -> String {
+    let mut b = [0u8; 3];
+    if getrandom::fill(&mut b).is_err() {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+        b = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The mode an upload sets: that of the file it replaces, else the local
+/// file's (None on Windows: the Device's default then).
+pub fn mode_to_set(replaced: Option<u32>, local: Option<u32>) -> Option<u32> {
+    replaced.or(local).map(|m| m & 0o7777)
+}
+
+/// When the file `path` of this computer last changed (seconds since the
+/// epoch), and its mode (macOS, Linux; None on Windows).
+pub fn local_meta(path: &Path) -> (Option<u64>, Option<u32>) {
+    let Ok(m) = std::fs::metadata(path) else { return (None, None) };
+    let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        Some(m.permissions().mode() & 0o7777)
+    };
+    #[cfg(not(unix))]
+    let mode = None;
+    (mtime, mode)
+}
+
+/// Sets when the file or folder `path` of this computer last changed; a
+/// failure is only noted in the log (the copy is there all the same).
+pub fn set_local_mtime(path: &Path, secs: u64) {
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    // Windows opens a folder only with backup semantics, and needs the right to write attributes.
+    #[cfg(windows)]
+    let f = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().access_mode(0x0100).custom_flags(0x0200_0000).open(path)
+    };
+    #[cfg(not(windows))]
+    let f = std::fs::File::open(path);
+    let r = f.and_then(|f| f.set_times(std::fs::FileTimes::new().set_modified(t).set_accessed(t)));
+    if let Err(e) = r {
+        log::debug!("could not set the time of {}: {e}", path.display());
+    }
+}
 
 /// A file's size in bytes and when it last changed (seconds since the
 /// epoch, when known): [`Remote::stat_many`].
@@ -382,6 +529,9 @@ impl Remote for NotBuilt {
         let _ = events.send(ConnEvent::Failed(not_built(d)));
     }
     fn disconnect(&self, _d: &Device) {}
+    fn probe(&self, d: &Device, _events: mpsc::UnboundedSender<ConnEvent>) -> Result<String, String> {
+        Err(not_built(d))
+    }
     fn list(&self, d: &Device, _dir: &str) -> Result<Vec<FileEntry>, String> {
         Err(not_built(d))
     }
@@ -391,7 +541,7 @@ impl Remote for NotBuilt {
     fn delete(&self, d: &Device, _path: &str, _is_dir: bool) -> Result<(), String> {
         Err(not_built(d))
     }
-    fn upload(&self, d: &Device, _local: &Path, _remote: &str, _progress: &(dyn Fn(u64, u64) + Sync), _stop: &AtomicBool) -> Result<(), String> {
+    fn upload(&self, d: &Device, _local: &Path, _remote: &str, _progress: &(dyn Fn(u64, u64) + Sync), _stop: &AtomicBool) -> Result<Wrote, String> {
         Err(not_built(d))
     }
     fn read_file(&self, d: &Device, _remote: &str, _out: &mut dyn std::io::Write, _progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
@@ -412,6 +562,9 @@ impl Remote for Router {
     fn disconnect(&self, d: &Device) {
         self.of(d).disconnect(d)
     }
+    fn probe(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) -> Result<String, String> {
+        self.of(d).probe(d, events)
+    }
     fn list(&self, d: &Device, dir: &str) -> Result<Vec<FileEntry>, String> {
         self.of(d).list(d, dir)
     }
@@ -424,7 +577,7 @@ impl Remote for Router {
     fn rename(&self, d: &Device, from: &str, to: &str) -> Result<(), String> {
         self.of(d).rename(d, from, to)
     }
-    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<Wrote, String> {
         self.of(d).upload(d, local, remote, progress, stop)
     }
     fn read_file(&self, d: &Device, remote: &str, out: &mut dyn std::io::Write, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
@@ -432,6 +585,9 @@ impl Remote for Router {
     }
     fn download(&self, d: &Device, remote: &str, local: &Path, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
         self.of(d).download(d, remote, local, progress)
+    }
+    fn install(&self, d: &Device, local: &Path, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<String, String> {
+        self.of(d).install(d, local, progress, stop)
     }
     fn shell(&self, d: &Device, cols: u32, rows: u32) -> Result<Shell, String> {
         self.of(d).shell(d, cols, rows)
@@ -460,6 +616,9 @@ impl Remote for Router {
     fn create_file(&self, d: &Device, path: &str) -> Result<(), String> {
         self.of(d).create_file(d, path)
     }
+    fn set_mtime(&self, d: &Device, path: &str, secs: u64) -> Result<(), String> {
+        self.of(d).set_mtime(d, path, secs)
+    }
     fn exists(&self, d: &Device, path: &str) -> Result<bool, String> {
         self.of(d).exists(d, path)
     }
@@ -469,8 +628,14 @@ impl Remote for Router {
     fn discover(&self) -> Option<mpsc::UnboundedReceiver<Result<Vec<Found>, String>>> {
         self.adb.discover()
     }
+    fn pair(&self, addr: &str, code: &str, sure: bool) -> Result<Paired, PairError> {
+        self.adb.pair(addr, code, sure)
+    }
     fn packages(&self, d: &Device) -> Result<Vec<String>, String> {
         self.of(d).packages(d)
+    }
+    fn draft_packages(&self, d: &Device) -> Result<Vec<String>, String> {
+        self.of(d).draft_packages(d)
     }
     fn lost_signal(&self, d: &Device) -> Option<Pin<Box<dyn Future<Output = ()> + Send>>> {
         self.of(d).lost_signal(d)
@@ -506,6 +671,20 @@ pub fn is_glob(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_upload_writes_a_hidden_part_file_beside_its_target() {
+        assert_eq!(beside("/srv/app/config.yaml", "a1b2c3", "part"), "/srv/app/.config.yaml.a1b2c3.part");
+        assert_eq!(beside("/srv/app/config.yaml", "a1b2c3", "old"), "/srv/app/.config.yaml.a1b2c3.old");
+        assert_eq!(write_tag().len(), 6);
+    }
+
+    #[test]
+    fn an_upload_keeps_the_mode_of_what_it_replaces() {
+        assert_eq!(mode_to_set(Some(0o100600), Some(0o644)), Some(0o600));
+        assert_eq!(mode_to_set(None, Some(0o755)), Some(0o755));
+        assert_eq!(mode_to_set(None, None), None);
+    }
 
     #[test]
     fn a_glob_reads_its_newest_files_first() {

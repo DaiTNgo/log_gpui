@@ -5,7 +5,8 @@ use crate::picker::config_dir;
 use log_core::live::{LineSource, RemoteCommandSource, RemoteFileSource, SourceHandle};
 use log_core::remote::browse;
 use russh_sftp::client::SftpSession;
-use log_core::remote::{ConnectError, Keychain, KnownHosts, RemoteHub, RemoteSession};
+use log_core::remote::server::Server;
+use log_core::remote::{ConnectError, Keychain, KnownHosts, RemoteHub, RemoteSession, TestStep, TestStepKind};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -175,6 +176,65 @@ impl SshRemote {
     }
 }
 
+/// The Servers a Test goes through for the Device `d` as the form holds it
+/// (saved or not): its Jump Servers, saved ones, outermost first, then the
+/// draft itself under an id of its own, so nothing it types or learns is
+/// filed under a saved Server. No Server is kept remembering a secret.
+fn probe_chain(d: &Device, store: &log_core::remote::server::ServerStore) -> Result<Vec<Server>, String> {
+    static PROBES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    Store::validate_reach(d).map_err(|e| e.message)?;
+    let name = if d.name.trim().is_empty() { d.host.trim().to_string() } else { d.name.clone() };
+    let mut target = Server::new(&name, d.host.trim(), d.user.trim(), d.auth());
+    target.id = format!("probe-{}", PROBES.fetch_add(1, Ordering::SeqCst) + 1);
+    target.port = d.port;
+    target.needs_sign_in_prompt = d.asks;
+    let mut chain = vec![target];
+    let mut next = match &d.jump {
+        Some(j) => Some(store.by_name(j).ok_or_else(|| format!("Jump Server {j} is gone"))?.id.clone()),
+        None => None,
+    };
+    while let Some(id) = next {
+        let jump = store.get(&id).ok_or("A Jump Server is gone")?;
+        if chain.iter().any(|s| s.id == jump.id) {
+            return Err("The Jump Servers go in a loop".into());
+        }
+        let mut jump = jump.clone();
+        jump.remember_secret = false;
+        next = jump.jump_server_id.clone();
+        chain.insert(0, jump);
+    }
+    Ok(chain)
+}
+
+/// Asks the Device `name`'s tab (or the Settings form's Test) for its password, or for the
+/// passphrase of its key: what was typed, or None when it is cancelled. Blocks until answered.
+fn ask_secret(events: &mpsc::UnboundedSender<ConnEvent>, name: &str, sign_in: SignIn) -> Option<String> {
+    let (reply, answer) = oneshot::channel();
+    let what = if sign_in == SignIn::Key { "Passphrase of the key" } else { "Password" };
+    let _ = events.send(ConnEvent::Ask { title: format!("{name} asks for a {}", what.to_lowercase()), prompts: vec![(what.to_string(), false)], reply });
+    answer.blocking_recv().ok().flatten().map(|v| v.into_iter().next().unwrap_or_default())
+}
+
+/// What a failed Test says, naming the step that failed: the hop (a Jump
+/// Server's name comes first), then host key, address or sign-in.
+fn probe_words(chain: &[Server], failed: Option<&TestStep>, e: &ConnectError) -> String {
+    let hop = failed.map_or(chain.len() - 1, |s| s.hop.min(chain.len() - 1));
+    let at = &chain[hop];
+    let via = if hop + 1 < chain.len() { format!("Jump Server {}: ", at.name) } else { String::new() };
+    let words = match e {
+        ConnectError::HostKeyRejected { .. } => "Host key refused".to_string(),
+        ConnectError::HostKeyChanged { .. } => "Host key changed".to_string(),
+        ConnectError::Network(_) if failed.is_some_and(|s| s.kind == TestStepKind::Tcp) => {
+            let why = failed.and_then(|s| s.result.as_ref().err()).map_or("", String::as_str);
+            if why.contains("refused") { format!("{} refused the connection", at.address()) } else { format!("No answer from {}", at.address()) }
+        }
+        ConnectError::AuthFailed { .. } => format!("Sign-in refused for {}", at.user),
+        ConnectError::Network(m) | ConnectError::Other(m) | ConnectError::Stopped(m) => m.clone(),
+        other => format!("Sign-in failed: {}", other.message()),
+    };
+    format!("{via}{words}")
+}
+
 /// `name:x:id:…` lines (`/etc/passwd`, `/etc/group`) as id → name.
 fn ids_to_names(text: &str) -> HashMap<u32, String> {
     text.lines()
@@ -214,13 +274,10 @@ impl Remote for SshRemote {
                     // A password not in the Keychain: ask for it, then try again.
                     Err(ConnectError::NeedsSecret { .. }) | Err(ConnectError::AuthFailed { .. }) if tries < 3 && d.sign_in != SignIn::Agent => {
                         tries += 1;
-                        let (reply, answer) = oneshot::channel();
-                        let what = if d.sign_in == SignIn::Key { "Passphrase of the key" } else { "Password" };
-                        let _ = events.send(ConnEvent::Ask { title: format!("{} asks for a {}", d.name, what.to_lowercase()), prompts: vec![(what.to_string(), false)], reply });
-                        match answer.blocking_recv().ok().flatten() {
-                            Some(v) => {
+                        match ask_secret(&events, &d.name, d.sign_in) {
+                            Some(secret) => {
                                 if let Some(server) = store.get(&id) {
-                                    hub.provide_secret(server, v.first().map(String::as_str).unwrap_or(""));
+                                    hub.provide_secret(server, &secret);
                                 }
                             }
                             None => break Err("Cancelled".to_string()),
@@ -237,6 +294,59 @@ impl Remote for SshRemote {
                 Err(e) => ConnEvent::Failed(e),
             });
         });
+    }
+
+    /// Test: reaches the host (through its Jump Servers), asks to trust a host
+    /// key never seen as Connect does, signs in the chosen way (a passphrase
+    /// or password is asked and never kept), runs nothing, and disconnects.
+    /// The Device does not have to be saved; nothing is saved.
+    fn probe(&self, d: &Device, events: mpsc::UnboundedSender<ConnEvent>) -> Result<String, String> {
+        let chain = probe_chain(d, &Store::load().servers)?;
+        let target = chain.len() - 1;
+        let _ = events.send(ConnEvent::Step(format!("Reaching {}", chain[target].address())));
+        // The hub names the Server that asks, and a saved Device's name is the draft's in Settings:
+        // each registration puts back what it replaced, so an open connection keeps its own channel.
+        let was: Vec<(String, Option<mpsc::UnboundedSender<ConnEvent>>)> = {
+            let mut asks = self.asks.lock().unwrap();
+            chain.iter().map(|s| (s.name.clone(), asks.insert(s.name.clone(), events.clone()))).collect()
+        };
+        let steps = Mutex::new(Vec::<TestStep>::new());
+        let report = |step: TestStep| steps.lock().unwrap().push(step);
+        let mut typed: Vec<String> = Vec::new();
+        let mut tries = 0;
+        let result = loop {
+            steps.lock().unwrap().clear();
+            match self.hub.handle().block_on(self.hub.probe(&chain, &report)) {
+                Ok(()) => break Ok(()),
+                // A password or passphrase not in the Keychain: ask for it, then try again.
+                Err(ConnectError::NeedsSecret { server_id, .. }) | Err(ConnectError::AuthFailed { server_name: server_id, .. }) if tries < 3 && d.sign_in != SignIn::Agent => {
+                    tries += 1;
+                    let Some(secret) = ask_secret(&events, &chain[target].name, d.sign_in) else { break Err("Cancelled".to_string()) };
+                    let server = chain.iter().find(|s| s.id == server_id || s.name == server_id).unwrap_or(&chain[target]);
+                    self.hub.provide_secret(server, &secret);
+                    typed.push(server.id.clone());
+                }
+                Err(e) => {
+                    let failed = steps.lock().unwrap().iter().rev().find(|s| s.result.is_err()).cloned();
+                    break Err(probe_words(&chain, failed.as_ref(), &e));
+                }
+            }
+        };
+        for id in &typed {
+            self.hub.forget_typed_secret(id);
+        }
+        {
+            let mut asks = self.asks.lock().unwrap();
+            for (name, before) in was.into_iter().rev() {
+                if asks.get(&name).is_some_and(|tx| tx.same_channel(&events)) {
+                    match before {
+                        Some(tx) => asks.insert(name, tx),
+                        None => asks.remove(&name),
+                    };
+                }
+            }
+        }
+        result.map(|()| format!("Signed in as {}", chain[target].user))
     }
 
     fn disconnect(&self, d: &Device) {
@@ -307,6 +417,17 @@ impl Remote for SshRemote {
         })
     }
 
+    fn set_mtime(&self, d: &Device, path: &str, secs: u64) -> Result<(), String> {
+        self.with_sftp(d, |sftp| {
+            let path = path.trim_end_matches('/').to_string();
+            async move {
+                let t = Some(secs.min(u32::MAX as u64) as u32);
+                let attrs = russh_sftp::protocol::FileAttributes { atime: t, mtime: t, ..russh_sftp::protocol::FileAttributes::empty() };
+                sftp.set_metadata(path, attrs).await.map_err(|e| e.to_string())
+            }
+        })
+    }
+
     fn create_file(&self, d: &Device, path: &str) -> Result<(), String> {
         use russh_sftp::protocol::OpenFlags;
         self.with_sftp(d, |sftp| {
@@ -336,34 +457,117 @@ impl Remote for SshRemote {
         })
     }
 
-    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<(), String> {
+    fn upload(&self, d: &Device, local: &Path, remote: &str, progress: &(dyn Fn(u64, u64) + Sync), stop: &AtomicBool) -> Result<Wrote, String> {
+        use russh_sftp::protocol::{FileAttributes, OpenFlags};
         use std::io::Read;
         use tokio::io::AsyncWriteExt;
         let s = self.session(d)?;
         let mut file = std::fs::File::open(local).map_err(|e| e.to_string())?;
         let total = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let (mtime, local_mode) = super::local_meta(local);
+        let shown = remote.rsplit('/').next().unwrap_or(remote).to_string();
         self.hub.handle().block_on(async {
             let sftp = s.open_sftp().await?;
-            let mut out = sftp.create(remote.to_string()).await.map_err(|e| e.to_string())?;
-            let mut buf = vec![0u8; 256 * 1024];
-            let mut done = 0u64;
-            loop {
-                if stop.load(Ordering::SeqCst) {
-                    let _ = out.shutdown().await;
-                    drop(out);
-                    // A half-written file is not left behind.
-                    let _ = sftp.remove_file(remote.to_string()).await;
-                    return Err(super::CANCELLED.to_string());
+            // A link is written through: the file it leads to is replaced, the link stays.
+            let mut target = remote.to_string();
+            if sftp.symlink_metadata(target.clone()).await.is_ok_and(|m| m.file_type().is_symlink()) {
+                let to = sftp.canonicalize(target.clone()).await.ok().filter(|t| !t.is_empty());
+                match to {
+                    Some(t) if sftp.metadata(t.clone()).await.is_ok() => target = t,
+                    _ => return Err(format!("{shown} is a link that leads nowhere")),
                 }
-                let n = file.read(&mut buf).map_err(|e| e.to_string())?;
-                if n == 0 {
-                    break;
-                }
-                out.write_all(&buf[..n]).await.map_err(|e| e.to_string())?;
-                done += n as u64;
-                progress(done, total);
             }
-            out.shutdown().await.map_err(|e| e.to_string())
+            let old = sftp.metadata(target.clone()).await.ok();
+            let temp = super::beside(&target, &super::write_tag(), "part");
+            let made = sftp.open_with_flags(temp.clone(), OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE).await;
+            let (mut out, in_place) = match made {
+                Ok(f) => {
+                    // Another owner's file keeps its owner: written where it is, not replaced.
+                    let mine = sftp.metadata(temp.clone()).await.ok().and_then(|m| m.uid);
+                    let other = matches!((old.as_ref().and_then(|o| o.uid), mine), (Some(a), Some(b)) if a != b);
+                    if other {
+                        drop(f);
+                        let _ = sftp.remove_file(temp.clone()).await;
+                        (sftp.open_with_flags(target.clone(), OpenFlags::WRITE | OpenFlags::TRUNCATE).await.map_err(|e| e.to_string())?, true)
+                    } else {
+                        (f, false)
+                    }
+                }
+                // No file can be made in the folder, but the file there may be written.
+                Err(_) if old.is_some() => (sftp.open_with_flags(target.clone(), OpenFlags::WRITE | OpenFlags::TRUNCATE).await.map_err(|e| e.to_string())?, true),
+                Err(e) => return Err(e.to_string()),
+            };
+            let written = if in_place { target.clone() } else { temp.clone() };
+            let copied: Result<(), String> = async {
+                let mut buf = vec![0u8; 256 * 1024];
+                let mut done = 0u64;
+                loop {
+                    if stop.load(Ordering::SeqCst) {
+                        return Err(super::CANCELLED.to_string());
+                    }
+                    let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    out.write_all(&buf[..n]).await.map_err(|e| e.to_string())?;
+                    done += n as u64;
+                    progress(done, total);
+                }
+                out.shutdown().await.map_err(|e| e.to_string())
+            }
+            .await;
+            if let Err(e) = copied {
+                let _ = out.shutdown().await;
+                drop(out);
+                // Only the .part file goes; a file written in place is left as far as it got.
+                if !in_place {
+                    let _ = sftp.remove_file(temp.clone()).await;
+                }
+                return Err(e);
+            }
+            drop(out);
+            // Its time, and its mode (that of the file it replaces, else the local file's).
+            let mode = if in_place { None } else { super::mode_to_set(old.as_ref().and_then(|o| o.permissions), local_mode) };
+            let t = mtime.map(|m| m.min(u32::MAX as u64) as u32);
+            if mode.is_some() || t.is_some() {
+                let attrs = FileAttributes { permissions: mode, atime: t, mtime: t, ..FileAttributes::empty() };
+                if let Err(e) = sftp.set_metadata(written.clone(), attrs).await {
+                    log::debug!("could not set the time or mode of {written}: {e}");
+                }
+            }
+            if in_place {
+                return Ok(Wrote::InPlace);
+            }
+            let (sf, tp) = (&sftp, &temp);
+            let fail = |e: String| async move {
+                let _ = sf.remove_file(tp.clone()).await;
+                Err::<Wrote, String>(e)
+            };
+            if old.is_none() {
+                if let Err(e) = sftp.rename(temp.clone(), target.clone()).await {
+                    return fail(e.to_string()).await;
+                }
+                return Ok(Wrote::Whole);
+            }
+            // Replaced at once where the server can (OpenSSH can).
+            match sftp.posix_rename(temp.clone(), target.clone()).await {
+                Ok(true) => return Ok(Wrote::Whole),
+                Ok(false) => {}
+                Err(e) => return fail(e.to_string()).await,
+            }
+            // Else: the old file aside, the new one in its place, the old one gone.
+            let aside = super::beside(&target, &super::write_tag(), "old");
+            if let Err(e) = sftp.rename(target.clone(), aside.clone()).await {
+                return fail(e.to_string()).await;
+            }
+            if let Err(e) = sftp.rename(temp.clone(), target.clone()).await {
+                let _ = sftp.rename(aside.clone(), target.clone()).await;
+                return fail(e.to_string()).await;
+            }
+            if let Err(e) = sftp.remove_file(aside.clone()).await {
+                log::warn!("could not remove {aside} after replacing {target}: {e}");
+            }
+            Ok(Wrote::Whole)
         })
     }
 
@@ -584,6 +788,7 @@ impl Remote for SshRemote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use log_core::remote::server::AuthMethod;
 
     #[test]
     fn pid_line_is_dropped() {
@@ -591,5 +796,45 @@ mod tests {
         let mut buf = b"__LOG_NSH_PID=77\r\nlast login\r\n$ ".to_vec();
         assert_eq!(strip_pid(&mut buf, &pid), Some(b"last login\r\n$ ".to_vec()));
         assert_eq!(pid.load(Ordering::SeqCst), 77);
+    }
+
+    fn draft(host: &str) -> Device {
+        let mut d = Device::new("lab-1", Kind::Ssh);
+        d.host = host.into();
+        d.user = "pi".into();
+        d.port = 22;
+        d
+    }
+
+    #[test]
+    fn a_test_goes_through_the_jump_server_and_names_the_draft() {
+        let mut store = log_core::remote::server::ServerStore::default();
+        let jump_id = store.save(Server::new("jump", "bastion.lab", "ops", AuthMethod::Password)).unwrap();
+        let mut d = draft("10.0.0.5");
+        d.jump = Some("jump".into());
+        let chain = probe_chain(&d, &store).unwrap();
+        assert_eq!(chain.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["jump", "lab-1"]);
+        assert_eq!(chain[0].id, jump_id);
+        assert!(chain[1].id.starts_with("probe-") && chain[1].id != jump_id, "the draft has an id of its own");
+        assert_eq!((chain[1].host.as_str(), chain[1].port), ("10.0.0.5", 22));
+        d.jump = Some("gone".into());
+        assert_eq!(probe_chain(&d, &store).unwrap_err(), "Jump Server gone is gone");
+        assert_eq!(probe_chain(&draft(" "), &store).unwrap_err(), "Enter an address");
+        let mut no_port = draft("10.0.0.5");
+        no_port.port = 0;
+        assert_eq!(probe_chain(&no_port, &store).unwrap_err(), PORT_MESSAGE);
+    }
+
+    #[test]
+    fn a_failed_test_names_its_step() {
+        let store = log_core::remote::server::ServerStore::default();
+        let chain = probe_chain(&draft("10.0.0.5"), &store).unwrap();
+        let tcp = TestStep { hop: 0, server_name: "lab-1".into(), kind: TestStepKind::Tcp, result: Err("Connection refused".into()), elapsed: Duration::ZERO };
+        let net = ConnectError::Network("lab-1: Connection refused".into());
+        assert_eq!(probe_words(&chain, Some(&tcp), &net), "10.0.0.5:22 refused the connection");
+        let tcp = TestStep { result: Err("timed out".into()), ..tcp };
+        assert_eq!(probe_words(&chain, Some(&tcp), &net), "No answer from 10.0.0.5:22");
+        assert_eq!(probe_words(&chain, None, &ConnectError::HostKeyRejected { address: "10.0.0.5:22".into() }), "Host key refused");
+        assert_eq!(probe_words(&chain, None, &ConnectError::AuthFailed { server_name: "lab-1".into() }), "Sign-in refused for pi");
     }
 }

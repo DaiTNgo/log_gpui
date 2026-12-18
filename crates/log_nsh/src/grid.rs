@@ -157,10 +157,9 @@ const DETECTED_TAG_W: f32 = 8.0 * 0.55 * font::XS;
 pub(crate) const FLOOR: f32 = 40.0;
 
 /// The text size the Main View's rows are drawn at now, which a Manual width
-/// follows (`ManualWidth::font`). This build has no Text Size setting: it is
-/// the mono size, and the one place to read when there is one.
+/// follows (`ManualWidth::font`): the Data Font Size setting.
 fn font_now(_w: Ws) -> f32 {
-    font::MONO
+    crate::kit::data_font::size()
 }
 
 /// What the widths of the columns remember while the window is open (none of
@@ -222,7 +221,7 @@ fn measure(w: Ws) -> (ColWidths, Basis) {
     let Some((key, max)) = found else { return (ColWidths::default(), basis) };
     let det: Vec<&ViewCol> = cols.iter().filter(|c| matches!(c, ViewCol::Field(_) | ViewCol::Detected(_))).collect();
     // A cell's padding (8 on each side), and a character to spare.
-    let fit = |chars: usize, name: &str, detected: bool| (2.0 * sp::MD + (chars as f32 + 1.0) * CHAR_W).max(header_width(name, detected)).max(FLOOR).ceil();
+    let fit = |chars: usize, name: &str, detected: bool| (2.0 * sp::MD + (chars as f32 + 1.0) * crate::kit::data_font::char_w()).max(header_width(name, detected)).max(FLOOR).ceil();
     let widths = w.width_memo.with(|memo| {
         if memo.look != look {
             memo.look = look;
@@ -231,8 +230,9 @@ fn measure(w: Ws) -> (ColWidths, Basis) {
         let seen = memo.seen.entry(key).or_default();
         let mut one = |k: &str, fit: f32| shown_width(manual.get(k).copied(), font, fit, seen.entry(k.to_string()).or_insert(0.0));
         ColWidths {
-            // With a Clock Offset in force, room for it beside the time (` +1.20s`).
-            time: one("time", fit(max.timestamp + crate::live::ui::time_extra_chars(w), "TIMESTAMP", false)),
+            // With a Clock Offset in force, room for it beside the time (` +1.20s`); and room for
+            // the ↩ of a Late Line.
+            time: one("time", fit(max.timestamp + crate::live::ui::time_extra_chars(w) + late_extra_chars(w), "TIMESTAMP", false)),
             source: one("source", fit(max.source, "SOURCE", false)),
             level: one("level", fit(max.level, "LEVEL", false)),
             module: one("module", fit(max.module, "MODULE", false)),
@@ -247,6 +247,22 @@ fn measure(w: Ws) -> (ColWidths, Basis) {
         }
     });
     (widths, basis)
+}
+
+/// The mark in front of the time of a Late Line.
+const LATE_MARK: &str = "\u{21A9}";
+
+/// How many more characters the TIMESTAMP column needs for the mark of a Late Line: the mark
+/// and a space, in a Log Space of several files whose Row Order is not Time (the only ones
+/// that have Late Lines). Not tracked.
+fn late_extra_chars(w: Ws) -> usize {
+    let any = w.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.space.is_merged() && !f.space.row_order().is_time()));
+    if any { 2 } else { 0 }
+}
+
+/// What the TIMESTAMP cell of a Late Line says when hovered: how much earlier than the newest line above it is.
+pub(crate) fn late_tip(secs: f64) -> String {
+    format!("{} earlier than the newest line above", crate::duration_fmt::format_duration((secs * 1000.0).round() as i64, true))
 }
 
 /// The width effect's work (`lib.rs`): the widths of the columns now into
@@ -474,7 +490,14 @@ pub(crate) fn gutter(w: Ws, g: Gutter, at: usize, n: usize, number: usize, marke
         .cursor_pointer()
         .label("Click, drag or Shift-click to select lines")
         .row_id(|| format!("{pre}gutter-{}", n + 1))
-        .on_press(move |e: &PressEvent| g.press(w, at, n, e.modifiers.shift, e.modifiers.cmd || e.modifiers.ctrl))
+        .on_press(move |e: &PressEvent| {
+            let (m, p) = (e.modifiers, crate::picker::Platform::current());
+            // ⌃-click on a Mac opens the lines' menu: the selection stays as it is.
+            if p.is_secondary_click(m.cmd, m.ctrl) {
+                return;
+            }
+            g.press(w, at, n, m.shift, p.adds_to_selection(m.cmd, m.ctrl))
+        })
         // A drag: the moves come to the gutter it started on; the rows passed are the distance over the row height.
         .on_touch(move |e: &TouchEvent| {
             let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
@@ -679,9 +702,17 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         row = row.child(match c {
             // A Device with a Clock Offset: the time moved by it, the offset beside it (not a stretch of the stored line).
             ViewCol::Time => {
-                let time = match crate::live::ui::shifted_time(w, r) {
-                    Some(shifted) => one(wd.time, "time".into(), CellText::Name(shifted.into()), CellAt::Outside, pal::MUTED.get(), None),
-                    None => one(wd.time, "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), None),
+                // A Late Line (its time is earlier than the newest above it, in a Row Order that is not
+                // Time): the time muted, ↩ before it, and how late it is on hover. A Clock Offset is
+                // never beside it: it applies in Time only, where there are no Late Lines.
+                let late = w.file.with_untracked(|f| f.as_ref().and_then(|f| f.space.late(n)));
+                let time = match (late, crate::live::ui::shifted_time(w, r)) {
+                    (Some(secs), _) => {
+                        let shown = format!("{LATE_MARK} {}", r.time.text(&r.raw));
+                        one(wd.time, "time".into(), CellText::Name(shown.into()), CellAt::Outside, pal::FAINT.get(), None).tooltip(crate::start::tip(late_tip(secs)))
+                    }
+                    (None, Some(shifted)) => one(wd.time, "time".into(), CellText::Name(shifted.into()), CellAt::Outside, pal::MUTED.get(), None),
+                    (None, None) => one(wd.time, "time".into(), CellText::of(r, &r.time), at_or(r.time.at(), false), pal::MUTED.get(), None),
                 };
                 // An Arrival Time (when the app read the line, not a time written in it) is in italics.
                 if r.arrival { time.italic() } else { time }
@@ -728,14 +759,14 @@ pub(crate) fn parsed_row(w: Ws, n: usize, r: &ParsedRow, g: GutterState, layout:
         let hit_id = || if in_pane { format!("fp-{}", n + 1) } else { format!("hit-{n}") };
         let id = || if in_pane { format!("fp-msg-{}", n + 1) } else { format!("msg-{}", n + 1) };
         if msg.len() <= crate::search::PIECES_AFTER {
-            let body = painted_message(msg, font::MONO, &syn, hl, selected, hit_id, &marks(at, msg), finds);
+            let body = painted_message(msg, crate::kit::data_font::size(), &syn, hl, selected, hit_id, &marks(at, msg), finds);
             row = row.child(text_cell(message_cell(body).row_id(id), w, n, named("msg".into()), text, at));
         } else {
             // A long MESSAGE, whole, in pieces side by side: only the pieces in sight are drawn
             // (`search::painted_pieces`). Each is selectable on its own, at its place in the line.
             let base = at.resolve(r.raw.as_str(), msg);
             let mut cell_v = view().flex_none().h_full().flex_row().items_center().px(px(sp::MD)).row_id(id);
-            for (range, body) in crate::search::painted_pieces(msg, font::MONO, &syn, hl, selected, hit_id, &marks(at, msg), finds) {
+            for (range, body) in crate::search::painted_pieces(msg, crate::kit::data_font::size(), &syn, hl, selected, hit_id, &marks(at, msg), finds) {
                 let (shown, place) = match base {
                     Some(b) => (CellText::Of(r.raw.clone(), Cell::Line { at: (b + range.start) as u32, len: range.len() as u32 }), CellAt::At(b + range.start)),
                     None => (CellText::Name(msg[range].into()), CellAt::Outside),
@@ -1137,9 +1168,6 @@ pub(crate) fn col_rules(w: Ws, rows_h: impl Fn() -> f32 + 'static) -> View {
         }))
 }
 
-/// About the width of a character of the rows' monospace text (12 pt).
-const CHAR_W: f32 = font::MONO_CHAR_W;
-
 /// How wide the Main View's header and rows are, to scroll sideways: the
 /// columns shown, and MESSAGE as wide as the widest one, all of it (no
 /// cap: every character of every row can be scrolled into view, and a
@@ -1149,7 +1177,7 @@ pub(crate) fn content_width(w: Ws) -> f32 {
     let fixed = COL_GUTTER + w.view_cols().iter().map(|c| wd.of(c)).sum::<f32>();
     let widest = w.file.with(|f| f.as_ref().map_or(0, |f| f.space.widest_message())) as f32;
     // MESSAGE's padding (8 on each side), and a character to spare.
-    fixed + 2.0 * sp::MD + (widest + 1.0) * CHAR_W
+    fixed + 2.0 * sp::MD + (widest + 1.0) * crate::kit::data_font::char_w()
 }
 
 /// A scroll bar of the Main View, over what it scrolls, in the app's look
@@ -1435,5 +1463,12 @@ pub(crate) mod tests {
         let by_key: Vec<f32> = ["time", "source", "level", "module", "pid", "other"].iter().map(|k| w.of_key(k)).collect();
         assert_eq!(by_key, vec![1.0, 2.0, 3.0, 4.0, 5.0, COL_DETECTED]);
         assert_eq!(w.of(&ViewCol::Field("pid".into())), w.of_key("pid"));
+    }
+
+    #[test]
+    fn a_late_line_says_how_much_earlier_it_is_than_the_newest_line_above() {
+        assert_eq!(late_tip(1.4), "1.4 s earlier than the newest line above");
+        assert_eq!(late_tip(0.25), "250 ms earlier than the newest line above");
+        assert_eq!(late_tip(125.0), "2 m 05 s earlier than the newest line above");
     }
 }

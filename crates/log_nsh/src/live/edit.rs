@@ -716,7 +716,7 @@ pub fn set_glob_stopped(w: Ws, id: u64, g: &GlobSpec, stopped: bool) {
 
 /// A mono field of the dialog, `w_px` wide.
 fn field(w_px: f32, label: &'static str, id: &'static str) -> nsh_core::element::Input {
-    input().w(px(w_px)).h(px(size::BTN)).px(px(sp::SM)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).font_family(MONO).text_size(px(font::MONO)).label(label).test_id(id)
+    input().w(px(w_px)).h(px(size::BTN)).px(px(sp::SM)).rounded(px(radius::MD)).border_1().border_color(rgb(pal::LINE.get())).font_family(crate::kit::mono_family()).text_size(px(font::MONO)).label(label).test_id(id)
 }
 
 /// A chip per Device whose files can be followed; the one typed is chosen.
@@ -755,6 +755,10 @@ fn device_chips(w: Ws) -> impl IntoElement {
 fn start_row(w: Ws) -> impl IntoElement {
     let e = w.live.edit;
     dynamic(move || {
+        // A file of an ADB Device has no Starting Time (openspec adb-files): the row is not there.
+        if w.dev.get(&e.device.get()).is_some_and(|d| d.kind == device::Kind::Adb) {
+            return view();
+        }
         let since = e.since.get();
         let s = |label: &str, v: Since, id: &str| {
             (

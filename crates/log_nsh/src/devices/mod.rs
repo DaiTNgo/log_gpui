@@ -16,7 +16,10 @@ pub mod dock;
 pub mod edit;
 pub mod files;
 pub mod files_view;
+mod form_index;
+mod jump_new;
 pub mod settings;
+mod ssh_fill;
 pub mod tab;
 pub mod xfer;
 
@@ -61,6 +64,16 @@ pub enum DPanel {
     Transfers,
 }
 
+/// A line the form of a Device says about a refusal ("Enter an address").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormError {
+    /// The form it is said for: a saved Device's name, or `settings::ADDING`.
+    pub key: String,
+    pub text: String,
+    /// The id of the field it is about, which is outlined in the error color.
+    pub field: Option<&'static str>,
+}
+
 /// An upload or a download: one file, or a folder's files together.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Transfer {
@@ -86,6 +99,8 @@ pub struct Transfer {
     /// An Edit… in progress (`edit`): a row that stays while the file is edited,
     /// with Stop instead of Cancel; `what` is "Editing config.yaml · saved 14:02".
     pub editing: bool,
+    /// An Install APK… (ADB): `what` is "Install shop.apk"; it ends "Installed" or the device's reason.
+    pub install: bool,
     /// An Editing row's state line (empty: its saves are uploaded as they come).
     pub note: String,
 }
@@ -168,6 +183,8 @@ pub struct Rt {
     pub entries: Option<Result<Vec<FileEntry>, String>>,
     /// Full paths ticked.
     pub ticks: Vec<String>,
+    /// The Logcat row of an ADB Device's Files is ticked (it has no path: it is not in `ticks`).
+    pub logcat_tick: bool,
     /// The file whose menu is open (its full path, a folder's without `/`).
     pub menu: Option<String>,
     /// Where that menu opens: at the pointer (a right click), else under the row's ⋯.
@@ -339,12 +356,16 @@ pub struct Devs {
     pub fview: Signal<files_view::FilesView>,
     /// The Device whose row in the dock asks "Delete …?" (its menu's Delete Device…).
     pub deleting: Signal<Option<String>>,
+    /// The form whose Jump Server menu is open (a saved Device's name, or `settings::ADDING`).
+    pub route_menu: Signal<Option<String>>,
+    /// The form whose "New Jump Server" panel is open (see `jump_new`).
+    pub jump_new: Signal<Option<String>>,
     /// The Add Device dialog: `Some` while it shows. Its draft is `drafts[settings::ADDING]`;
     /// nothing of it is in `list` or in the files until Add.
     pub adding: Signal<Option<Adding>>,
-    /// Why the last Save (Device Settings) or Add (the dialog) failed, with the key of the form
-    /// it was said for (a saved Device's name, or `settings::ADDING`); an edit of that draft clears it.
-    pub form_error: Signal<Option<(String, String)>>,
+    /// Why the last Save (Device Settings), Add (the dialog) or Test failed; an edit of that
+    /// draft clears it.
+    pub form_error: Signal<Option<FormError>>,
     /// The Device just added: its row in the dock shows an accent for a moment.
     pub just_added: Signal<Option<String>>,
     /// The "Follow output of a program…" card of This Computer's row (`this_computer`).
@@ -366,6 +387,8 @@ impl Devs {
             next_transfer: signal(1),
             fview: signal(files_view::FilesView::load()),
             deleting: signal(None),
+            route_menu: signal(None),
+            jump_new: signal(None),
             adding: signal(None),
             form_error: signal(None),
             just_added: signal(None),
@@ -631,9 +654,13 @@ fn connected(w: Ws, name: &str, ms: Option<u64>, shell: bool, was_lost: bool) {
                 })
             });
         }
-        // No Shell and no Files (ADB until Device Files): nothing more to start.
+        // No Shell and no Files (Serial, Telnet): nothing more to start.
         if !d.kind.has_shell() {
             return;
+        }
+        // ADB: the apps of the device, for the App field of the Logcat row in its Files.
+        if d.kind == Kind::Adb {
+            adb_tab::seed(w, &d);
         }
     }
     // Quiet, unless the Device's tab opened meanwhile.
@@ -910,6 +937,7 @@ fn go(w: Ws, name: &str, path: &str, hist: Hist) {
             }
             rt.left = Some(old);
             rt.ticks.clear();
+            rt.logcat_tick = false;
             rt.edit = None;
             rt.filter = None;
             rt.cursor = None;
@@ -1057,8 +1085,8 @@ pub fn download_ended(path: &Path) {
     SAVING.lock().unwrap().retain(|p| p != path);
 }
 
-/// Downloads to ~/Downloads, never over a file that is there: each file is
-/// saved under a name no file has yet, which the note says.
+/// Downloads to `<Download folder>/<Device>/`, never over a file that is
+/// there: each file is saved under a name no file has yet, which the note says.
 pub fn download(w: Ws, name: &str, files: Vec<String>) {
     xfer::download(w, name, files, None);
 }
@@ -1157,6 +1185,90 @@ pub fn open_files(w: Ws, name: &str, files: Vec<String>, follow: bool) {
             }
         });
     }
+}
+
+/// The Logcat row of an ADB Device's Files has no path: this is the key its
+/// ⋯ menu is open under (`Rt::menu`), a name no full path can be.
+pub const LOGCAT_KEY: &str = "logcat";
+
+/// The Logcat the Logcat row of `name`'s Files follows: the Device's buffers
+/// and the apps typed in the row's App field.
+pub fn logcat_spec(w: Ws, name: &str) -> Option<device::LogcatSpec> {
+    let d = w.dev.get(name)?;
+    let app = w.dev.rt_with(name, |rt| rt.adb.app.clone());
+    Some(adb_tab::logcat_of(&d, &app))
+}
+
+/// A press on the Logcat row, as a file manager's on a file: a click selects
+/// only it; Cmd-click (Ctrl-click off the Mac) adds it to the selection or takes it out.
+pub fn logcat_pressed(w: Ws, name: &str, e: &nsh_core::PressEvent) {
+    set_list_focus(w.dev, name, true);
+    side(name, |s| s.row_press_ms = now_ms());
+    if w.dev.rt_with(name, |rt| rt.edit.is_some()) {
+        edit_blur(w, name);
+    }
+    let mods = e.modifiers;
+    let add = if cfg!(target_os = "macos") { mods.cmd } else { mods.ctrl || mods.cmd };
+    w.dev.update(name, |rt| {
+        rt.menu = None;
+        rt.dir_menu = None;
+        if add {
+            rt.logcat_tick = !rt.logcat_tick;
+        } else {
+            rt.ticks.clear();
+            rt.anchor = None;
+            rt.cursor = None;
+            rt.logcat_tick = true;
+        }
+    });
+}
+
+/// A right click on the Logcat row (`at`), or its ⋯ (None): its menu. The row is
+/// selected alone first, unless it is in the selection already.
+pub fn logcat_context(w: Ws, name: &str, at: Option<Point<Points>>) {
+    set_list_focus(w.dev, name, true);
+    side(name, |s| s.row_press_ms = now_ms());
+    w.dev.update(name, |rt| {
+        if !rt.logcat_tick {
+            rt.ticks.clear();
+            rt.logcat_tick = true;
+        }
+        rt.menu = Some(LOGCAT_KEY.to_string());
+        rt.menu_at = at;
+        rt.dir_menu = None;
+    });
+}
+
+/// Follow of an ADB Device's Files: the Logcat (when its row is ticked) and
+/// the files, in one Live Log Space, the Logcat first.
+pub fn follow_sources(w: Ws, name: &str, files: Vec<String>, logcat: bool) {
+    let mut what = Vec::new();
+    if logcat {
+        match logcat_spec(w, name) {
+            Some(spec) => what.push(device::Follow::Logcat(spec)),
+            None => return,
+        }
+    }
+    what.extend(files.into_iter().map(device::Follow::File));
+    if what.is_empty() {
+        return;
+    }
+    w.dev.update(name, |rt| {
+        rt.ticks.clear();
+        rt.logcat_tick = false;
+    });
+    crate::live::follow(w, name, what, follow_into(w, name), None);
+}
+
+/// Install APK…: the `.apk` files picked on this computer, each its own Transfer "Install <name>".
+pub fn install(w: Ws, name: &str, paths: Vec<PathBuf>) {
+    xfer::install(w, name, paths);
+}
+
+/// Logcat settings… of the Logcat row's menu: Device Settings, shown at its Logcat.
+pub fn open_logcat_settings(w: Ws, name: &str) {
+    settings::reveal_logcat_when_built();
+    open_settings(w, name);
 }
 
 thread_local! {
@@ -1401,6 +1513,11 @@ pub fn delete(w: Ws, name: &str, files: Vec<(String, bool)>) {
 
 /// Rename… (F2) on the row `key` (a folder's ends in `/`): its name becomes a field.
 pub fn start_rename(w: Ws, name: &str, key: &str) {
+    // `adb` has no rename (a Non-Goal of adb-files): say so rather than offer a name that is refused.
+    if w.dev.get(name).is_some_and(|d| d.kind == Kind::Adb) {
+        w.say(format!("{name} cannot rename files over adb"));
+        return;
+    }
     let path = key.trim_end_matches('/').to_string();
     set_edit_text(name, &base(&path));
     side(name, |s| s.edit_failed = None);
@@ -1552,7 +1669,8 @@ pub fn go_home(w: Ws, name: &str) {
     w.root.run(|| {
         spawn(async move {
             let d2 = d.clone();
-            let home = blocking(move || device::remote().home_dir(&d2)).await.ok().and_then(Result::ok).unwrap_or_else(|| d.home());
+            // An ADB Device's home is where Files starts: `/sdcard/` (the phone has no home folder to ask for).
+            let home = if d.kind == Kind::Adb { d.home() } else { blocking(move || device::remote().home_dir(&d2)).await.ok().and_then(Result::ok).unwrap_or_else(|| d.home()) };
             list(w, &n, &home);
         })
     });
@@ -1602,6 +1720,7 @@ fn select_range(w: Ws, name: &str, from: &str, to: &str, add: bool) {
     w.dev.update(name, |rt| {
         if !add {
             rt.ticks.clear();
+            rt.logcat_tick = false;
         }
         for r in &rows[a..=b] {
             if !rt.ticks.contains(r) {
@@ -1616,6 +1735,7 @@ fn select_range(w: Ws, name: &str, from: &str, to: &str, add: bool) {
 fn select_only(w: Ws, name: &str, key: &str) {
     w.dev.update(name, |rt| {
         rt.ticks = vec![key.to_string()];
+        rt.logcat_tick = false;
         rt.cursor = Some(key.to_string());
         rt.anchor = Some(key.to_string());
     });
@@ -1787,7 +1907,7 @@ pub fn row_pressed(w: Ws, name: &str, key: &str, e: &nsh_core::PressEvent) {
         edit_blur(w, name);
     }
     let mods = e.modifiers;
-    let add = if cfg!(target_os = "macos") { mods.cmd } else { mods.ctrl || mods.cmd };
+    let add = crate::picker::Platform::current().adds_to_selection(mods.cmd, mods.ctrl);
     if e.clicks >= 2 && !add && !mods.shift {
         activate(w, name, key);
         return;
@@ -1872,6 +1992,7 @@ const TYPE_AHEAD_MS: u64 = 1000;
 pub fn clear_selection(w: Ws, name: &str) {
     w.dev.update(name, |rt| {
         rt.ticks.clear();
+        rt.logcat_tick = false;
         rt.anchor = None;
     });
 }
@@ -1972,7 +2093,10 @@ pub fn list_key(w: Ws, name: &str, key: &str) -> bool {
                 start_rename(w, name, &c);
             }
         }
-        "mod+a" => w.dev.update(name, |rt| rt.ticks = rows.clone()),
+        "mod+a" => w.dev.update(name, |rt| {
+            rt.ticks = rows.clone();
+            rt.logcat_tick = false;
+        }),
         "escape" => clear_selection(w, name),
         "mod+c" => {
             let picks = w.dev.rt_with(name, picked);

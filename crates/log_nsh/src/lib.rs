@@ -53,6 +53,8 @@
 pub const APP_NAME: &str = "log_nsh";
 
 pub mod activity;
+/// Copy as one file: a Live Log Space's held lines in one file, and its `.sources` companion.
+pub mod copy_one_file;
 pub mod device;
 pub mod file;
 pub mod formats;
@@ -70,6 +72,8 @@ pub mod prefs;
 pub mod probe;
 /// "Follow output of a program…": the default path, the sample command per platform, the waiting words.
 pub mod program_log;
+/// Changing the Row Order of a Log Space and the direction of a Rotation Chain's numbers (openspec `row-order`).
+pub mod row_order;
 pub mod space;
 /// Agent Tabs' Views reached from tests (`tests/agent_tab_views.rs`).
 #[cfg(feature = "testing")]
@@ -132,6 +136,7 @@ mod state;
 mod status_bar;
 mod tab_bar;
 mod theme_ui;
+mod font_ui;
 mod term_shell;
 mod terminal;
 mod time_delta;
@@ -375,6 +380,7 @@ pub fn App() -> impl IntoElement {
             }))
             .child(palette_ui::palette_overlay(w))
             .child(theme_ui::theme_overlay(w))
+            .child(font_ui::font_overlay(w))
             .child(palette_ui::palette_keys(w))
     };
     let mut bar = TitleBarOptions::default();

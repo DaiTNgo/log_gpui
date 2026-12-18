@@ -3,7 +3,10 @@
 //! offset, and Go to Time and the time of a row (Time Delta) read that
 //! adjusted time. With the offset back at 0 ("Giờ như trong file") the
 //! order is the one of the times as written. Not headless: a `Space` made
-//! from lines in memory, as a Live Log Space builds it.
+//! from lines in memory, as a Live Log Space builds it in Row Order Time
+//! (`Space::of_read` is the build by time; the Clock Offset applies only
+//! there, and a Live Log Space in Received or File gives its files none,
+//! `LiveSpace::offset_for_row`).
 
 use log_core::space_view::ParsedFile;
 use log_nsh::file::clock_ms;

@@ -194,6 +194,8 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
     };
     // A browser keeps no older lines: what left the Live Window is gone, so there is nothing to Load more or Open in full.
     let browser = f.what.is_browser();
+    // A file followed over adb has no Rotated Files, Load more or Open in full (Open a copy and Download read it whole).
+    let adb = matches!(f.what, Follow::File(_)) && w.dev.get(&f.device).is_some_and(|d| d.kind == crate::device::Kind::Adb);
     let open_full = move |id: &str| {
         let (d, p) = (device.clone(), remote_file.clone());
         act("Open in full…", id, true, move || {
@@ -204,6 +206,8 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
     };
     Some(match &f.top {
         Top::Start => return None,
+        Top::Left if adb => strip(format!("{label} · older lines left the Live Window ({}); Open a copy or Download reads the whole file", grouped(info.limits.window)), ic::UP, false, "live-top", vec![]),
+        Top::Limit if adb => strip(format!("{label} · holds {} lines, the Full Read Limit; Open a copy or Download reads the whole file", grouped(info.limits.full)), ic::UP, false, "live-top", vec![]),
         Top::Left if browser => strip(format!("{label} · older lines left the Live Window ({}) and are gone: a browser keeps none", grouped(info.limits.window)), ic::UP, false, "live-top", vec![]),
         Top::Left if f.held < info.limits.window => strip(format!("{label} · read from where the file ended when Live started; older lines are on {}", shown_device_here(&f.device)), ic::UP, false, "live-top", vec![load_more_button(w, info)]),
         Top::Left => strip(format!("{label} · older lines left the window (Live Window {})", grouped(info.limits.window)), ic::UP, false, "live-top", vec![load_more_button(w, info)]),
@@ -329,7 +333,17 @@ pub fn shifted_time(w: Ws, r: &crate::file::ParsedRow) -> Option<String> {
     if ms == 0 || text.is_empty() {
         return None;
     }
+    // The Clock Offset applies only in the Row Order Time: in any other the cell shows the file's own time.
+    if !time_order_shown(w) {
+        return None;
+    }
     crate::live_sources::shown_time(text, ms)
+}
+
+/// Whether the rows of the Log Space shown are ordered by time (Row Order Time), which is
+/// when Clock Offsets and "Giờ như trong file" apply. Not tracked.
+fn time_order_shown(w: Ws) -> bool {
+    w.file.with_untracked(|f| f.as_ref().is_some_and(|f| f.space.row_order().is_time()))
 }
 
 /// The name of the process a Logcat line came from: its `pid` looked up in
@@ -359,7 +373,8 @@ pub fn time_extra_chars(w: Ws) -> usize {
     let any = w.file.with_untracked(|f| f.as_ref().map(|f| f.id)).is_some_and(|id| {
         w.live.info.with_untracked(|m| m.get(&id).is_some_and(|i| i.files.iter().any(|f| f.offset_ms != 0)))
     });
-    if any { crate::live_sources::SUFFIX_CHARS } else { 0 }
+    // Outside Time no offset is shown beside a time.
+    if any && time_order_shown(w) { crate::live_sources::SUFFIX_CHARS } else { 0 }
 }
 
 /// The Live state in the status bar: the connection (Follow is [`follow_chip`]).
@@ -761,6 +776,12 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             sep: formats_sep,
             run: Box::new(|| {}),
         });
+    }
+    // Order ▸ and Sort files by ▸: on the space's row, when it follows several files.
+    if matches!(t, Target::Space(_)) {
+        out.extend(crate::actions::order_items(w, id, info.files.len()));
+        // Every line the Live Window holds, in the order shown, as one file.
+        out.push(Item { sub: None, label: "Copy as one file", sep: false, run: Box::new(move || crate::copy_one_file::copy_as_one_file(w, id)) });
     }
     let rename_t = match t {
         Target::File(id, i) if info.files.len() > 1 => Target::File(id, i),

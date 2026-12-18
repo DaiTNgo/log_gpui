@@ -534,7 +534,7 @@ fn upload_now(w: Ws, key: Key, tid: u64, force: bool) {
                         Err(e) => return Step::Failed(e),
                     }
                 }
-                // Never stopped: a half-written file is not deleted.
+                // Never stopped; written whole or not at all (Remote::upload).
                 if let Err(e) = remote.upload(&d, &local, &path, &|_, _| {}, &AtomicBool::new(false)) {
                     return Step::Failed(e);
                 }

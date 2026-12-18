@@ -137,11 +137,15 @@ fn open(w: Ws, d: &Device, starts: Vec<Start>, into: Option<u64>, name: Option<S
         let (kept, kept_files) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.format.clone(), e.live_file_formats.clone())).unwrap_or_default());
         // Its Clock Offsets and "Giờ như trong file", as kept.
         let (kept_offsets, kept_raw) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.clock_offsets.clone(), e.raw_time)).unwrap_or_default());
+        // Its Row Order, as kept.
+        let kept_order = super::kept_row_order(w, id);
         let shared = s.entry(id).or_insert_with(|| {
             let mut ls = LiveSpace::new(space_name.clone(), lim);
             ls.format = kept;
             ls.source_formats = kept_files;
             ls.load_clock(kept_offsets, kept_raw);
+            ls.load_order(kept_order);
+            ls.set_listed(super::kept_file_order(w, id));
             Arc::new(Mutex::new(ls))
         });
         let mut guard = lock(shared);

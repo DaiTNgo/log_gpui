@@ -36,6 +36,8 @@ pub struct SettingsState {
     pub keys_field: ElementRef,
     /// Log Formats page: what its Highlight Templates sections keep (`format_templates_ui`).
     pub tpl: crate::format_templates_ui::TemplatesState,
+    /// The Data Font's list (`font_ui`).
+    pub font: crate::font_ui::FontState,
 }
 
 /// The page's column: a reading width for rows of name, help and control.
@@ -63,6 +65,8 @@ const SWITCH_W: f32 = 28.0;
 const SWITCH_H: f32 = 16.0;
 /// A number field, and the unit after it (wide enough for "lines").
 const NUMBER_W: f32 = 110.0;
+/// Points of a touchpad that count as one step of a number (a notch of a mouse wheel is one).
+const WHEEL_STEP: f32 = 20.0; // token-ok: touchpad distance of one step
 const UNIT_W: f32 = 38.0;
 /// The Keymap table's Shortcut and Source columns.
 const KEYS_W: f32 = 150.0;
@@ -87,6 +91,7 @@ impl SettingsState {
             recorder: element_ref(),
             keys_field: element_ref(),
             tpl: crate::format_templates_ui::TemplatesState::new(),
+            font: crate::font_ui::FontState::new(),
         }
     }
 }
@@ -95,6 +100,7 @@ impl SettingsState {
 /// (unless the view shown switched SOURCE itself in Columns).
 pub fn apply_at_start(w: Ws) {
     let p = w.set.prefs.get_untracked();
+    crate::kit::data_font::apply(&p.data_font(), p.data_font_size());
     w.cols.update(|c| {
         if !c.source_own {
             c.source = p.switch("sourceCol");
@@ -128,6 +134,11 @@ fn apply(w: Ws, key: &str, p: &Prefs) {
     }
     if key == "theme" {
         crate::theme_ui::chosen_changed(w, &p.choice("theme"));
+    }
+    // The Data Font: the windows build their content again, as for a Theme.
+    if key == prefs::DATA_FONT || key == prefs::DATA_FONT_SIZE {
+        crate::kit::data_font::apply(&p.data_font(), p.data_font_size());
+        w.theme.generation.update(|g| *g += 1);
     }
     // Source Column is the default of SOURCE: a new Log Space's, and the
     // one shown unless it switched SOURCE itself in Columns (the others
@@ -363,10 +374,52 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
             let typed = signal(prefs::shown(key, s.prefs.get_untracked().number(key)));
             // The field follows the value (a reset, another window's change).
             effect(move || typed.set(prefs::shown(key, s.prefs.with(|p| p.number(key)))));
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(sp::SM))
+            // A number with a step has − and + around its field, and the wheel over it steps it.
+            let stepper = prefs::step(key);
+            let bump = move |up: bool| {
+                let Some(by) = stepper else { return };
+                let now = s.prefs.get_untracked().number(key);
+                let next = if up { now.saturating_add(by) } else { now.saturating_sub(by) };
+                let next = prefs::range(key).map_or(next, |r| next.clamp(*r.start(), *r.end()));
+                if next != now {
+                    s.bad.update(|v| v.retain(|(k, _)| k != key));
+                    set_value(w, key, next.to_string());
+                }
+            };
+            let at_limit = move |up: bool| {
+                let now = s.prefs.with(|p| p.number(key));
+                prefs::range(key).is_some_and(|r| if up { now >= *r.end() } else { now <= *r.start() })
+            };
+            let step_btn = move |up: bool| {
+                box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
+                    .opacity(move || if at_limit(up) { alpha::DISABLED } else { 1.0 })
+                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
+                    .label(if up { "Increase" } else { "Decrease" })
+                    .test_id(&format!("set-{key}-{}", if up { "plus" } else { "minus" }))
+                    .on_press(move || bump(up))
+                    .child(ui(if up { "+" } else { "−" }).text_size(px(font::MD)).text_color(rgb(pal::FG2.get())))
+            };
+            let mut line = view().flex_row().items_center().gap(px(sp::SM));
+            if stepper.is_some() {
+                // A notch of a mouse wheel is a step; a touchpad adds up to one every WHEEL_STEP points.
+                let rest = signal(0.0_f32);
+                line = line.on_wheel(move |e: &nsh_core::WheelEvent| {
+                    let y = e.delta.points(Points(WHEEL_STEP)).y.0;
+                    let mut acc = rest.get_untracked() + y;
+                    // Up (negative) is more, as a spin box's.
+                    while acc <= -WHEEL_STEP {
+                        bump(true);
+                        acc += WHEEL_STEP;
+                    }
+                    while acc >= WHEEL_STEP {
+                        bump(false);
+                        acc -= WHEEL_STEP;
+                    }
+                    rest.set(acc);
+                });
+                line = line.child(step_btn(false));
+            }
+            let mut line = line
                 .child(
                     input()
                         .w(px(NUMBER_W))
@@ -375,7 +428,7 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                         .rounded(px(radius::MD))
                         .border_1()
                         .border_color(move || rgb(if s.bad.with(|v| v.iter().any(|(k, _)| k == key)) { pal::ERROR_EDGE.get() } else { pal::LINE.get() }))
-                        .font_family(MONO)
+                        .font_family(crate::kit::mono_family())
                         .text_size(px(font::MD))
                         .label(d.label)
                         .value(typed)
@@ -383,10 +436,44 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                         .on_submit(move |t: &str| commit_number(w, key, t, typed))
                         .on_blur(move || commit_number(w, key, &typed.get_untracked(), typed))
                         .test_id(&format!("set-{key}-input")),
-                )
-                .child(ui(unit).w(px(UNIT_W)).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())))
+                );
+            if stepper.is_some() {
+                line = line.child(step_btn(true));
+            }
+            line.child(ui(unit).w(px(UNIT_W)).text_size(px(font::MONO)).text_color(rgb(pal::HINT.get())))
         }
         Kind::Theme => crate::theme_ui::control(w),
+        // The Data Font is picked from the fonts of this computer.
+        Kind::Text { .. } if key == prefs::DATA_FONT => crate::font_ui::control(w),
+        Kind::Text { default } => {
+            let typed = signal(s.prefs.get_untracked().choice(key));
+            // The field follows the value (a reset, another window's change).
+            effect(move || typed.set(s.prefs.with(|p| p.choice(key))));
+            let commit = move |t: &str| {
+                let t = t.trim().to_string();
+                if t != s.prefs.with_untracked(|p| p.choice(key)) {
+                    set_value(w, key, t);
+                }
+            };
+            view().flex_row().items_center().gap(px(sp::SM)).child(
+                input()
+                    .w(px(NUMBER_W * 2.0))
+                    .h(px(size::ROW_H))
+                    .px(px(sp::MD))
+                    .rounded(px(radius::MD))
+                    .border_1()
+                    .border_color(rgb(pal::LINE.get()))
+                    .font_family(crate::kit::mono_family())
+                    .text_size(px(font::MD))
+                    .label(d.label)
+                    .placeholder(default)
+                    .value(typed)
+                    .on_change(move |t: &str| typed.set(t.to_string()))
+                    .on_submit(move |t: &str| commit(t))
+                    .on_blur(move || commit(&typed.get_untracked()))
+                    .test_id(&format!("set-{key}-input")),
+            )
+        }
         Kind::Folder { default } => view()
             .flex_row()
             .items_center()
@@ -432,7 +519,7 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
                     .rounded(px(radius::MD))
                     .border_1()
                     .border_color(rgb(pal::LINE.get()))
-                    .font_family(MONO)
+                    .font_family(crate::kit::mono_family())
                     .text_size(px(font::MD))
                     .label(d.label)
                     .placeholder(default)

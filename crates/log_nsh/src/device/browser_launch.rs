@@ -84,6 +84,12 @@ pub fn find_browser(over: Option<&str>, platform: Platform, env: &BrowserEnv, ex
     candidates(platform, env).into_iter().find(|p| exists(p)).ok_or_else(|| "No Chrome or Edge found: set the browser path in the Device's Settings".to_string())
 }
 
+/// The browser "Open a browser" starts when the Device's path is empty, on this computer: the
+/// first of [`candidates`] that is there, or None.
+pub fn found() -> Option<PathBuf> {
+    find_browser(None, Platform::current(), &BrowserEnv::read(), &|p| p.is_file()).ok()
+}
+
 /// The profile folder of the Device `device_id`: `<data>/browser-profiles/<id>`.
 /// Kept between runs (a sign-in is made once). The id is made safe as a
 /// folder name (a Device name may have `/` or `:`).
@@ -270,7 +276,7 @@ const HTTP_WAIT: Duration = Duration::from_secs(3);
 /// Err: nothing answers, or what answers is not a Chromium browser.
 pub fn browser_version(port: u16) -> Result<String, String> {
     let (status, body) = http("GET", port, "/json/version", HTTP_WAIT)?;
-    version_of(status, &body).ok_or_else(|| format!("What answers on 127.0.0.1:{port} is not a Chromium browser (Chrome, Edge or Brave): use another port in the Device's Settings"))
+    version_of(status, &body).ok_or_else(|| format!("What answers on 127.0.0.1:{port} is not a Chromium browser (Chrome or Edge): use another port in the Device's Settings"))
 }
 
 /// The browser's name in the answer of `/json/version`.
