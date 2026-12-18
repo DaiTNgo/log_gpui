@@ -393,8 +393,7 @@ fn clear_preview(w: Ws) {
 /// A long press on a tab of group `k` at (`x`, `y`) in the window: the
 /// group is held up there (the preview at the pointer, the edge bands faint).
 pub(super) fn lift(w: Ws, k: FpTab, x: f32, y: f32) {
-    w.bottom.lifted.set(Some((k, x, y)));
-}
+    w.bottom.lifted.set(Some((k, x, y)));}
 
 /// The held group let go, or its drag begun: the app's own preview goes.
 pub(super) fn drop_lift(w: Ws) {
@@ -454,6 +453,12 @@ pub(super) fn bottom_touch(w: Ws, e: &TouchEvent) {
     let Some(p) = e.points.first() else { return };
     let (x, y) = (p.page.x.0, p.page.y.0);
     if e.phase != TouchPhase::Start {
+        return;
+    }
+    // A press on a tab is a grip that may start a drag: the column takes the
+    // focus when the tab is clicked (its own press), not now, or the buttons
+    // of the part the user works in would go from under the drag as it starts.
+    if w.bottom.group_at.get_untracked().iter().any(|g| g.is_some_and(|r| inside(r, x, y))) {
         return;
     }
     let col_at = w.bottom.col_at.get_untracked();

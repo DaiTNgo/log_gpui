@@ -518,6 +518,31 @@ fn the_bottom_view() {
     assert!(middle(&app, "id:bv-group-insp").0 < middle(&app, "id:bv-group-bm").0, "after the Inspector");
     assert!(kept(&cfg).contains("col.bookmarks\t1"), "{}", kept(&cfg));
 
+    // The user works in the Focus column (its box has its `+` button). A group
+    // of the other column held up there does not take that from under the drag:
+    // the Focus box keeps its width, so the insertion line sits right after it.
+    app.press("id:focus-tab-1").unwrap();
+    settle(&mut app, 150);
+    let (bx, by) = middle(&app, "id:fp-bookmarks");
+    let fb = app.screen().layout("id:bv-group-fp").unwrap().unwrap().bounds;
+    let (tx, ty) = (fb.origin.x.0 + fb.size.width.0 + 30.0, fb.origin.y.0 + fb.size.height.0 / 2.0);
+    app.drag_and_hold("id:fp-bookmarks", Point { x: Points(tx - bx), y: Points(ty - by) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    let line = app.screen().layout("id:bv-drop-line").unwrap().unwrap().bounds;
+    let gap = line.origin.x.0 - (fb.origin.x.0 + fb.size.width.0);
+    assert!((-2.0..16.0).contains(&gap), "the insertion line sits right after the Focus box as it is now, {gap} pt off");
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+    assert!(middle(&app, "id:bv-group-fp").0 < middle(&app, "id:bv-group-bm").0, "after the Focus box");
+    // Back where it was for what follows: Bookmarks in the second column.
+    let (bx, by) = middle(&app, "id:fp-bookmarks");
+    let ib = app.screen().layout("id:bv-group-insp").unwrap().unwrap().bounds;
+    app.drag_and_hold("id:fp-bookmarks", Point { x: Points(ib.origin.x.0 + ib.size.width.0 + 30.0 - bx), y: Points(ib.origin.y.0 + ib.size.height.0 / 2.0 - by) }, hold_drag()).unwrap();
+    settle(&mut app, 150);
+    app.drop_held().unwrap();
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:bv-col-1 >> id:fp-bookmarks"), "{:?}", texts(&app));
+
     // The Focus Tab, alone in its column, held in the left band of the next
     // column: that would leave the columns as they are, so nothing shows and
     // the drop changes nothing.
