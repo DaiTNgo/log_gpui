@@ -1150,6 +1150,10 @@ pub struct LiveSpace {
     /// default of a Live Log Space), Time or File. Read by every build
     /// ([`Plan`]); change it with [`Self::set_row_order`].
     pub order: RowOrder,
+    /// The order the user listed the files in (their places in `files`, as
+    /// `SpaceEntry::file_order` keeps it; empty or not each place once: as the
+    /// files are held). File order follows it.
+    listed: Vec<usize>,
     /// The order the lines came in, `(LiveFile::uid, place among every line
     /// the file held)` (the key of `Space::row_key`), whatever `order` is,
     /// so a switch back to Received finds it. Each pump that took lines adds
@@ -1199,6 +1203,8 @@ pub struct Plan {
     version: u64,
     /// How the rows are ordered ([`LiveSpace::order`]).
     order: RowOrder,
+    /// The files as the user listed them ([`LiveSpace::listed`]), each place once.
+    listed: Vec<usize>,
     /// The order the lines came in ([`LiveSpace::arrived`]) and each file's
     /// `uid`, to build in Received from scratch (taken only when there is no
     /// `base` to add to).
@@ -1235,7 +1241,7 @@ impl Plan {
     /// The slow part of a build: new lines added to the last build, else the
     /// space built again from its files, in the order of `order`.
     pub fn build(self, buckets: usize, labels: usize) -> Prepared {
-        let Plan { base, name, files, reading, alone, had, first, version, order, arrived, uids, ticks } = self;
+        let Plan { base, name, files, reading, alone, had, first, version, order, listed, arrived, uids, ticks } = self;
         let grown = base.as_ref().and_then(|(b, h)| match order {
             RowOrder::Time => b.appended(h),
             // A tick is sorted by its own time and goes after every row there is.
@@ -1257,7 +1263,7 @@ impl Plan {
             }
             (None, RowOrder::File | RowOrder::Auto) => {
                 // One file after another, each in its own line order.
-                let rows: Vec<u64> = had.iter().enumerate().flat_map(|(f, n)| (0..*n).map(move |l| pack(f, l))).collect();
+                let rows: Vec<u64> = listed.iter().flat_map(|&f| (0..had[f]).map(move |l| pack(f, l))).collect();
                 Space::of_arrival_with(name, files, ViewRows::Merged(rows.into()), reading, alone, buckets, labels)
             }
         };
@@ -1270,7 +1276,7 @@ pub const LINES_PER_PUMP: usize = 20_000;
 
 impl LiveSpace {
     pub fn new(name: String, limits: Limits) -> Self {
-        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, source_formats: BTreeMap::new(), reading: Default::default(), version: 0, hidden: false, clock_offsets: BTreeMap::new(), raw_time: false, order: RowOrder::Received, arrived: VecDeque::new(), ticks: 0, dormant: false }
+        LiveSpace { name, files: Vec::new(), paused: None, limits, built: None, had: Vec::new(), built_first: Vec::new(), removed: Vec::new(), rebuild: true, format: None, source_formats: BTreeMap::new(), reading: Default::default(), version: 0, hidden: false, clock_offsets: BTreeMap::new(), raw_time: false, order: RowOrder::Received, listed: Vec::new(), arrived: VecDeque::new(), ticks: 0, dormant: false }
     }
 
     /// Works out the Log Format its files are read with, from how many it
@@ -1443,6 +1449,21 @@ impl LiveSpace {
         self.order = order;
         self.version += 1;
         self.rebuild = true;
+        true
+    }
+
+    /// The files are listed in the order `listed` (the places in `files` the user
+    /// dragged them to; see [`LiveSpace::listed`]). Returns whether that changed
+    /// how the rows are ordered: it asks for a build then, in File order.
+    pub fn set_listed(&mut self, listed: Vec<usize>) -> bool {
+        if self.listed == listed {
+            return false;
+        }
+        self.listed = listed;
+        if self.order == RowOrder::File {
+            self.version += 1;
+            self.rebuild = true;
+        }
         true
     }
 
@@ -1956,7 +1977,7 @@ impl LiveSpace {
         let files = self.files.iter().enumerate().map(|(i, f)| SpaceFile::read(f.name.clone(), PathBuf::from(f.label()), f.parsed.clone()).with_clock_offset_ms(self.offset_for_row(i)).with_row_key(f.uid, f.first)).collect();
         // The order the lines came in, for a build from scratch in Received.
         let arrived = (base.is_none() && self.order == RowOrder::Received).then(|| self.arrived.iter().copied().collect());
-        Some(Plan { base, name: self.name.clone(), files, reading: self.reading.clone(), alone, had: now, first: self.files.iter().map(|f| f.first).collect(), version: self.version, order: self.order, arrived, uids: self.files.iter().map(|f| f.uid).collect(), ticks: self.ticks })
+        Some(Plan { base, name: self.name.clone(), files, reading: self.reading.clone(), alone, had: now, first: self.files.iter().map(|f| f.first).collect(), version: self.version, order: self.order, listed: crate::saved::listed_order(&self.listed, self.files.len()), arrived, uids: self.files.iter().map(|f| f.uid).collect(), ticks: self.ticks })
     }
 
     /// A file waits on a lost connection or on a sign-in: the UI keeps
@@ -2755,6 +2776,18 @@ mod tests {
         // One file after another.
         assert!(s.set_row_order(RowOrder::File));
         assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 1", "app 3", "app 4", "wrk 2", "wrk 3.5"]);
+        // The files listed in another order: worker.log first. It builds again, and the keys stay on their lines.
+        assert!(s.set_listed(vec![1, 0]));
+        let listed = s.build(8, 2).unwrap();
+        assert_eq!(msgs(&listed), vec!["wrk 2", "wrk 3.5", "app 1", "app 3", "app 4"]);
+        // The same listing changes nothing; one that is not each place once is the order held.
+        assert!(!s.set_listed(vec![1, 0]));
+        assert!(s.set_listed(vec![1, 1]));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 1", "app 3", "app 4", "wrk 2", "wrk 3.5"]);
+        // In another Row Order the listing is kept and does not move the rows.
+        assert!(s.set_listed(vec![1, 0]));
+        assert!(s.set_row_order(RowOrder::Received));
+        assert_eq!(msgs(&s.build(8, 2).unwrap()), vec!["app 1", "app 3", "wrk 2", "wrk 3.5", "app 4"]);
     }
 
     #[test]

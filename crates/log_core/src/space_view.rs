@@ -292,22 +292,52 @@ pub fn build_space_view_ordered(
     order: RowOrder,
     numbering: RotationNumbering,
 ) -> BuiltView {
+    build_space_view_listed(files, offsets_us, order, numbering, &[])
+}
+
+/// [`build_space_view_ordered`] for files whose order is the user's own
+/// (`listed`: the places of `files` in the order they are listed in, as
+/// dragged; empty, or not each place once: the order they are given in).
+/// File order puts the files one after another as listed, Auto places its
+/// lanes by it, and two lines with the same time go to the file listed
+/// first. The rows still name the files by their place in `files`.
+pub fn build_space_view_listed(
+    files: &[(&LogFile, &ParsedFile)],
+    offsets_us: &[i64],
+    order: RowOrder,
+    numbering: RotationNumbering,
+    listed: &[usize],
+) -> BuiltView {
     let (logs, parsed_of): (Vec<&LogFile>, Vec<&ParsedFile>) = files.iter().copied().unzip();
-    let (rows, no_timestamp, offsets_us) = match order {
+    let listed = valid_listing(listed, logs.len());
+    // The files as listed, to merge them in that order; the rows are put back to their places below.
+    let (p_logs, p_parsed): (Vec<&LogFile>, Vec<&ParsedFile>) = match &listed {
+        Some(l) => (l.iter().map(|&i| logs[i]).collect(), l.iter().map(|&i| parsed_of[i]).collect()),
+        None => (logs.clone(), parsed_of.clone()),
+    };
+    // Each file's Clock Offset, by its place.
+    let offsets_us: Vec<i64> = if order == RowOrder::Time || order == RowOrder::Received {
+        (0..logs.len()).map(|i| offsets_us.get(i).copied().unwrap_or(0)).collect()
+    } else {
+        Vec::new()
+    };
+    let (rows, no_timestamp) = match order {
         RowOrder::Time | RowOrder::Received => {
-            let offsets_us: Vec<i64> = (0..logs.len()).map(|i| offsets_us.get(i).copied().unwrap_or(0)).collect();
-            let (rows, no_timestamp) = merge_by_meta(&parsed_of, &offsets_us);
-            (rows, no_timestamp, offsets_us)
+            let p_offsets: Vec<i64> = match &listed {
+                Some(l) => l.iter().map(|&i| offsets_us[i]).collect(),
+                None => offsets_us.clone(),
+            };
+            merge_by_meta(&p_parsed, &p_offsets)
         }
-        RowOrder::File => {
-            let (rows, no_timestamp) = merge_in_file_order(&parsed_of);
-            (rows, no_timestamp, Vec::new())
-        }
+        RowOrder::File => merge_in_file_order(&p_parsed),
         RowOrder::Auto => {
-            let lanes = file_lanes(&logs, numbering);
-            let (rows, no_timestamp) = merge_auto(&parsed_of, &lanes);
-            (rows, no_timestamp, Vec::new())
+            let lanes = file_lanes(&p_logs, numbering);
+            merge_auto(&p_parsed, &lanes)
         }
+    };
+    let (rows, no_timestamp) = match &listed {
+        Some(l) => (put_back(rows, l), no_timestamp.into_iter().map(|f| l[f]).collect()),
+        None => (rows, no_timestamp),
     };
     let mut view = ViewData { rows, files: logs.iter().map(|f| ViewFile::new(&f.file_id, Some(&f.display_name))).collect() };
     view.set_markers(logs.iter().copied());
@@ -320,6 +350,37 @@ pub fn build_space_view_ordered(
         index,
         max_chars,
         no_timestamp_files: no_timestamp.iter().map(|i| logs[*i].file_id.clone()).collect(),
+    }
+}
+
+/// `listed` when it holds each place `0..n` once and is not just `0..n`.
+fn valid_listing(listed: &[usize], n: usize) -> Option<Vec<usize>> {
+    if listed.len() != n || listed.iter().copied().eq(0..n) {
+        return None;
+    }
+    let mut seen = vec![false; n];
+    for &i in listed {
+        if i >= n || std::mem::replace(&mut seen[i], true) {
+            return None;
+        }
+    }
+    Some(listed.to_vec())
+}
+
+/// `rows`, made over the files as listed (place `k` is file `listed[k]`),
+/// over the files by their own places.
+fn put_back(rows: ViewRows, listed: &[usize]) -> ViewRows {
+    match rows {
+        ViewRows::File { .. } => rows,
+        ViewRows::Merged(merged) => ViewRows::merged(
+            merged
+                .iter()
+                .map(|&row| {
+                    let (file, line) = unpack(row);
+                    pack(listed[file], line)
+                })
+                .collect(),
+        ),
     }
 }
 

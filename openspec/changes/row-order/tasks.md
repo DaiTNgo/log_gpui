@@ -38,7 +38,7 @@
 - [x] 6.1 An "Order" item in the Log Space menu ("As received", "By time", "By file", "Auto"), hidden for a single file, with "Rotated files: Higher number is older / newer" for static spaces.
 - [x] 6.2 The TIMESTAMP cell of a Late Line: muted with ↩, and a tooltip "N earlier than the newest line above".
 - [ ] 6.3 Switching Row Order keeps the line at the top of the view and the selected line (row key, `scroll_to_index`). Give static rows a key `(file index, line)`.
-- [ ] 6.4 Drag to reorder files in the Log Space file list. A Rotation Chain is one block. "Sort files by" shows "Custom".
+- [x] 6.4 Drag to reorder files in the Log Space file list. A Rotation Chain is one block. "Sort files by" shows "Custom".
 
 ## 7. Copy as one file
 
