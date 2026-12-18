@@ -185,6 +185,11 @@ pub fn range(key: &str) -> Option<std::ops::RangeInclusive<u64>> {
     }
 }
 
+/// How far one press of a number's − / + button, or one notch of the wheel over it, moves it; none: no such controls.
+pub fn step(key: &str) -> Option<u64> {
+    (key == DATA_FONT_SIZE).then_some(1)
+}
+
 /// A number as Settings writes it: grouped (`100,000`), but a port as it is typed.
 pub fn shown(key: &str, n: u64) -> String {
     if key == MCP_PORT { n.to_string() } else { grouped(n) }
