@@ -52,4 +52,4 @@
 
 - [x] 7.1 Trim `openspec/changes/quick-hide-and-saved-filters` to its Search History completion; remove its log-filter, selection-menu and saved-filter deltas and its ADR-0036 reference, pointing to this change
 - [x] 7.2 `CONTEXT.md`: add Scope, Saved Scope, Scope chip; reword Main View, Parsed View, Filter (kept across restarts with its Time Range, Search not kept), Filterable Column (MESSAGE text cards), Sources (unticked: not kept), Live Window and Remote Cache (kept lines only), Focus Tab, Bookmark, Search, Overview Ruler, Copy as one file, Compare; drop rule 21's "no quick menu"
-- [ ] 7.3 Finish ADR-0040 and add "Partly superseded by ADR-0040" to ADR-0005, ADR-0008, ADR-0021 and ADR-0030
+- [x] 7.3 Finish ADR-0040 and add "Partly superseded by ADR-0040" to ADR-0005, ADR-0008, ADR-0021 and ADR-0030

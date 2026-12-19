@@ -1,6 +1,6 @@
 # 0040. The Scope Decides Which Lines Are Kept; Filter And Search Narrow Only The Focus
 
-_Draft (change `main-view-scope`). Partly supersedes ADR-0008 ("the view always shows every line"), ADR-0021 (the Parsed View "always shows every line"), ADR-0005 ("no presets", "no quick menu on values") and ADR-0030 ("the Filter is not kept across restarts"). Replaces the ADR the `quick-hide-and-saved-filters` change planned (numbered 0036 there)._
+_Accepted 2026-12-19 (change `main-view-scope`). Partly supersedes ADR-0008 ("the view always shows every line"), ADR-0021 (the Parsed View "always shows every line"), ADR-0005 ("no presets", "no quick menu on values") and ADR-0030 ("the Filter is not kept across restarts"). Replaces the ADR the `quick-hide-and-saved-filters` change planned (numbered 0036 there)._
 
 ## Context
 

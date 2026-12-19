@@ -1,5 +1,7 @@
 # 0005. Filter Is Built From Detected Columns; Remove Saved Views
 
+_Partly superseded by ADR-0040: Saved Scopes per Log Format return named conditions (never project-wide), and a cell's menu offers `Hide …` (Scope) and `Focus on …` (Filter); the sections stay the only place conditions are shown._
+
 _Partly superseded by ADR-0008: Search and Filter now narrow the Focus Pane, and the view always shows every line._
 
 _Extended by ADR-0013: a Filterable Column is a column the app detects or one the user defines (Log Format, Detected Field; the Extraction Rule it named was removed by ADR-0015). Filter still has no regex._

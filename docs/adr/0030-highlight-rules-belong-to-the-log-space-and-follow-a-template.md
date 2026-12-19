@@ -1,5 +1,7 @@
 # 0030. Highlight Rules Belong to the Log Space and Follow a Template; the Filter Is Not Kept
 
+_Partly superseded by ADR-0040: the Filter, with its Time Range, is kept per Log Space and File View across restarts, since it narrows only the Focus. Search is still not kept. The Highlight Rules part stands._
+
 ## Context
 
 Highlight Rules belonged to the Project: every Log Space of it shared one list. That suited Log Spaces of one Log Format and failed the others: a Project holding logcat and nginx spaces mixed both sets of rules in one list, most of them dimmed in any one space, and two spaces of the same format could not be read with different rules. The Filter, on the other hand, was kept per Log Space across restarts, though it is the question of one investigation and is rarely wanted again days later.
