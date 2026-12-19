@@ -30,6 +30,13 @@ impl TerminalLink {
         Self { control, state, shutdown, done, display }
     }
 
+    /// Where to wait for the screen to change: it gets a message (one at
+    /// most is kept) after the shell drew something. A task awaiting it shows
+    /// what was typed at once; waiting for the app's tick took ~150 ms per key.
+    pub fn display_wake(&self) -> async_channel::Receiver<()> {
+        self.display.lock().unwrap().wake()
+    }
+
     /// What the shell drew at its prompt that the reader has not taken yet:
     /// the bytes for a terminal screen (the prompt and the line being edited;
     /// never the output of a command, which is the log). `cursor` is the

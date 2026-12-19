@@ -384,3 +384,30 @@ fn a_shell_without_marks_has_its_line_edited_by_the_app() {
     s.wait("the end", |e| matches!(e, TerminalEvent::RunEnded { .. }));
     s.wait("ready again", |e| *e == TerminalEvent::Ready);
 }
+
+#[test]
+fn a_key_wakes_the_screen_at_once() {
+    // The app shows a key's echo when the core wakes it, not at a tick: the
+    // echo of a key must wake the reader within a few tens of milliseconds.
+    let mut s = session("/bin/zsh", true);
+    s.wait("the first prompt", |e| *e == TerminalEvent::Ready);
+    std::thread::sleep(Duration::from_millis(500));
+    let wake = s.term.link().display_wake();
+    while wake.try_recv().is_ok() {}
+    let mut took = Vec::new();
+    for key in ["a", "b", "c", "d", "e"] {
+        let start = Instant::now();
+        s.term.send(Control::Keys(key.as_bytes().to_vec()));
+        let woke = async_io_block(wake.recv());
+        assert!(woke.is_ok(), "the screen was never woken for {key}");
+        took.push(start.elapsed());
+        std::thread::sleep(Duration::from_millis(100));
+        while wake.try_recv().is_ok() {}
+    }
+    took.sort();
+    assert!(took[took.len() / 2] < Duration::from_millis(50), "the echo wakes the screen too late: {took:?}");
+}
+
+fn async_io_block<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(f)
+}

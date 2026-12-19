@@ -141,6 +141,28 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     app.press_key("ctrl+u").unwrap();
     until(&mut app, "the shell cleared its line", |a| !mentions(a, "echo partial-typed"));
 
+    // A key shows on the screen without waiting for the Live pump's tick
+    // (that was ~150 ms: typing felt laggy). The median of a few keys.
+    let mut took = Vec::new();
+    for (i, word) in ["zq1", "zq2", "zq3", "zq4", "zq5", "zq6", "zq7"].into_iter().enumerate() {
+        settle(&mut app, 120 + 7 * i as u64);
+        let start = std::time::Instant::now();
+        app.type_text("id:log-terminal-screen", word).unwrap();
+        while !mentions(&app, word) && start.elapsed() < Duration::from_secs(3) {
+            settle(&mut app, 5);
+        }
+        assert!(mentions(&app, word), "the key never showed: {word}");
+        took.push(start.elapsed());
+        app.press_key("ctrl+u").unwrap();
+        until(&mut app, "the line cleared", |a| !mentions(a, word));
+    }
+    took.sort();
+    eprintln!("echo latency per key: {took:?}");
+    // The harness itself adds ~100 ms to what it reads back (the screen is
+    // read at its own cadence), so this only catches a slide to much worse;
+    // the wake itself is timed in log_core (`a_key_wakes_the_screen_at_once`).
+    assert!(took[took.len() / 2] < Duration::from_millis(250), "a key takes too long to show: {took:?}");
+
     // ---- Keys: Esc is the shell's (the panel stays); ⌃` collapses the panel and opens it with the keys in its screen.
     app.press_key("escape").unwrap();
     settle(&mut app, 200);

@@ -321,6 +321,18 @@ fn screen(w: Ws, id: u64) -> View {
             untracked(move || pump());
         });
     }
+    // What the shell drew is shown as it comes, not at the next tick of the
+    // Live pump (that was ~150 ms between a key and its echo): a task awaits
+    // the core's wake. It ends with the screen (its owner).
+    if let Some(link) = logic::link_of(id) {
+        let wake = link.display_wake();
+        let pump = pump.clone();
+        spawn(async move {
+            while wake.recv().await.is_ok() {
+                pump();
+            }
+        });
+    }
     // The screen's API is there once it is mounted: what the shell drew before is written then.
     {
         let pump = pump.clone();

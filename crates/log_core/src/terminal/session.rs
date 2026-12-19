@@ -94,10 +94,18 @@ pub enum TerminalEvent {
 /// What the shell drew where the user types: the prompt and the line being
 /// edited, never the output of a command (that is the log). The bytes are for
 /// a terminal screen; the screen starts over at every prompt.
-#[derive(Default)]
 pub struct DisplayBuf {
     buf: Vec<u8>,
     epoch: u64,
+    /// Told (one pending at most) whenever the screen changes, so the app
+    /// shows it at once instead of at its next tick.
+    wake: (async_channel::Sender<()>, Receiver<()>),
+}
+
+impl Default for DisplayBuf {
+    fn default() -> Self {
+        Self { buf: Vec::new(), epoch: 0, wake: async_channel::bounded(1) }
+    }
 }
 
 /// Where a reader of a [`DisplayBuf`] is.
@@ -114,7 +122,13 @@ const DISPLAY_LIMIT: usize = 256 * 1024;
 pub const DISPLAY_CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 
 impl DisplayBuf {
+    /// Where to wait for the next change of the screen.
+    pub(super) fn wake(&self) -> Receiver<()> {
+        self.wake.1.clone()
+    }
+
     fn push(&mut self, bytes: &[u8]) {
+        let _ = self.wake.0.try_send(());
         self.buf.extend_from_slice(bytes);
         if self.buf.len() > DISPLAY_LIMIT {
             // Readers start again from a clear: what went is long past.
@@ -125,6 +139,7 @@ impl DisplayBuf {
     }
 
     fn clear(&mut self) {
+        let _ = self.wake.0.try_send(());
         self.buf.clear();
         self.epoch += 1;
     }
