@@ -386,6 +386,14 @@ _Avoid_: Gap row, pause marker, delta row.
 
 ### Canvas, Search and Filter
 
+**Overview Ruler**:
+The strip beside the Main View's vertical scroll bar, under the Column Header, that shows where in the whole file things are, to decide where to look. Four lanes, left to right: Highlight (only the Highlight Rules pinned to it, at most three, in gray), Level (Error red, Warn amber), Match (the Search's, only while it has Matches) and Marker (a thin stripe on each line with one). The first three are drawn by how much a stretch holds (steps of darkness against the fullest stretch of the lane, a lone line still faintly visible); a Marker is a point, whole, on top. It has one stretch per 2 px of its height and follows the Filter like Matches do; so do the error and warning counts of the status bar, and pressing one of them goes to the next of those rows (filter a MODULE and they say how many errors it has). The user's own colors (a rule's, a Marker's) are not on it. There is no Bookmark on it: the Bookmarks Tab lists those.
+_Avoid_: Minimap (that draws the text), scroll marks.
+
+**Ruler Lens**:
+The picture that shows to the left of the Overview Ruler while the pointer is on it: the rows around the pointer drawn larger, to see whether a place is worth jumping to before pressing. Over a stretch of more than 300 rows it draws the ruler's four lanes again over 30 small stretches, in the ruler's neutral colors; over 300 rows or fewer it draws one strip per row as the Main View does, in the user's own colors (the rule's tint, the Level bar, the Marker, the Match). It shows no count and no legend; its only texts are two places in time: the time at the pointer and, with a red dot, the time of the first Error of the stretch it draws when it has one (the line instead when the log has no times): the first error is usually the nearest to the cause. ⌥ + wheel makes the stretch smaller or larger. It is never a list of anything and is gone when the pointer leaves or the thumb is dragged.
+_Avoid_: Minimap, magnifier, tooltip, preview.
+
 **Column Header**:
 The top-anchored label area of a data column providing title identification and resize handling. The Main View and the Bottom View each have one, with the same columns, named as the Log Format names them. Its right-click menu has "Hide column" (not on TIMESTAMP or MESSAGE, which always show), undone with ⌘Z, and "Columns…"; while columns are switched off, "+N hidden" at its end opens the Columns section. A column is never renamed there (ADR-0021).
 _Avoid_: Column title, table header.
@@ -649,7 +657,7 @@ L29. **Closing The Device Tab Disconnects**: The Devices list says only what eac
 28. **Log Space Names Are Unique Per Project**: A Log Space needs a non-blank name not used by another Log Space in the same Project.
 29. **One File Order Per Log Space**: A Log Space's files are ordered either by when they were added or by name. The same order is used in the sidebar and for breaking timestamp ties.
 30. **Parsed Text Is Stored Text**: Every cell in the Parsed View that comes from the line (all but the Gutter, the Source Column and the `_` of a Continuation Line) shows exactly the characters of that line as stored. The app may read meaning from a value (a level, a time) to sort, filter or place Level Markers, but never rewrites the text it shows.
-31. **No Marker Panel**: There is no list or panel of Markers. Markers are found by reading or through the overview ruler, and are changed or removed from the marked text itself. The Bookmarks Tab lists Bookmarks, never Markers.
+31. **No Marker Panel**: There is no list or panel of Markers. Markers are found by reading, or by the stripe each leaves on the Overview Ruler (a neutral one: its color shows in the Ruler Lens over a few rows, not on the ruler), and are changed or removed from the marked text itself. The Bookmarks Tab lists Bookmarks, never Markers.
 32. **Marker Over Highlight**: A Marker's color always shows above any Highlight Rule color. Between Highlight Rules, the rule higher in the list wins.
 33. **Highlight Rules Belong To The Project**: Highlight Rules are shared by every Log Space in a Project, remembered automatically, and each can be switched off without being deleted. They apply in the Parsed View and the Bottom View.
 34. **One Row Per Stored Line**: Every stored line is its own row in the Parsed View, continuation lines included, so line numbers match the file. A continuation line fills only the `message` column.

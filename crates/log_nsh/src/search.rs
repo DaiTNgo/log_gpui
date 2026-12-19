@@ -37,8 +37,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
-/// Stretches of the view the ruler marks Matches in.
-pub const MATCH_BUCKETS: usize = 144;
 /// How long typing must pause before the Matches are looked for.
 const PAUSE: Duration = Duration::from_millis(100);
 /// How often a running scan publishes progress to its UI signal.
@@ -147,13 +145,12 @@ fn regex_reason(e: &regex::Error) -> String {
 }
 
 /// The Matches in use: the Search that found them (it also paints), the
-/// matching rows ascending, and which stretches of the ruler hold one.
+/// matching rows ascending (the ruler counts them by stretch with `RowSet::partition_point`).
 #[derive(Clone, Default)]
 pub struct Matches {
     pub space: u64,
     pub compiled: Option<Arc<Compiled>>,
     pub rows: Arc<RowSet>,
-    pub marks: Arc<Vec<bool>>,
 }
 
 impl PartialEq for Matches {
@@ -163,7 +160,7 @@ impl PartialEq for Matches {
             (None, None) => true,
             _ => false,
         };
-        self.space == o.space && same_c && Arc::ptr_eq(&self.rows, &o.rows) && Arc::ptr_eq(&self.marks, &o.marks)
+        self.space == o.space && same_c && Arc::ptr_eq(&self.rows, &o.rows)
     }
 }
 
@@ -381,16 +378,6 @@ pub fn position_text(at: Option<usize>, len: usize, one: &str, many: &str) -> St
     }
 }
 
-/// Which of `buckets` even stretches of `len` rows hold a row of `rows`.
-pub fn marks(rows: &RowSet, len: usize, buckets: usize) -> Vec<bool> {
-    (0..buckets)
-        .map(|b| {
-            let (a, z) = (b * len / buckets, ((b + 1) * len / buckets).max(b * len / buckets + 1));
-            rows.partition_point(z) > rows.partition_point(a)
-        })
-        .collect()
-}
-
 /// The keys of the field, and the Matches of the window's View
 /// ([`start`]). Installed once, by the root component.
 pub fn install(w: Ws) {
@@ -520,8 +507,7 @@ pub fn start(v: TabView, w: Ws) {
                             let mut merged = (*prev_rows).clone();
                             merged.union_with(&more);
                             merged.optimize();
-                            let marks = marks(&merged, new_len, MATCH_BUCKETS);
-                            Some((merged, marks))
+                            Some(merged)
                         } else {
                             let rows = space.scan_rows(
                                 0..new_len,
@@ -531,15 +517,14 @@ pub fn start(v: TabView, w: Ws) {
                                 },
                                 &|line| c2.is_match(line),
                             )?;
-                            let marks = marks(&rows, new_len, MATCH_BUCKETS);
-                            Some((rows, marks))
+                            Some(rows)
                         }
                     },
-                    move |(rows, marks)| {
+                    move |rows| {
                         crate::activity::record("search-run", format!("{} matches in {} rows", rows.len(), sp.space.len()));
                         let rows = Arc::new(rows);
                         *last_done_commit.borrow_mut() = Some((sp.key(), lineage, new_len, c.source.clone(), rows.clone()));
-                        found.set(Matches { space: sp.key(), compiled: Some(c), rows, marks: Arc::new(marks) });
+                        found.set(Matches { space: sp.key(), compiled: Some(c), rows });
                         pending.set(false);
                         search_progress.set(None);
                     },
@@ -808,11 +793,11 @@ mod tests {
     }
 
     #[test]
-    fn marks_the_stretches_that_hold_a_match() {
+    fn the_ruler_counts_the_matches_of_each_stretch_from_the_rows() {
         let mut rows = RowSet::new();
-        rows.extend([0usize, 95]);
-        let m = marks(&rows, 100, 10);
-        assert_eq!(m, vec![true, false, false, false, false, false, false, false, false, true]);
+        rows.extend([0usize, 1, 2, 95]);
+        let counts = crate::ruler::count_by_prefix(0..100, 10, |r| rows.partition_point(r));
+        assert_eq!(counts, vec![3, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
     }
 
     #[test]

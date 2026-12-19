@@ -191,6 +191,16 @@ impl Levels {
         self.marks.truncate(n.div_ceil(LEVEL_MARK));
     }
 
+    /// The level of row `row` (0 other, 1 warn, 2 error).
+    pub fn at(&self, row: usize) -> u8 {
+        self.levels.get(row).copied().unwrap_or(0)
+    }
+
+    /// (errors, warns) of the rows before row `n`.
+    pub fn prefix(&self, n: usize) -> [u32; 2] {
+        self.before(n)
+    }
+
     /// The rows in `buckets` equal stretches: row `r` of `n` is in stretch
     /// `r * buckets / n`.
     fn buckets(&self, buckets: usize) -> Vec<crate::file::Bucket> {
@@ -1025,6 +1035,22 @@ impl Space {
 
     pub fn len(&self) -> usize {
         self.view.len()
+    }
+
+    /// The level of row `row`: 0 other, 1 warn, 2 error.
+    pub fn level_at(&self, row: usize) -> u8 {
+        self.levels.at(row)
+    }
+
+    /// (errors, warns) of the rows before row `n`.
+    pub fn level_prefix(&self, n: usize) -> [u32; 2] {
+        self.levels.prefix(n)
+    }
+
+    /// The rows in `stretches` equal stretches, with the errors and warns of each (the overview ruler's Level lane).
+    /// Counted from the levels kept, not by reading rows, so any number of stretches costs the same.
+    pub fn level_stretches(&self, stretches: usize) -> Vec<crate::file::Bucket> {
+        self.levels.buckets(stretches.max(1))
     }
 
     /// The same for this build and every build `appended` made from it:

@@ -258,14 +258,14 @@ impl HlRule {
         Self::new(rule, TemplateColor::from_rgb(rule.color))
     }
 
-    /// The rule for the view: color for `tone`, `on` as the Log Space says.
-    pub fn to_rule(&self, tone: Tone, on: bool) -> Rule {
+    /// The rule for the view: color for `tone`, `on` and `pinned` as the Log Space says.
+    pub fn to_rule(&self, tone: Tone, on: bool, pinned: bool) -> Rule {
         let rgb = self.color.to_rgb(tone);
         let mut kind = self.kind.clone();
         if let RuleKind::Column(h) = &mut kind {
             h.color = HighlightColor::Custom(format_hex(rgb));
         }
-        Rule { id: self.id, kind, text: self.text.clone(), color: rgb, on }
+        Rule { id: self.id, kind, text: self.text.clone(), color: rgb, on, pinned }
     }
 
     /// Same condition and color (the id does not count): what "giống hệt Template" compares.
@@ -315,8 +315,21 @@ pub struct SpaceHighlights {
     pub source: Source,
     /// Rules switched off: the Log Space's, kept by rule id (a BTreeSet so the file is stable).
     pub off: BTreeSet<RuleId>,
+    /// Rules pinned to the overview ruler (at most `ruler::MAX_PINNED`): the Log Space's, by rule id. A pinned rule that is switched off stays pinned.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub pinned: BTreeSet<RuleId>,
     /// "Bỏ qua": the Template and revision whose "changed" line was dismissed.
     pub dismissed: Option<(TemplateId, Rev)>,
+}
+
+/// Pinning a rule to the overview ruler when `ruler::MAX_PINNED` are pinned already.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PinFull;
+
+impl PinFull {
+    pub fn message(self) -> String {
+        format!("Only {} rules can be pinned to the ruler. Unpin one first.", crate::ruler::MAX_PINNED)
+    }
 }
 
 /// The "Template đã đổi" line of a Log Space.
@@ -436,7 +449,7 @@ impl SpaceHighlights {
 
     /// The effective list for the view (`w.fh.rules`): [`SpaceHighlights::rules`] with colors for `tone` and `on = !off.contains(id)`.
     pub fn effective(&self, store: &HighlightTemplateStore, tone: Tone) -> Vec<Rule> {
-        self.rules(store).iter().map(|r| r.to_rule(tone, !self.off.contains(&r.id))).collect()
+        self.rules(store).iter().map(|r| r.to_rule(tone, !self.off.contains(&r.id), self.pinned.contains(&r.id))).collect()
     }
 
     /// [`SpaceHighlights::effective`] for the Theme in use.
@@ -454,6 +467,26 @@ impl SpaceHighlights {
         if on { self.off.remove(&id) } else { self.off.insert(id) }
     }
 
+    /// Whether rule `id` is pinned to the overview ruler.
+    pub fn is_pinned(&self, id: RuleId) -> bool {
+        self.pinned.contains(&id)
+    }
+
+    /// Pins rule `id` to the overview ruler, or lets it go. Pinning a fourth rule
+    /// changes nothing and says so (`Err`); the `Ok` is whether anything changed.
+    pub fn set_pinned(&mut self, id: RuleId, pin: bool) -> Result<bool, PinFull> {
+        if !pin {
+            return Ok(self.pinned.remove(&id));
+        }
+        if self.pinned.contains(&id) {
+            return Ok(false);
+        }
+        if self.pinned.len() >= crate::ruler::MAX_PINNED {
+            return Err(PinFull);
+        }
+        Ok(self.pinned.insert(id))
+    }
+
     /// Flips rule `id`'s switch; the new state (true: on).
     pub fn flip(&mut self, id: RuleId) -> bool {
         let on = !self.is_on(id);
@@ -469,12 +502,12 @@ impl SpaceHighlights {
     /// Whether the list changed; unchanged leaves the state as it was.
     pub fn edit(&mut self, store: &HighlightTemplateStore, tone: Tone, f: impl FnOnce(&mut Vec<Rule>)) -> bool {
         let old = self.rules(store);
-        let mut rules: Vec<Rule> = old.iter().map(|r| r.to_rule(tone, self.is_on(r.id))).collect();
+        let mut rules: Vec<Rule> = old.iter().map(|r| r.to_rule(tone, self.is_on(r.id), self.is_pinned(r.id))).collect();
         f(&mut rules);
         let next: Vec<HlRule> = rules
             .iter()
             .map(|r| match old.iter().find(|o| o.id == r.id) {
-                Some(o) if o.to_rule(tone, r.on) == *r => o.clone(),
+                Some(o) if o.to_rule(tone, r.on, r.pinned) == *r => o.clone(),
                 _ => HlRule::from_rule(r),
             })
             .collect();
@@ -503,14 +536,16 @@ impl SpaceHighlights {
         let back = match &self.source {
             Source::Own { rules, from: Some((id, _)) } => store.get(*id).filter(|t| same_list(rules, &t.rules)).map(|t| {
                 let map: HashMap<RuleId, RuleId> = rules.iter().zip(&t.rules).map(|(o, t)| (o.id, t.id)).collect();
-                (*id, self.off.iter().filter_map(|i| map.get(i).copied()).collect::<BTreeSet<RuleId>>())
+                let ids = |set: &BTreeSet<RuleId>| set.iter().filter_map(|i| map.get(i).copied()).collect::<BTreeSet<RuleId>>();
+                (*id, ids(&self.off), ids(&self.pinned))
             }),
             _ => None,
         };
         match back {
-            Some((id, off)) => {
+            Some((id, off, pinned)) => {
                 self.source = Source::Following { template: id };
                 self.off = off;
+                self.pinned = pinned;
                 self.dismissed = None;
                 true
             }
@@ -522,11 +557,12 @@ impl SpaceHighlights {
     }
 
     fn prune_off(&mut self, store: &HighlightTemplateStore) {
-        if self.off.is_empty() {
+        if self.off.is_empty() && self.pinned.is_empty() {
             return;
         }
         let ids: HashSet<RuleId> = self.rules(store).iter().map(|r| r.id).collect();
         self.off.retain(|i| ids.contains(i));
+        self.pinned.retain(|i| ids.contains(i));
     }
 
     /// "Về lại mẫu" / "Lấy bản mẫu": drops the own list and follows the Template it came from. False when there is none (or it is gone).
@@ -535,6 +571,7 @@ impl SpaceHighlights {
         let Some(t) = store.get(id) else { return false };
         let ids: HashSet<RuleId> = t.rules.iter().map(|r| r.id).collect();
         self.off.retain(|i| ids.contains(i));
+        self.pinned.retain(|i| ids.contains(i));
         self.source = Source::Following { template: id };
         self.dismissed = None;
         true
@@ -555,6 +592,7 @@ impl SpaceHighlights {
     pub fn choose_none(&mut self) {
         self.source = Source::default();
         self.off.clear();
+        self.pinned.clear();
         self.dismissed = None;
     }
 
@@ -588,6 +626,7 @@ impl SpaceHighlights {
             Source::Following { template } if store.get(*template).is_none() => {
                 self.source = Source::Own { rules: Vec::new(), from: Some((*template, 0)) };
                 self.off.clear();
+                self.pinned.clear();
                 true
             }
             _ => false,
@@ -794,10 +833,10 @@ mod tests {
     #[test]
     fn a_rule_goes_to_the_view_in_the_color_of_the_tone_and_back() {
         let r = hr(7, "FATAL", TemplateColor::Swatch(2));
-        let light = r.to_rule(Tone::Light, true);
+        let light = r.to_rule(Tone::Light, true, false);
         assert_eq!(light.color, rule_colors_for(Tone::Light)[2]);
         assert_eq!(HlRule::from_rule(&light), r);
-        assert_eq!(HlRule::from_rule(&r.to_rule(Tone::Dark, false)), r);
+        assert_eq!(HlRule::from_rule(&r.to_rule(Tone::Dark, false, false)), r);
     }
 
     #[test]
@@ -1067,6 +1106,44 @@ mod tests {
     }
 
     #[test]
+    fn up_to_three_rules_are_pinned_to_the_ruler_and_a_switched_off_one_stays_pinned() {
+        let (s, id) = store();
+        let ids: Vec<RuleId> = s.get(id).unwrap().rules.iter().map(|r| r.id).collect();
+        let mut h = SpaceHighlights::following(id);
+        // Two rules of the Template and a third: the ids need only be told apart.
+        let pins = [ids[0], ids[1], 9_001];
+        for r in pins {
+            assert_eq!(h.set_pinned(r, true), Ok(true));
+        }
+        assert_eq!(h.set_pinned(ids[0], true), Ok(false), "pinned already: nothing to say");
+        assert_eq!(h.set_pinned(9_999, true), Err(PinFull), "a fourth is refused");
+        assert!(!h.is_pinned(9_999));
+        h.set_on(ids[1], false);
+        assert!(h.is_pinned(ids[1]), "off, still pinned");
+        assert_eq!(h.set_pinned(ids[0], false), Ok(true));
+        assert_eq!(h.set_pinned(9_999, true), Ok(true), "room again");
+        assert_eq!(h.set_pinned(ids[0], false), Ok(false));
+    }
+
+    #[test]
+    fn pins_are_kept_with_the_log_space_and_old_state_has_none() {
+        let (s, id) = store();
+        let ids: Vec<RuleId> = s.get(id).unwrap().rules.iter().map(|r| r.id).collect();
+        let mut h = SpaceHighlights::following(id);
+        h.set_pinned(ids[1], true).unwrap();
+        let back: SpaceHighlights = serde_json::from_str(&serde_json::to_string(&h).unwrap()).unwrap();
+        assert_eq!(back.pinned.iter().copied().collect::<Vec<_>>(), [ids[1]]);
+        let old: SpaceHighlights = serde_json::from_str("{}").unwrap();
+        assert!(old.pinned.is_empty());
+        // Following the Template again after an edit and back keeps the pin on the same rule.
+        h.edit_hl(&s, |v| v[0].color = TemplateColor::Swatch(5));
+        h.edit_hl(&s, |v| v[0].color = TemplateColor::Swatch(0));
+        assert_eq!(h.pinned.len(), 1);
+        h.choose_none();
+        assert!(h.pinned.is_empty(), "a list of its own from no Template has no pin to keep");
+    }
+
+    #[test]
     fn a_format_change_moves_followers_to_the_new_star_and_keeps_own_lists() {
         let (mut s, id) = store();
         let plain = FormatKey::Format("plain".into());
@@ -1090,8 +1167,8 @@ mod tests {
         let tone = Tone::Light;
         let c = rule_colors_for(tone);
         let old = vec![
-            Rule { id: 1, kind: RuleKind::Expr("a".into()), text: "a".into(), color: c[3], on: true },
-            Rule { id: 2, kind: RuleKind::Expr("b".into()), text: "b".into(), color: 0x123456, on: false },
+            Rule { id: 1, kind: RuleKind::Expr("a".into()), text: "a".into(), color: c[3], on: true, pinned: false },
+            Rule { id: 2, kind: RuleKind::Expr("b".into()), text: "b".into(), color: 0x123456, on: false, pinned: false },
         ];
         let h = SpaceHighlights::from_legacy(&old);
         assert_eq!(h.from(), None);
