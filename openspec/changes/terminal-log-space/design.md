@@ -30,28 +30,40 @@ Facts checked on official pages on 2026-12-19 are marked **[Checked]** with thei
 
 The Log Space is a **Terminal Log Space**: a Live Log Space whose source is a **Log Terminal**. The word "Terminal" alone stays the Bottom View group of a Device (CONTEXT.md); the new surface is always called "Log Terminal" in the UI and the docs. *Alternatives:* "Run Console", "Command Strip" (do not say "its output is log"), reusing "Terminal" (the user asked for two clearly separate ideas).
 
-### D2. The Log Terminal is a strip under the Main View, not a Bottom View group
+### D2. The Log Terminal is a floating panel opened from a "Terminal" button on the top bar
 
-It sits between the Main View and the Bottom View, as wide as the Main View, and cannot be moved to a Bottom View column or a window of its own. It is always there in a Terminal Log Space (⌘J hides the Bottom View, not the strip) because it is the source: hiding it would hide how to stop the program. Collapsed it is one row: prompt and input, or the state of the running command. Expanded (a chevron, or ⌃` twice) it adds up to six rows above: the pending line and the last few commands with their exits. It never shows output lines.
+Decided with the user on 2026-12-19 (grilling, Q4, Q9–Q11, Q15–Q18).
 
-Visual difference from the Bottom View Terminal: the strip carries a "→ Log" label at its left and the Log Space's accent, and its prompt is `This Mac ~/app ›` (This Computer's name), never a Device name. *Alternatives:* a Bottom View group like the Terminal (confuses the two; can be hidden or moved away from the view it feeds); a field in the top bar (no room for state and pending line).
+- **The button.** In a Terminal Log Space the top bar has a **Terminal** button where a Live Log Space has its **Sources** button. The **Sources** button appears beside it only once a Local Live File has been added (D16). Collapsed, the button is all there is of the Log Terminal: the word "Terminal", no command, no state.
+- **The panel.** Pressing the button (or ⌃`) drops a panel down from under it, floating over the top of the Main View. It **covers the rows under it**; to read them the user collapses it again. Because it hangs from the top, the newest rows at the bottom of a following view stay visible. It is not a Bottom View group, cannot be dragged, resized by hand, moved to a column or opened in a window of its own; ⌘J does not touch it.
+- **Two sizes.** *Normal*: about 560 px wide and four rows high. *Maximized*: as wide as the Main View and half its height, only to make typing easier; it shows nothing more than the normal size. A button on the panel (or ⌃⇧`) switches between them; the size is remembered app-wide.
+- **What it shows.** The prompt `This Mac ~/app ›` and the line being typed (with ↑↓ history, Tab completion and pinned chips, shared with the Device Terminal's input, D3), the state of the running command ("npm run dev · running · 1,234 lines"), its pending line (`Password:`, `(y/n)`), and Stop. It never shows output lines.
+- **It stays open** until the button or ⌃` collapses it. A click in the Main View or Esc only moves the focus (D4). Making a Terminal Log Space opens it with the focus in its input.
+- **Blinking.** While collapsed, the button blinks when the program waits for input: a pending line is there and no output came for 1 s. It stops when the panel is opened or the program prints again. With Reduce Motion on, the button turns amber and stays still instead. It shows nothing for "running" or "idle".
 
-A Terminal Log Space has no Bottom View Terminal: it follows no Device (unchanged rule of the `terminal` spec).
+**An exception to "nothing floats over the window"** (CONTEXT.md, Bottom View; Inspector "never floating"), chosen on purpose: the Log Terminal is used in short bursts (type, ⌃C, `r`) and should not take room from the log in between. Recorded in ADR-0039.
+
+The Device Terminal is unchanged: a Bottom View group (ADR-0034), with its prompt naming the Device. The two differ in place and shape; they share only the input (D3). A Terminal Log Space has no Bottom View Terminal: it follows no Device (unchanged rule of the `terminal` spec).
+
+*Alternatives:* a fixed strip between the Main View and the Bottom View (the first draft of this change; takes room from the log all the time); a Bottom View group (confuses the two terminals); anchored at the bottom of the Main View (covers the newest rows); draggable or a window of its own (the panel is the source of this Log Space and belongs beside it).
 
 ### D3. Two input modes, decided by shell integration
 
-- **Idle (the shell is at its prompt):** the strip is a line editor of the app's own: typing, ←→, ⌥←/→, Home/End, ↑↓ history, Enter sends the line plus a newline to the shell. The shell's own prompt and its echo of the line are not drawn (D5); the app draws its prompt from the folder the shell reports (OSC 7). *Why:* drawing the shell's line editor (zle, readline, PSReadLine redraws) needs a terminal emulator, which is a non-goal.
+- **Idle (the shell is at its prompt):** the panel's input is a line editor of the app's own, the same component as the Device Terminal's input (reused, decided 2026-12-19): typing, ←→, ⌥←/→, Home/End, ↑↓ history, Tab completion of commands, aliases and files asked of the shell itself as the Device Terminal does, pinned chips; Enter sends the line plus a newline to the shell. The shell's own prompt and its echo of the line are not drawn (D5); the app draws its prompt from the folder the shell reports (OSC 7). *Why:* drawing the shell's line editor (zle, readline, PSReadLine redraws) needs a terminal emulator, which is a non-goal.
 - **Running (between OSC 133 C and D):** raw mode. Every key is written to the pty as the terminal would send it: letters, digits, Enter as `\r`, Backspace as `0x7f`, arrows as `ESC [ A`…, ⌃C as `0x03`, ⌃D as `0x04`, ⌃Z refused with a note (no job control). Nothing typed in raw mode is stored anywhere, so a password typed at `Password:` is never kept or shown (the program does not echo it either).
 
 Keys the app keeps in both modes: Esc (back to the Main View), ⌘-shortcuts, ⌃` (focus toggle). A program that needs Esc is full-screen in practice (out of scope).
 
 ### D4. Focus and keys
 
-⌃` in a Terminal Log Space puts the focus in the Log Terminal (it opens the Bottom View Terminal elsewhere; a Terminal Log Space has none, so there is no clash). Esc or a click in the Main View gives it back. One-letter Keymap shortcuts (`u`, `w`, `r`, `M`, `H`, `B`) already work only while no text field has the cursor (Keymap rule); the focused Log Terminal counts as a text field, so `r` goes to the program, and in the Main View `r` keeps jumping to the next Break. (Note: the brief said `r` is Previous Warning; CONTEXT.md says `r` is Break, `w` Warning. Either way the rule above holds.) While a command runs and the focus is elsewhere, the state row says "⌃` to type into npm run dev".
+- ⌃` in a Terminal Log Space: collapsed → opens the panel and puts the focus in its input; open without the focus → puts the focus there; open with the focus → collapses it. (Elsewhere ⌃` opens the Device Terminal; a Terminal Log Space has none, so there is no clash.)
+- Esc: gives the focus back to the Main View; the panel stays open. A click in the Main View does the same.
+- ⌃⇧` or the panel's button: normal ↔ maximized.
+- One-letter Keymap shortcuts (`u`, `w`, `r`, `M`, `H`, `B`) work only while no text field has the cursor (Keymap rule); the focused panel counts as a text field, so `r` goes to the program, and in the Main View `r` keeps jumping to the next Break. (The brief said `r` is Previous Warning; CONTEXT.md says `r` is Break, `w` Warning. The rule holds either way.)
 
 ### D5. One shell per Terminal Log Space, in a pty, with shell integration
 
-The shell is the user's login shell (`$SHELL`, else the user database) on macOS and Linux, PowerShell 7 (`pwsh`) or else Windows PowerShell 5.1 on Windows, started in a pty (`portable-pty`; ConPTY on Windows) of 120×40 that follows the strip's width. It starts in the folder chosen when the Terminal Log Space was made (default: the user's home), as an interactive login shell, so `PATH`, nvm, pyenv, direnv and aliases are the user's own (the VS Code / Zed way the research describes).
+The shell is the user's login shell (`$SHELL`, else the user database) on macOS and Linux, PowerShell 7 (`pwsh`) or else Windows PowerShell 5.1 on Windows, started in a pty (`portable-pty`; ConPTY on Windows) of 120×40 that follows the panel's width (the maximized width while maximized). It starts in the user's home folder, with no question asked when the Terminal Log Space is made (decided 2026-12-19); the user `cd`s from there. It runs as an interactive login shell, so `PATH`, nvm, pyenv, direnv and aliases are the user's own (the VS Code / Zed way the research describes).
 
 **Shell integration** marks the regions of the stream with OSC 133 **[Checked: Windows Terminal, "Shell integration"]**: `A` prompt start, `B` command line start (end of prompt), `C` output start (end of command line), `D;<exit>` command end with its exit code. The app also asks for OSC 7 (current folder). The app adds the marks itself, without editing the user's files **[Inference, modelled on VS Code's "injecting arguments and/or environment variables" — Checked: VS Code, "Automatic script injection"; the exact mechanisms below are not stated on that page]**:
 - zsh: `ZDOTDIR` set to an app folder whose `.zshenv`/`.zshrc` source the user's own and then add `precmd`/`preexec` hooks emitting A/B/C/D (the hooks of the Windows Terminal zsh snippet).
@@ -59,15 +71,15 @@ The shell is the user's login shell (`$SHELL`, else the user database) on macOS 
 - PowerShell: `-NoExit -Command ". '<app script>'"`, a `prompt` function that emits D (exit from `$?`/`$LASTEXITCODE`), A and B, as in the Windows Terminal PowerShell snippet **[Checked]**; C from a PSReadLine `Enter` key handler **[Inference; the Windows Terminal page does not mention PSReadLine]**. The script also sets UTF-8 output (`[Console]::OutputEncoding`).
 - fish ≥ 4.0 marks the prompt and output itself **[Checked: fish release notes 4.0.0, read as a summary]**; nothing is added but OSC 7 if missing.
 
-**A shell without integration** (no marks seen within 2 s of the first prompt: nushell, csh, bash 3.2, an rc file that breaks the hooks) falls back to the rule the Terminal already has for non-POSIX shells: each line runs on its own as `<shell> -c '<line>'` in its own pty, in the folder of the last `cd` the app saw, and the strip says once "Your shell gives no command marks: each line runs on its own; `cd` is kept, `export` and aliases are not." Output, exit code and Runs then come from the process itself. *Alternative rejected:* logging everything between two Enters, which puts prompts in the log.
+**A shell without integration** (no marks seen within 2 s of the first prompt: nushell, csh, bash 3.2, an rc file that breaks the hooks) falls back to the rule the Terminal already has for non-POSIX shells: each line runs on its own as `<shell> -c '<line>'` in its own pty, in the folder of the last `cd` the app saw, and the panel says once "Your shell gives no command marks: each line runs on its own; `cd` is kept, `export` and aliases are not." Output, exit code and Runs then come from the process itself. *Alternative rejected:* logging everything between two Enters, which puts prompts in the log.
 
 ### D6. From pty bytes to log lines
 
 A filter between the pty and the source, in `log_core`:
-- Bytes outside C…D (prompt, typed line, rc output) are dropped, except that a line printed by the rc file at start is shown once in the strip.
+- Bytes outside C…D (prompt, typed line, rc output) are dropped, except that a line printed by the rc file at start is shown once in the panel.
 - Inside C…D: CSI, OSC (other than 133/7), DCS and single ESC sequences are removed; SGR colours are dropped (the Syntax Highlight of the app colours lines). `\r\n` and `\n` end a line. A bare `\r` (progress bars, spinners) restarts the current line, so only its last form is kept. Backspace removes a character. Tabs stay. Invalid UTF-8 is replaced, as for files.
-- A line becomes a log line when its newline arrives. The **pending line** (bytes after the last newline) is shown in the strip, not in the log; it is flushed into the log at D, or when the next newline comes. So `Password:` shows in the strip and becomes a log line only if the program ends the line.
-- **Alternate screen:** `CSI ? 1049 h`, `? 1047 h` or `? 47 h` **[Checked: xterm ctlseqs, read as a summary]** stops logging; the strip says "Full-screen program: use your own terminal · ⌃C or q to leave" and keys still pass; the matching `l` resumes. Nothing drawn in the alternate screen is logged.
+- A line becomes a log line when its newline arrives. The **pending line** (bytes after the last newline) is shown in the panel, not in the log; it is flushed into the log at D, or when the next newline comes. So `Password:` shows in the panel and becomes a log line only if the program ends the line.
+- **Alternate screen:** `CSI ? 1049 h`, `? 1047 h` or `? 47 h` **[Checked: xterm ctlseqs, read as a summary]** stops logging; the panel says "Full-screen program: use your own terminal · ⌃C or q to leave" and keys still pass; the matching `l` resumes. Nothing drawn in the alternate screen is logged.
 - A line longer than the Line Size Limit is cut as file lines are.
 
 ### D7. Runs, Generations, Breaks, time
@@ -81,7 +93,7 @@ A filter between the pty and the source, in `log_core`:
 ### D8. Stop, Clear, Undo
 
 - ⌃C in raw mode sends `0x03`; on Unix the pty's line discipline turns it into SIGINT for the foreground process group **[Inference: standard termios ISIG behaviour; to confirm in the spike]**; on Windows ConPTY turns `0x03` into a Ctrl+C event **[Not stated on the Microsoft page read; spike]**.
-- A **Stop** button on the state row does the same. If the command is still running 2 s later, Stop kills the foreground process group (Unix) or the shell's Job Object (Windows) and starts the shell again in the same folder, saying so in the strip; this is the Terminal's existing rule.
+- A **Stop** button on the panel does the same. If the command is still running 2 s later, Stop kills the foreground process group (Unix) or the shell's Job Object (Windows) and starts the shell again in the same folder, saying so in the panel; this is the Terminal's existing rule.
 - Nothing about stopping removes lines. **Clear** (the Log Space's Clear, from its menu and the Command Palette) removes all lines and Breaks of the Terminal Log Space, with ⌘Z bringing them back; the shell and a running command are not touched.
 
 ### D9. Where the lines live
@@ -90,14 +102,14 @@ Lines are written to a cache file in the app's data folder, as a Remote Command'
 
 ### D10. History and saved commands
 
-Typed command lines (idle mode only) are kept per Terminal Log Space, 100 newest, for this run of the app only and never written to a file, as the Terminal's lines are; ↑↓ recall them. A line can be **pinned** (pins are kept with the Log Space across restarts, since the user saved them on purpose) as a chip on the strip; a click types it and presses Enter. These are not Terminal Commands: Terminal Commands run on Devices and may come from a Project's shared file, which must never run on this computer. *Alternative:* Terminal Commands with a "This Computer" target; rejected for that reason (no trust model needed in this change).
+Typed command lines (idle mode only) are kept per Terminal Log Space, 100 newest, for this run of the app only and never written to a file, as the Terminal's lines are; ↑↓ recall them. A line can be **pinned** (pins are kept with the Log Space across restarts, since the user saved them on purpose) as a chip on the panel; a click types it and presses Enter. These are not Terminal Commands: Terminal Commands run on Devices and may come from a Project's shared file, which must never run on this computer. *Alternative:* Terminal Commands with a "This Computer" target; rejected for that reason (no trust model needed in this change).
 
 ### D11. Lifecycle
 
-- **Nothing starts by itself.** Making a Terminal Log Space starts its shell (the user asked for it). Reopening the app or the Log Space does not: the strip says "Shell stopped · Enter to start" and the first Enter starts the shell and runs the line typed. ADR-0027's rule, kept.
+- **Nothing starts by itself.** Making a Terminal Log Space starts its shell (the user asked for it). Reopening the app or the Log Space does not: the panel says "Shell stopped · Enter to start" and the first Enter starts the shell and runs the line typed. ADR-0027's rule, kept.
 - **While a command runs** the Terminal Log Space reads while any of its tabs is open and is never Warm or Dormant, as a Remote Command (ADR-0026's exception), showing the Watch sign with a tooltip.
 - **Idle shell:** the tab follows rule 44; going Dormant ends the shell, keeping its folder for the next start.
-- **Closing the last tab** of a Terminal Log Space and **quitting** the app stop the shell and any running command at once, without asking (decided by the user, 2026-12-19). Stopping uses the process group (Unix) or a Job Object with kill-on-close (Windows). After a crash on macOS children can be left running **[Checked in the research: no kill-on-parent-death on macOS]**; on the next start the strip says which command was running and its process id, if it still runs.
+- **Closing the last tab** of a Terminal Log Space and **quitting** the app stop the shell and any running command at once, without asking (decided by the user, 2026-12-19). Stopping uses the process group (Unix) or a Job Object with kill-on-close (Windows). After a crash on macOS children can be left running **[Checked in the research: no kill-on-parent-death on macOS]**; on the next start the panel says which command was running and its process id, if it still runs.
 
 ### D12. Agents and the MCP server
 
@@ -105,7 +117,7 @@ An agent with read permission reads a Terminal Log Space's lines like any Log Sp
 
 ### D13. "Save as SSH Device" hint
 
-When a command line starts with `ssh` and names a host that no saved Device has, the state row offers "Save `prod-2` as an SSH Device" once per host and Log Space; it opens Add Device with the host, user and port from the line (and from `~/.ssh/config` through the existing import) and saves only on the user's OK. It says why in its tooltip: an SSH Device reads files with history, reconnects and has its own Terminal. Interactive `ssh` sessions in the Log Terminal are logged as plain text, remote prompts included (the remote shell has no marks); `ssh host 'tail -F …'` logs cleanly.
+When a command line starts with `ssh` and names a host that no saved Device has, the panel offers "Save `prod-2` as an SSH Device" as a small chip once per host and Log Space; it opens Add Device with the host, user and port from the line (and from `~/.ssh/config` through the existing import) and saves only on the user's OK. It says why in its tooltip: an SSH Device reads files with history, reconnects and has its own Terminal. Interactive `ssh` sessions in the Log Terminal are logged as plain text, remote prompts included (the remote shell has no marks); `ssh host 'tail -F …'` logs cleanly.
 
 ### D14. "Follow output of a program…" and `tee`
 
@@ -113,7 +125,11 @@ Kept, unchanged, beside "Terminal…" in the Open picker. It serves programs tha
 
 ### D15. Windows and the Cloud PC
 
-ConPTY needs Windows 10 1809 or later **[From the research note, not stated on the Microsoft page read]**. The injected PowerShell script sets UTF-8 output; native programs writing another code page show as replaced characters, with a strip note the first time. Nothing is drawn with the GPU: the strip is text rows like the Terminal's console, so the Cloud PC (WARP) is not a concern beyond the usual.
+ConPTY needs Windows 10 1809 or later **[From the research note, not stated on the Microsoft page read]**. The injected PowerShell script sets UTF-8 output; native programs writing another code page show as replaced characters, with a panel note the first time. Nothing is drawn with the GPU: the panel is text rows like the Terminal's console, so the Cloud PC (WARP) is not a concern beyond the usual.
+
+### D18. The name of a Terminal Log Space
+
+Its name on the sidebar and its tab is the command it runs ("npm run dev"), changed when another command starts; while the shell is idle it keeps the last command's name, and a new one with no command yet is "Terminal". The user can rename it; a name set by hand is never changed by the app again (decided 2026-12-19).
 
 ### D17. Libraries
 
@@ -127,13 +143,15 @@ What is new: **`portable-pty`** (from WezTerm) for the pty on Unix and, to confi
 ## Risks / Trade-offs
 
 - [Shell integration breaks on unusual rc files (prompt frameworks that overwrite `PROMPT_COMMAND`, Powerlevel10k instant prompt)] → fall back to D5's "each line on its own" with the note; spike tests oh-my-zsh, Powerlevel10k, Starship.
-- [Environment differs from the user's terminal: a different folder means no direnv] → start in the chosen folder through a login interactive shell; "works in my terminal, not here" is still possible and is shown by the rc output line in the strip.
+- [Environment differs from the user's terminal: a different folder means no direnv] → start in the home folder through a login interactive shell; "works in my terminal, not here" is still possible and is shown by the rc output line in the panel.
 - [A chatty command floods the cache] → Live Window cap, oldest Runs dropped whole, as Remote Commands.
 - [Secrets in output end up in a file on disk] → the cache lives in the app's data folder only while the app runs; quitting, Clear and removing the Log Space delete it; command history is never written; raw-mode keys are never stored.
 - [A dev server is stopped by closing a tab or quitting without a question] → accepted by the user; the program can be run outside the app with "Follow output of a program…" when it must outlive it.
 - [macOS crash leaves children running] → shown at next start; documented.
 - [`portable-pty` Windows backend not named on its docs page] → spike task 1.3 confirms ConPTY or picks another crate.
 - [Users try full-screen programs] → refused with a clear note; their own terminal remains one ⌘Tab away.
+- [The floating panel covers log rows] → accepted by the user; it hangs from the top so the newest rows stay visible, and it collapses with one key.
+- [A blinking button is noise] → it blinks only while the program waits for input with the panel collapsed; Reduce Motion gives a still amber button.
 - [Agent exception weakens ADR-0025's simple rule] → accepted on purpose; recorded in the ADR.
 
 ## Migration Plan

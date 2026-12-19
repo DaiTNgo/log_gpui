@@ -7,7 +7,7 @@
 - [ ] 1.5 ⌃C as `0x03`: SIGINT to the foreground group on macOS/Linux; Ctrl+C event through ConPTY on Windows; exit code seen at D (130 on Unix)
 - [ ] 1.6 Raw keys: `flutter run` takes `r`/`R` written to the pty without Enter; `npm`/`vite` `q`/`h` keys
 - [ ] 1.7 Alternate screen detection with `htop`, `less`, `vim`; fish ≥ 4.0 native marks (check they are on by default)
-- [ ] 1.8 Run on the Cloud PC (Windows 11, no GPU): strip drawing and ConPTY
+- [ ] 1.8 Run on the Cloud PC (Windows 11, no GPU): panel drawing and ConPTY
 
 ## 2. Domain docs
 
@@ -24,12 +24,16 @@
 - [ ] 3.5 Cache file per Terminal Log Space, Live Window cap dropping whole Runs, deleted on quit, at start (crash leftovers), by Clear and by removal; Clear with Undo
 - [ ] 3.6 Per-Log-Space command history (100, this run of the app only, never written) and pinned lines (kept across restarts)
 
-## 4. App: Log Terminal strip (`crates/log_nsh`)
+## 4. App: Terminal button and Log Terminal panel (`crates/log_nsh`)
 
-- [ ] 4.1 "Terminal…" in the this-computer section of the Open picker (folder choice); extra line in "Follow output of a program…"
-- [ ] 4.2 Strip under the Main View: "→ Log" label, prompt from OSC 7, idle line editor with ↑↓ and history list, state row, pending line, expand to six rows, pinned chips
+- [ ] 4.1 "Terminal…" in the this-computer section of the Open picker: no question, home folder, panel open with the focus; extra line in "Follow output of a program…"
+- [ ] 4.2 "Terminal" button in place of Sources (Sources only once a file is added); floating panel dropping from it over the Main View, normal and maximized sizes (⌃⇧`), size remembered app-wide, stays open on clicks in the Main View
+- [ ] 4.2a Extract the Device Terminal's input (prompt, line editor, ↑↓ history, Tab completion, pinned chips) into one component used by both terminals
+- [ ] 4.2b Panel content: prompt from OSC 7, state, pending line, Stop, chips; no output lines
+- [ ] 4.2c Blinking button while collapsed and the program waits for input (pending line, 1 s quiet); amber and still with Reduce Motion
+- [ ] 4.2d Name after the running command, "Terminal" before the first, kept when idle, never changed after a rename
 - [ ] 4.3 Raw key mode while a command runs; Esc, ⌘-shortcuts and ⌃` kept by the app; ⌃Z refused with a note; nothing typed in raw mode stored
-- [ ] 4.4 Focus: ⌃` toggles in a Terminal Log Space; focused strip counts as a text field for one-letter shortcuts; "⌃` to type into …" hint
+- [ ] 4.4 Focus: ⌃` opens / focuses / collapses; Esc gives the focus back and leaves the panel open; the focused input counts as a text field for one-letter shortcuts
 - [ ] 4.5 Full-screen note; "no command marks" note; "Save <host> as an SSH Device" hint opening Add Device prefilled
 - [ ] 4.6 Stop button; "Shell stopped · Enter to start" after reopen
 - [ ] 4.7 "Add source…" on a Terminal Log Space offers this computer's files with Follow on; one Log Terminal per Log Space

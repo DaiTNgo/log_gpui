@@ -10,9 +10,9 @@ The daily loop it leaves is slow: listen to service A, stop, listen to service B
 
 ## Decision
 
-**A Terminal Log Space has a Log Terminal, and only there does the app run commands on this computer.** "Terminal…" in the Open picker makes a Live Log Space with one shell of the user's, in a pty, in a folder they choose. What the user types there runs; the output of each command is the log of the Log Space.
+**A Terminal Log Space has a Log Terminal, and only there does the app run commands on this computer.** "Terminal…" in the Open picker makes, with no question, a Live Log Space with one shell of the user's, in a pty, in their home folder. What the user types there runs; the output of each command is the log of the Log Space.
 
-**The Log Terminal shows no log.** It is a strip under the Main View for typing, history, the state of the running command and the last line printed without a newline. While a command runs, keys go straight to it (⌃C, `r`, `q`, `y`); Esc gives the focus back.
+**The Log Terminal shows no log, and it floats.** A "Terminal" button on the top bar (where Sources is) opens a panel that drops over the top of the Main View: the prompt and the line being typed, history, Tab completion, the state of the running command, the last line printed without a newline, and Stop. It has a normal and a maximized size and stays open until the button or ⌃` collapses it; collapsed, only the button is left, blinking while the program waits for input. While a command runs, keys go straight to it (⌃C, `r`, `q`, `y`); Esc gives the focus back. This is a deliberate exception to "nothing floats over the window" (Bottom View, Inspector): the Log Terminal is used in short bursts and should not take room from the log in between. Its input is the same component as the Device Terminal's.
 
 **Only the output is log.** OSC 133 shell-integration marks, added by the app at the shell's start without editing the user's files, separate prompt and typed line from output. ANSI codes are removed, `\r` rewrites keep the last form, and full-screen programs are not logged. A shell that gives no marks runs each line on its own.
 
@@ -25,7 +25,7 @@ The daily loop it leaves is slow: listen to service A, stop, listen to service B
 ## Reasons
 
 - **One entry reaches every local path** without an integration per tool, which no Device can.
-- **The switch A → ⌃C → B is the daily loop**; in one strip it takes a second.
+- **The switch A → ⌃C → B is the daily loop**; in one panel it takes a second.
 - **ADR-0032's reasons are answered, not ignored:** per-OS code is one pty crate plus three integration scripts; `flutter run` gets its keys through the pty; the agent hole stays closed by excluding the Log Terminal from the MCP server; a program that must outlive the app still has "Follow output of a program…".
 
 ## Considered Options
@@ -46,4 +46,4 @@ The daily loop it leaves is slow: listen to service A, stop, listen to service B
 - A Terminal Log Space may also follow Local Live Files; it has exactly one Log Terminal.
 - macOS gives no kill-on-parent-death: after a crash a program can be left running; the app reports it at the next start.
 - stdout and stderr arrive merged through the pty: no Stream column.
-- An interactive `ssh` session in the Log Terminal is logged as text, remote prompts included; the strip offers to save the host as an SSH Device.
+- An interactive `ssh` session in the Log Terminal is logged as text, remote prompts included; the panel offers to save the host as an SSH Device.
