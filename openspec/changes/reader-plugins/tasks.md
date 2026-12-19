@@ -26,9 +26,9 @@
 
 ## 4. Log Format chỉ định bộ đọc
 
-- [ ] 4.1 `LogFormat.telemetry` thành `reader: Option<ReaderRef>` (`Otlp | Plugin { name, settings }`), `#[serde(default)]` (làm theo bước: `TelemetrySpec` thêm `Plugin(PluginRef { name, settings })` cạnh `Otlp`, vẫn dưới khoá `telemetry`; đổi tên thành `reader` và bỏ `Columns` đi cùng nhóm 12)
-- [ ] 4.2 Đọc `log_formats.json` cũ: `{"kind":"otlp"}` → `Otlp`; `{"kind":"columns"}` → bỏ, đánh dấu "từng có mapping"; lưu lại không còn `telemetry`
-- [ ] 4.3 Test: file cấu hình cũ có mapping đọc được, mất mapping sau khi lưu, cờ báo một lần; OTLP giữ nguyên
+- [x] 4.1 `LogFormat.telemetry` thành `reader: Option<ReaderRef>` (`Otlp | Plugin { name, settings }`), `#[serde(default)]` (`ReaderRef::Plugin(PluginRef)` trong `log_core::log_format`, re-export ở `log_core::telemetry`)
+- [x] 4.2 Đọc `log_formats.json` cũ: `{"kind":"otlp"}` → `Otlp`; `{"kind":"columns"}` → bỏ, đánh dấu "từng có mapping"; lưu lại không còn `telemetry` (cờ `mapping_gone` được ghi cho tới khi Save từ trình soạn, để lần lưu vì Log Format khác không làm mất dòng báo)
+- [ ] 4.3 Test: file cấu hình cũ có mapping đọc được, mất mapping sau khi lưu, cờ báo một lần; OTLP giữ nguyên (đã viết `crates/log_core/tests/log_format_reader.rs`, chưa chạy)
 
 ## 5. Assembler: bản ghi nhẹ và span nhiều dòng
 
@@ -72,9 +72,9 @@
 
 ## 10. UI: trình soạn Log Format
 
-- [ ] 10.1 Phần Telemetry: tiêu đề theo bộ đọc, ô "Read with" (None, OTLP, plugin đã cài, Install Plugin…), settings dựng theo `[config]`
-- [ ] 10.2 Preview đọc bằng bộ đọc và settings đang soạn; Chunk của một bản ghi chung nhãn; plugin lỗi ghi trên Preview, không treo trình soạn
-- [ ] 10.3 Dòng báo "Telemetry Mapping không còn" một lần cho Log Format từng có mapping
+- [x] 10.1 Phần Telemetry: tiêu đề theo bộ đọc, ô "Read with" (None, OTLP, plugin đã cài, Install Plugin…), settings dựng theo `[config]` (Install Plugin… mở trang Settings có id `plugins`, Log Formats khi chưa có trang đó)
+- [x] 10.2 Preview đọc bằng bộ đọc và settings đang soạn; Chunk của một bản ghi chung nhãn; plugin lỗi ghi trên Preview, không treo trình soạn (plugin đọc ở thread nền, kết quả giữ theo plugin + settings + dòng)
+- [x] 10.3 Dòng báo "Telemetry Mapping không còn" một lần cho Log Format từng có mapping (test cửa sổ `crates/log_nsh/tests/log_format_reader_ui.rs` đã viết, chưa chạy)
 
 ## 11. UI: nhóm OpenTelemetry
 
@@ -86,9 +86,9 @@
 
 ## 12. Bỏ Telemetry Mapping
 
-- [ ] 12.1 Gỡ `log_core::telemetry::mapping` và phần `convert` chỉ mapping dùng
-- [ ] 12.2 Gỡ trình soạn mapping trong `log_format_ui.rs`
-- [ ] 12.3 Gỡ `crates/log_core/tests/telemetry_mapping.rs`, `crates/log_nsh/tests/log_format_telemetry.rs`; sửa các test còn nhắc mapping
+- [x] 12.1 Gỡ `log_core::telemetry::mapping` và phần `convert` chỉ mapping dùng (cùng `Way::Columns`, `read_columns`, `map_group`, `flush` trong `otel.rs`; `otel::mapping_format` còn là tên cũ của `reader_format`)
+- [x] 12.2 Gỡ trình soạn mapping trong `log_format_ui.rs`
+- [x] 12.3 Gỡ `crates/log_core/tests/telemetry_mapping.rs`, `crates/log_nsh/tests/log_format_telemetry.rs`; sửa các test còn nhắc mapping (`otel_model.rs`: Log Format chỉ định OTLP thay cho mapping; `telemetry_convert.rs` bớt phần bộ chuyển đổi đã gỡ; chưa chạy)
 
 ## 13. Agent và tài liệu
 

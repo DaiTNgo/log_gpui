@@ -134,6 +134,7 @@ pub fn logcat_with_uptime(template: &str) -> String {
 const SIZE_LIMIT: usize = 2 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "LogFormatOnDisk")]
 pub struct LogFormat {
     pub id: String,
     pub name: String,
@@ -141,9 +142,73 @@ pub struct LogFormat {
     /// File name globs (`access*.log`) the format applies to on its own.
     #[serde(default)]
     pub globs: Vec<String>,
-    /// How its lines are read as telemetry (spans, log records), if at all.
+    /// What reads its lines as telemetry (spans, log records), if anything
+    /// (ADR-0037): the OTLP reader built in, or a Reader Plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub telemetry: Option<crate::telemetry::TelemetrySpec>,
+    pub reader: Option<ReaderRef>,
+    /// It had a Telemetry Mapping in the `log_formats.json` of an older
+    /// version. The mapping is dropped on read; this stays (and is written)
+    /// until the format is saved from the Log Format editor, which says once
+    /// that Telemetry Mapping is gone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mapping_gone: bool,
+}
+
+/// What reads a Log Format's lines as telemetry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReaderRef {
+    /// The OTLP JSON Lines reader built in.
+    Otlp,
+    /// A Reader Plugin the user installed.
+    Plugin(PluginRef),
+}
+
+/// The Reader Plugin a Log Format names, and the values it gives the plugin's
+/// settings (`[config]` of its manifest; a key not set takes the default).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PluginRef {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub settings: serde_json::Map<String, serde_json::Value>,
+}
+
+// JSON values of settings are never NaN, so equality is total.
+impl Eq for PluginRef {}
+
+/// A Log Format as `log_formats.json` holds it, from this version or an older
+/// one: `telemetry` is the field before ADR-0037 (`{"kind":"otlp"}`, a Reader
+/// Plugin, or a Telemetry Mapping `{"kind":"columns",…}`). A reader that does
+/// not read (a kind of a newer version) is left out rather than failing the
+/// whole library.
+#[derive(Deserialize)]
+struct LogFormatOnDisk {
+    id: String,
+    name: String,
+    template: String,
+    #[serde(default)]
+    globs: Vec<String>,
+    #[serde(default)]
+    reader: Option<serde_json::Value>,
+    #[serde(default)]
+    telemetry: Option<serde_json::Value>,
+    #[serde(default)]
+    mapping_gone: bool,
+}
+
+impl From<LogFormatOnDisk> for LogFormat {
+    fn from(d: LogFormatOnDisk) -> Self {
+        let mut reader = d.reader.and_then(|v| serde_json::from_value::<ReaderRef>(v).ok());
+        let mut mapping_gone = d.mapping_gone;
+        if let Some(t) = d.telemetry {
+            match t.get("kind").and_then(serde_json::Value::as_str) {
+                Some("columns") => mapping_gone = true,
+                _ if reader.is_none() => reader = serde_json::from_value::<ReaderRef>(t).ok(),
+                _ => {}
+            }
+        }
+        LogFormat { id: d.id, name: d.name, template: d.template, globs: d.globs, reader, mapping_gone }
+    }
 }
 
 /// Why a template cannot be used, and which part of it is wrong.
@@ -532,7 +597,7 @@ impl LogFormatStore {
     /// Add a format; returns its id.
     pub fn add(&mut self, name: &str, template: &str, globs: Vec<String>) -> String {
         let id = self.fresh_id();
-        self.formats.push(LogFormat { id: id.clone(), name: name.trim().to_string(), template: template.to_string(), globs, telemetry: None });
+        self.formats.push(LogFormat { id: id.clone(), name: name.trim().to_string(), template: template.to_string(), globs, reader: None, mapping_gone: false });
         id
     }
 
@@ -611,7 +676,7 @@ mod alone_format_tests {
     use super::*;
 
     fn lib() -> Vec<LogFormat> {
-        let f = |id: &str| LogFormat { id: id.into(), name: id.into(), template: "%{TIMESTAMP:timestamp} %{GREEDY:message}".into(), globs: vec![format!("{id}*.log")], telemetry: None };
+        let f = |id: &str| LogFormat { id: id.into(), name: id.into(), template: "%{TIMESTAMP:timestamp} %{GREEDY:message}".into(), globs: vec![format!("{id}*.log")], reader: None, mapping_gone: false };
         vec![f("api"), f("worker")]
     }
 

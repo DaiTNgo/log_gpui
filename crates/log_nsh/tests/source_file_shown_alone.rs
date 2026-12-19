@@ -23,7 +23,7 @@ const WORKER: &str = "\
 ";
 
 fn lib() -> Vec<LogFormat> {
-    let f = |id: &str, name: &str, template: &str, globs: &[&str]| LogFormat { id: id.into(), name: name.into(), template: template.into(), globs: globs.iter().map(|g| g.to_string()).collect(), telemetry: None };
+    let f = |id: &str, name: &str, template: &str, globs: &[&str]| LogFormat { id: id.into(), name: name.into(), template: template.into(), globs: globs.iter().map(|g| g.to_string()).collect(), reader: None, mapping_gone: false };
     vec![
         f("fmt-api", "api", "%{TIMESTAMP:timestamp} %{LEVEL:level} %{INT:pid} %{NOTSPACE:module} %{GREEDY:message}", &["api*.log"]),
         f("fmt-worker", "worker", "%{TIMESTAMP:timestamp} [%{DATA:thread}] %{LEVEL:level} %{WORD:verb} %{GREEDY:message}", &["worker*.log"]),

@@ -242,8 +242,7 @@ pub const UNKNOWN_SERVICE: &str = "unknown";
 
 // ----- what a reader gives the Assembler ----------------------------------------------
 //
-// Every reader (the OTLP reader, a Reader Plugin, the Telemetry Mapping until
-// it goes) hands the Assembler the same thing: a `ReadOut` per batch of lines,
+// Every reader (the OTLP reader, a Reader Plugin) hands the Assembler the same thing: a `ReadOut` per batch of lines,
 // made of light records (what the Telemetry Model keeps, fixed-size ids, names
 // as numbers into the batch's string table) and diagnostics. The full records
 // (`Record`, with attributes, events, body) come only when a record's lines
@@ -346,7 +345,7 @@ impl ReadDiag {
 }
 
 /// What a reader gives for one batch of lines of one file: the shape every
-/// reader shares (it took the place of the mapping's `MapOut`).
+/// reader shares.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReadOut {
     pub spans: Vec<LightSpan>,
@@ -375,7 +374,7 @@ impl ReadOut {
     /// optional ones their default (an all-zero parent, trace or span id of a
     /// log is none; no line count is one line). A span needs its trace id,
     /// span id, a name (a Span Start or Span End may leave it to the other
-    /// part, as a Telemetry Mapping's could) and a time: start or end for a whole span, start for a Span Start, end for a
+    /// part) and a time: start or end for a whole span, start for a Span Start, end for a
     /// Span End. A log record needs its time; its body is the reader's to
     /// check, as only reading it again gives it.
     pub fn check(&mut self) {
@@ -428,7 +427,7 @@ impl ReadOut {
 }
 
 /// Builds a [`ReadOut`] from full records, for the readers that read a
-/// record whole (OTLP, the Telemetry Mapping): only the light part is kept,
+/// record whole (OTLP): only the light part is kept,
 /// each name and service once in the string table.
 #[derive(Debug, Default)]
 pub struct ReadOutBuilder {

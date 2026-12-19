@@ -10,7 +10,7 @@ use log_core::browser_console;
 use log_core::index::indexing::IndexOptions;
 use log_core::log_format::{FormatChoice, FormatChoices, LogFormat, LogFormatStore, compile_template, resolve};
 use log_core::space_view::ParsedFile;
-use log_core::telemetry::TelemetrySpec;
+use log_core::telemetry::ReaderRef;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -53,9 +53,9 @@ pub const BUILT_IN: [(&str, &str, &str, &str); 14] = [
 /// The id of the built-in "OTLP JSON Lines" format.
 pub const OTLP_FORMAT_ID: &str = "builtin-otlp-json";
 
-/// The telemetry of a built-in format as it ships (only OTLP JSON Lines has one).
-fn built_in_telemetry(id: &str) -> Option<TelemetrySpec> {
-    (id == OTLP_FORMAT_ID).then_some(TelemetrySpec::Otlp)
+/// The telemetry reader of a built-in format as it ships (only OTLP JSON Lines has one).
+fn built_in_reader(id: &str) -> Option<ReaderRef> {
+    (id == OTLP_FORMAT_ID).then_some(ReaderRef::Otlp)
 }
 
 pub fn is_built_in(id: &str) -> bool {
@@ -64,7 +64,7 @@ pub fn is_built_in(id: &str) -> bool {
 
 /// The built-in format of `id` as it ships (what Revert of an edited built-in could go back to).
 pub fn built_in(id: &str) -> Option<LogFormat> {
-    BUILT_IN.iter().find(|b| b.0 == id).map(|b| LogFormat { id: b.0.into(), name: b.1.into(), template: b.2.into(), globs: globs_of(b.3), telemetry: built_in_telemetry(b.0) })
+    BUILT_IN.iter().find(|b| b.0 == id).map(|b| LogFormat { id: b.0.into(), name: b.1.into(), template: b.2.into(), globs: globs_of(b.3), reader: built_in_reader(b.0), mapping_gone: false })
 }
 
 /// `"a*.log, b*.log"` -> `["a*.log", "b*.log"]`.
@@ -100,7 +100,7 @@ fn merge(store: &LogFormatStore) -> Vec<LogFormat> {
             let mut f = store.get(b.0).cloned().unwrap_or_else(|| built_in(b.0).unwrap());
             // The OTLP reader of OTLP JSON Lines is not the user's to change.
             if b.0 == OTLP_FORMAT_ID {
-                f.telemetry = built_in_telemetry(b.0);
+                f.reader = built_in_reader(b.0);
             }
             f
         })
@@ -123,9 +123,11 @@ pub fn save(f: LogFormat) -> std::io::Result<String> {
         store.formats.push(LogFormat { name: f.name.trim().to_string(), ..f.clone() });
         f.id.clone()
     };
-    // Its Telemetry Mapping is kept with it (`add` and `update` leave it out).
+    // Its reader is kept with it (`add` and `update` leave it out); saved from the
+    // editor, it no longer says that its Telemetry Mapping is gone.
     if let Some(kept) = store.formats.iter_mut().find(|x| x.id == id) {
-        kept.telemetry = f.telemetry.clone();
+        kept.reader = f.reader.clone();
+        kept.mapping_gone = f.mapping_gone;
     }
     store.save_to(&path).inspect_err(|e| {
         log::warn!("save log formats failed: {} ({}): {}", log_core::fail::file_name(&path), path.display(), log_core::fail::describe(e));
@@ -450,13 +452,13 @@ mod tests {
 
     #[test]
     fn otlp_json_lines_reads_as_telemetry_and_keeps_it() {
-        assert_eq!(built_in(OTLP_FORMAT_ID).unwrap().telemetry, Some(TelemetrySpec::Otlp));
-        assert_eq!(built_in("builtin-syslog").unwrap().telemetry, None);
+        assert_eq!(built_in(OTLP_FORMAT_ID).unwrap().reader, Some(ReaderRef::Otlp));
+        assert_eq!(built_in("builtin-syslog").unwrap().reader, None);
         // An edited copy saved without it still reads as OTLP.
         let mut edited = built_in(OTLP_FORMAT_ID).unwrap();
-        edited.telemetry = None;
+        edited.reader = None;
         let lib = merge(&LogFormatStore { formats: vec![edited] });
-        assert_eq!(lib.iter().find(|f| f.id == OTLP_FORMAT_ID).unwrap().telemetry, Some(TelemetrySpec::Otlp));
+        assert_eq!(lib.iter().find(|f| f.id == OTLP_FORMAT_ID).unwrap().reader, Some(ReaderRef::Otlp));
     }
 
     #[test]
