@@ -130,7 +130,7 @@ fn collapse(w: Ws) {
 /// What the panel says of how the shell stands, besides the prompt.
 pub fn status_text(state: &TerminalState) -> String {
     if state.full_screen {
-        return "Full-screen program: ending it…".to_string();
+        return "Full-screen program (not drawn here) · Stop ends it".to_string();
     }
     match state.phase {
         Phase::Stopped => "Shell stopped · Enter to start".to_string(),

@@ -121,10 +121,11 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     until(&mut app, "Stop ended it", |a| !running(a) && !shows(a, "id:log-terminal-stop"));
     until(&mut app, "a Break says it was stopped", |a| mentions(a, "stopped"));
 
-    // ---- A full-screen program cannot be drawn by the panel: it is ended at once, with a note.
+    // ---- A full-screen program (less: ⌃C does not make it leave) says so, and Stop ends it.
     run_line(&mut app, "less /etc/hosts");
-    until(&mut app, "the note says it was ended", |a| mentions(a, "less is a full-screen program: it was ended"));
-    until(&mut app, "it is not running any more", |a| !running(a));
+    until(&mut app, "the panel says a full-screen program runs", |a| mentions(a, "Full-screen program"));
+    press(&mut app, "log-terminal-stop");
+    until(&mut app, "Stop ended less", |a| !running(a) && !mentions(a, "Full-screen program"));
 
     // ---- A program that reads: what is typed goes to it as keys.
     run_line(&mut app, "cat");

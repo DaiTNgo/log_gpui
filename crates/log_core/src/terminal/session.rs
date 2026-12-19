@@ -608,7 +608,7 @@ impl Actor {
         if self.kill_at.is_some_and(|at| at <= now) {
             self.kill_at = None;
             if self.phase == Phase::Running {
-                self.force_stop("The command did not stop: it was killed".into()).await;
+                self.force_stop().await;
             }
         }
         if self.phase == Phase::Starting
@@ -621,7 +621,7 @@ impl Actor {
 
     /// The command ignored ⌃C: kill it, and start the shell again when the
     /// kill took the shell with it.
-    async fn force_stop(&mut self, why: String) {
+    async fn force_stop(&mut self) {
         if self.marks == Marks::Plain {
             self.kill_all();
             self.end_run(Some(137)).await;
@@ -636,13 +636,13 @@ impl Actor {
             self.end_run(None).await;
             self.phase = Phase::Stopped;
             self.publish();
-            self.emit(TerminalEvent::Note(why.clone())).await;
+            self.emit(TerminalEvent::Note("The command did not stop: it was killed".into())).await;
             let folder = self.folder.clone();
             self.start_shell().await;
             self.emit(TerminalEvent::Note(format!("Shell started again in {folder}"))).await;
             return;
         }
-        self.emit(TerminalEvent::Note(why.clone())).await;
+        self.emit(TerminalEvent::Note("The command did not stop: it was killed".into())).await;
     }
 
     async fn go_plain(&mut self) {
@@ -841,14 +841,6 @@ impl Actor {
                 self.flush_lines().await;
                 self.publish();
                 self.emit(TerminalEvent::FullScreen(on)).await;
-                // The panel cannot draw it and the keys would go to a program nobody sees:
-                // end it at once (⌃C would not leave vim anyway).
-                if on && self.phase == Phase::Running && !self.stopping {
-                    self.stopping = true;
-                    let program = full_screen_name(&self.command);
-                    let why = format!("{program} is a full-screen program: it was ended. Use your own terminal for it.");
-                    self.force_stop(why).await;
-                }
             }
         }
     }
@@ -907,16 +899,6 @@ impl Actor {
         self.publish();
         self.emit(TerminalEvent::ShellExited(code)).await;
     }
-}
-
-/// The program of a command line, for what is said about it: its first word
-/// (after `sudo` and `VAR=value`), without its folder.
-fn full_screen_name(command: &str) -> String {
-    let word = command
-        .split_whitespace()
-        .find(|w| *w != "sudo" && !(w.contains('=') && !w.starts_with('-') && !w.contains('/')))
-        .unwrap_or("The command");
-    word.rsplit(['/', '\\']).next().unwrap_or(word).to_string()
 }
 
 /// What a terminal answers to a cursor position query: row 1, column 1.
@@ -983,15 +965,7 @@ async fn sleep(at: Option<Instant>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{cd_target, full_screen_name, take_cursor_queries};
-
-    #[test]
-    fn the_program_of_a_command_line_is_named_for_the_note() {
-        assert_eq!(full_screen_name("vim notes.md"), "vim");
-        assert_eq!(full_screen_name("sudo /usr/bin/htop"), "htop");
-        assert_eq!(full_screen_name("EDITOR=vim LESS=R less /etc/hosts"), "less");
-        assert_eq!(full_screen_name(""), "The command");
-    }
+    use super::{cd_target, take_cursor_queries};
 
     #[test]
     fn cursor_queries_are_taken_out_and_counted() {
