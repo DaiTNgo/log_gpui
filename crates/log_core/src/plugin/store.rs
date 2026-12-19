@@ -147,6 +147,25 @@ impl PluginStore {
         out
     }
 
+    /// The manifest of the plugin in folder or `.zip` `from`, read without installing it:
+    /// what the app shows before the user confirms an install. Checked as
+    /// [`PluginStore::install`] checks it (manifest, `.wasm` a component).
+    pub fn peek(&self, from: &Path) -> Result<Manifest, InstallError> {
+        let meta = fs::metadata(from)?;
+        if meta.is_dir() {
+            return check_top(&plugin_top(from)?);
+        }
+        if !from.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+            return Err(InstallError::NotPlugin);
+        }
+        let incoming = self.root.join(INCOMING);
+        fs::create_dir_all(&incoming)?;
+        let staging = incoming.join(format!("peek-{}", stamp()));
+        let result = unzip(from, &staging).and_then(|()| check_top(&plugin_top(&staging)?));
+        let _ = fs::remove_dir_all(&staging);
+        result
+    }
+
     /// Installs the plugin in folder or `.zip` `from`; one of the same name is replaced.
     /// The manifest is checked (contract version, no globs) and the `.wasm` must be a
     /// component; compiling it is left to loading.
@@ -173,12 +192,7 @@ impl PluginStore {
             return Err(InstallError::NotPlugin);
         }
         let top = plugin_top(staging)?;
-        let manifest = Manifest::read_dir(&top).map_err(InstallError::Manifest)?;
-        let wasm = top.join(&manifest.wasm);
-        let head =
-            read_head(&wasm).map_err(|e| InstallError::Wasm(format!("{}: {e}", manifest.wasm)))?;
-        wasm_kind(&head)
-            .map_err(|e: LoadError| InstallError::Wasm(format!("{}: {e}", manifest.wasm)))?;
+        let manifest = check_top(&top)?;
 
         let dir = self.dir(&manifest.name);
         let replaced = dir.exists();
@@ -256,6 +270,17 @@ fn plugin_top(dir: &Path) -> Result<PathBuf, InstallError> {
         [one] if one.join(MANIFEST_FILE).is_file() => Ok(one.clone()),
         _ => Err(InstallError::NoManifest),
     }
+}
+
+/// The manifest of the plugin folder `top`, its `.wasm` there and a component.
+fn check_top(top: &Path) -> Result<Manifest, InstallError> {
+    let manifest = Manifest::read_dir(top).map_err(InstallError::Manifest)?;
+    let wasm = top.join(&manifest.wasm);
+    let head =
+        read_head(&wasm).map_err(|e| InstallError::Wasm(format!("{}: {e}", manifest.wasm)))?;
+    wasm_kind(&head)
+        .map_err(|e: LoadError| InstallError::Wasm(format!("{}: {e}", manifest.wasm)))?;
+    Ok(manifest)
 }
 
 fn read_head(path: &Path) -> io::Result<Vec<u8>> {

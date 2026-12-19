@@ -65,10 +65,10 @@
 
 ## 9. UI: Settings › Plugins
 
-- [ ] 9.1 Thêm trang Plugins sau Log Formats
-- [ ] 9.2 Danh sách: tên, version, loại, Log Format đang dùng, kết quả đọc gần nhất, lý do khi không nạp được
-- [ ] 9.3 Install Plugin…: hộp chọn thư mục/`.zip`, hộp xác nhận có câu sandbox, đề nghị gắn vào Log Format gợi ý
-- [ ] 9.4 Menu ⋯: Reload (đọc lại telemetry các Log Space đang dùng), Show in Finder/Explorer theo hệ điều hành, Remove có Undo
+- [x] 9.1 Thêm trang Plugins sau Log Formats (`plugins_ui.rs`, `SetPage::Plugins`; test `prefs::plugins_follows_log_formats_before_terminal_commands` chưa chạy)
+- [x] 9.2 Danh sách: tên, version, loại, Log Format đang dùng, kết quả đọc gần nhất, lý do khi không nạp được (kết quả đọc là lần tab Traces đọc xong gần nhất trong phiên này, không lưu qua lần mở app; lý do = manifest lỗi hoặc lần `plugins::load` hỏng gần nhất, trang không tự biên dịch plugin)
+- [x] 9.3 Install Plugin…: hộp chọn thư mục/`.zip`, hộp xác nhận có câu sandbox, đề nghị gắn vào Log Format gợi ý (xác nhận là thẻ trên trang, đọc manifest bằng `PluginStore::peek` mới; test chưa viết)
+- [x] 9.4 Menu ⋯: Reload (đọc lại telemetry các Log Space đang dùng), Show in Finder/Explorer theo hệ điều hành, Remove có Undo (`Undo::Plugin`; test chưa viết)
 
 ## 10. UI: trình soạn Log Format
 

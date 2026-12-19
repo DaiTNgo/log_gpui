@@ -4,8 +4,9 @@
 //! help, ↺ back to the default, and its control: a switch, a number with its
 //! unit, or a row of choices. Changes apply at once and are kept in the
 //! config folder (`prefs`). Keymap lists every Command with its Shortcuts
-//! (`log_core::keymap`); Log Formats lists the library with Edit…; Terminal
-//! commands lists the built-in / commands.
+//! (`log_core::keymap`); Log Formats lists the library with Edit…; Plugins
+//! lists the Reader Plugins (`plugins_ui`); Terminal commands lists the
+//! built-in / commands.
 
 use crate::formats;
 use crate::kit::*;
@@ -38,6 +39,8 @@ pub struct SettingsState {
     pub tpl: crate::format_templates_ui::TemplatesState,
     /// The Data Font's list (`font_ui`).
     pub font: crate::font_ui::FontState,
+    /// Plugins page: the plugin waiting to be installed, the Log Formats offered, the last reads (`plugins_ui`).
+    pub plugins: crate::plugins_ui::PluginsState,
 }
 
 /// The page's column: a reading width for rows of name, help and control.
@@ -92,6 +95,7 @@ impl SettingsState {
             keys_field: element_ref(),
             tpl: crate::format_templates_ui::TemplatesState::new(),
             font: crate::font_ui::FontState::new(),
+            plugins: crate::plugins_ui::PluginsState::new(),
         }
     }
 }
@@ -184,6 +188,7 @@ pub fn settings_page(w: Ws) -> View {
                 match page {
                     SetPage::Keymap => keymap_page(w),
                     SetPage::Formats => formats_page(w),
+                    SetPage::Plugins => crate::plugins_ui::page(w),
                     SetPage::Terminal => crate::terminal::settings_page(w),
                     SetPage::Appearance => view().child(rows(w, Some(SetPage::Appearance))).child(dynamic(move || crate::theme_ui::notes(w))).child(crate::diagnostics::settings_block(w)),
                     SetPage::Agents => view().child(rows(w, Some(SetPage::Agents))).child(dynamic(move || mcp_server(w))),
