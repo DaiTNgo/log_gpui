@@ -1,6 +1,6 @@
 # 0042. Patterns Group Lines By A Masked Message And Drain, And Hide Or Focus Through The Scope And The Filter
 
-_Status: proposed (draft, 2026-12-19). Change `line-patterns`, spec `line-patterns`. Builds on ADR-0036 (Compare's normalizer, reused as is), ADR-0034 (Bottom View groups) and ADR-0040 (Scope and Filter, change `main-view-scope`, not merged yet). It supersedes nothing; Compare does not change._
+_Status: accepted (2026-12-19). Change `line-patterns`, spec `line-patterns`. Builds on ADR-0036 (Compare's normalizer, reused as is), ADR-0034 (Bottom View groups) and ADR-0040 (Scope and Filter, change `main-view-scope`, not merged yet). It supersedes nothing; Compare does not change._
 
 ## Context
 

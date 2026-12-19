@@ -38,7 +38,7 @@ A new group **Patterns**, one tab, no `+` (there is one list per Log Space), alw
 
 ### D2. What lines it counts
 - By default Patterns counts the **Main View's rows**: every Parent Line in the Scope. That is the question "what is my overview made of", which is also where Hide pattern acts.
-- A switch at the top, **Main View | Focus**, counts over the Focus instead: Scope ∩ Filter (with its Time Range) ∩ Search (no Find Filter, which belongs to one Focus Tab). This answers "group these errors" or "what happened in those five minutes". The switch is kept per Log Space for the run of the app, not across restarts (like the Filter) *(inferred)*.
+- A switch at the top, **Main View | Focus**, counts over the Focus instead: Scope ∩ Filter (with its Time Range) ∩ Search (no Find Filter, which belongs to one Focus Tab). This answers "group these errors" or "what happened in those five minutes". The switch is kept per Log Space for the run of the app, not across restarts (like the Filter) (decided 2026-12-19, Open Question 3).
 - Changing the Scope, Filter or Search recounts from the per-pattern row sets (D7) without reading text.
 - **Hidden patterns** (Hide pattern) are not in the Main View's rows, so they would vanish from the list; they are listed in a folded section at the end, "Hidden from the Main View (n)", counted over every held line, each with **Show again**. Otherwise the user could not see or undo them from here.
 
@@ -59,7 +59,7 @@ Two steps, in this order, on the MESSAGE of each Parent Line (decided 2026-12-19
 
 **Order and determinism.** Drain's result depends on the order lines come in. In a Static Log Space, Parent Lines are fed **file by file in the Log Space's file order, each file in its own line order**, whatever the Row Order, so the same files always give the same patterns. A Live Log Space feeds lines in the order received; its templates may grow more general as lines come (Loki behaves the same).
 
-**What the key is not:** LEVEL, MODULE and Source File are not part of it *(inferred)*. The row shows the **highest LEVEL** among its lines, and its tooltip lists the MODULEs and Source Files it comes from with their counts (at most 5, "+n more"). See Open Question 2.
+**What the key is not:** LEVEL, MODULE and Source File are not part of it (decided 2026-12-19, Open Question 2). The row shows the **highest LEVEL** among its lines, and its tooltip lists the MODULEs and Source Files it comes from with their counts (at most 5, "+n more"). See Open Question 2.
 
 **Lines that are not Parent Lines.**
 - **Continuation Lines** are never a pattern of their own and are not counted: a stack trace is part of its Parent Line's message (rule 19). Hiding or focusing a pattern takes its Continuation Lines with it, as the Scope and Filter do.
@@ -80,7 +80,7 @@ One row per pattern, virtualized:
 
 - **Count** over what D2 counts, with its share of those lines (one decimal under 1%, "<0.1%").
 - **Level**: the highest, colored like the Level Marker.
-- **Pattern**: the template, its constant tokens as written and each wildcard drawn as a muted `∅` chip *(inferred: show `∅` rather than the first value, so the row reads as a template)*; pressing a chip opens its values (D11). Tokens are joined by one space; the spacing of the stored lines is shown when hovering (the first line as stored). It is one line, never wrapped and **never cut**: the list scrolls sideways under a fixed Count/Level, as the views do.
+- **Pattern**: the template, its constant tokens as written and each wildcard drawn as a muted `∅` chip (decided 2026-12-19, Open Question 4); pressing a chip opens its values (D11). Tokens are joined by one space; the spacing of the stored lines is shown when hovering (the first line as stored). It is one line, never wrapped and **never cut**: the list scrolls sideways under a fixed Count/Level, as the views do.
 - **First / Last**: the time of the first and last Parent Line of the pattern in the counted rows, in the Log Space's time form; with no timestamps, the line numbers.
 - **When**: a sparkline of 32 buckets over the time span of the counted rows (Static: first to last line; Live: the Live Window's span, which moves). Bars are scaled per row (each pattern's own maximum), so its rhythm shows whatever its count; the tooltip says the bucket's time and count. Without timestamps the buckets are by row position.
 - **Sort** by clicking a header: Count (default, most first), Level (highest first, then count), First (newest first, for "what started late"), Last (newest first, for "what is still happening"). Kept for the run of the app.
@@ -159,13 +159,15 @@ Patterns groups on purpose and shows what it grouped (the `∅` chips, D11, Focu
 
 ## Open Questions
 
-1. ~~Blank more than Compare does?~~ Decided 2026-12-19: mask with Compare's normalizer plus `name=` values and URLs/paths (Patterns only), then Drain (D3). Compare unchanged (D10).
-2. **LEVEL (or MODULE) in the key?** Proposed: no; the row shows the highest level and the modules in the tooltip. Alternative: key by (LEVEL, message) so an INFO and an ERROR of the same text are two rows that can be hidden apart.
-3. **Default counted lines**: Main View (proposed) or Focus? And should the switch be kept across restarts?
-4. **Show the first value instead of `∅`** in the pattern text? `∅` reads as a template; values read as a real line. The values list (D11) makes `∅` cheap to open.
-5. **Keep pattern ids in the Index Cache** so a second open of a GB file does not Scan again? Needs a cache format bump; proposed later, after measuring the first Scan.
-6. **MCP**: an agent tool `list_patterns` (count, level, first/last, text) would let agents triage noise. Proposed as a follow-up (ADR-0025 lets agents do what the user can; Hide pattern would follow the Scope's rule there).
-7. **Overview Ruler**: show the selected pattern's lines in a lane while a row is selected? Proposed no (the sparkline and N / ⇧N cover it, the ruler keeps four lanes).
-8. ~~Keys never blanked?~~ Dropped: the app cannot know which keys matter; the values list (D11) shows them instead.
-9. **How hard to group as a user choice?** Grafana's dedup offers None / Exact / Numbers / Signature. Proposed: one fixed threshold in this change; a "Grouping: strict · normal · loose" switch only if users ask.
+All settled on 2026-12-19 (the user took the proposed defaults); none is open.
+
+1. ~~Blank more than Compare does?~~ Mask with Compare's normalizer plus `name=` values and URLs/paths (Patterns only), then Drain (D3). Compare unchanged (D10).
+2. ~~LEVEL (or MODULE) in the key?~~ No. The row shows the highest level and, in its tooltip, the modules and files.
+3. ~~Default counted lines?~~ The Main View (the Scope). The Main View | Focus switch is kept per Log Space for the run of the app, not across restarts.
+4. ~~First value instead of `∅`?~~ `∅`; the values list (D11) opens what is behind it.
+5. ~~Pattern ids in the Index Cache?~~ Not in this change; later, if the first Scan of a large file proves slow in use.
+6. ~~MCP `list_patterns`?~~ Not in this change; a follow-up (ADR-0025 lets agents do what the user can).
+7. ~~Overview Ruler lane for the selected pattern?~~ No; the sparkline and N / ⇧N cover it, and the ruler keeps its four lanes.
+8. ~~Keys never blanked?~~ Dropped: the app cannot know which keys matter; the values list (D11) shows them.
+9. ~~How hard to group as a user choice?~~ One fixed set of constants in this change; a "Grouping: strict · normal · loose" switch only if users ask.
 10. ~~One Drain tree or one per block?~~ One tree: measured fast enough (2–4 M lines/s).

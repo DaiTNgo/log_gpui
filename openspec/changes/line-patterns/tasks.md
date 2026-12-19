@@ -51,4 +51,4 @@
 ## 8. Docs
 
 - [ ] 8.1 `CONTEXT.md`: add Pattern, Patterns (group), Pattern condition, New since; reword Bottom View (group list), Scope and Filter (pattern conditions), Values behind a wildcard. Compare's definition does not change.
-- [ ] 8.2 Settle ADR-0042 (status Accepted) once the open questions are answered.
+- [x] 8.2 Settle ADR-0042 (status Accepted) once the open questions are answered. Done 2026-12-19.
