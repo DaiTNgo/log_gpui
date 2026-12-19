@@ -103,7 +103,7 @@ fn space_preview(glyph: &'static str, name: String) -> View {
 fn more(w: Ws, key: (u64, Option<usize>), t: Target, dot_id: Option<String>) -> impl IntoElement {
     let hover = w.sb.hover;
     dynamic(move || {
-        let slot = || box_btn(size::BTN_XS, size::BTN_XS, radius::MD).flex_none().mr(px(sp::XS));
+        let slot = || inner_box_btn(size::BTN_XS, size::BTN_XS, radius::MD).flex_none().mr(px(sp::XS));
         if hover.get() != Some(key) {
             let mut v = view().w(px(size::BTN_XS)).h(px(size::BTN_XS)).flex_none().mr(px(sp::XS)).items_center().justify_center();
             if let Some(id) = &dot_id {
@@ -115,7 +115,7 @@ fn more(w: Ws, key: (u64, Option<usize>), t: Target, dot_id: Option<String>) -> 
             .label("Log Space actions")
             .test_id(&format!("row-more-{}-{}", key.0, key.1.map_or("space".to_string(), |i| i.to_string())))
             .on_press(move || w.popup_actions(t))
-            .child(icon(ic::DOTS, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
+            .child(more_dots(size::ICON).text_color(rgb(pal::FG2.get())))
     })
 }
 

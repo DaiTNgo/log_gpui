@@ -41,7 +41,7 @@ Nhấn giữ một tab khoảng 350ms mà chưa di chuyển SHALL cầm nhóm l�
 
 Trong suốt khi cầm hoặc kéo, con trỏ trên Bottom View SHALL có dạng bàn tay nắm, các dải mép mờ SHALL vẫn hiện, Bottom View SHALL hiển thị nhãn tên nhóm đi theo con trỏ, và SHALL báo trước chỗ nhóm sẽ rơi nếu thả tại vị trí hiện tại. Bottom View SHALL NOT đổi cột, thứ tự hay độ rộng thật của bất kỳ nhóm nào trước khi thả. Các vùng thả:
 - Trên hàng tab của cột đang chứa nhóm: khi con trỏ vượt qua tâm (50% độ rộng) của một khung nhóm khác, các khung SHALL trượt ngay sang vị trí sẽ có sau khi đổi thứ tự, không có lớp phủ; thả SHALL đổi thứ tự như thế.
-- Trên hàng tab của một cột khác: Bottom View SHALL hiển thị lớp phủ viền accent trùm cột đó với nhãn "Join tabs", cùng một vạch chèn trên hàng tab ở chỗ nhóm sẽ vào (trước khung đầu tiên có tâm nằm bên phải con trỏ). Thả SHALL đưa nhóm vào cột đó ở chỗ ấy.
+- Trên hàng tab của một cột khác: Bottom View SHALL hiển thị lớp phủ viền accent trùm cột đó (không có nhãn chữ, không vẽ dải mép nét đứt), cùng một vạch chèn trên hàng tab ở chỗ nhóm sẽ vào (trước khung đầu tiên có tâm nằm bên phải con trỏ). Thả SHALL đưa nhóm vào cột đó ở chỗ ấy.
 - Ở dải mép trái hoặc phải trong thân của bất kỳ cột nào: Bottom View SHALL hiển thị lớp phủ trùm nửa cột phía đó với nhãn "Split left" hoặc "Split right", vẽ đè lên dải mờ. Thả SHALL tạo một cột mới chứa nhóm, ngay bên trái hoặc bên phải cột đó, và các cột SHALL chia lại độ rộng.
 - Ở phần giữa thân cột, hoặc khi thả xuống không đổi gì (ví dụ nhóm đứng một mình được thả vào mép giáp với chính cột của nó): SHALL NOT có lớp phủ, và thả SHALL NOT đổi bố cục.
 
@@ -77,7 +77,7 @@ Lớp phủ SHALL chỉ hiện theo con trỏ trong lúc kéo, SHALL đổi ngay
 
 #### Scenario: Thả vào hàng tab của cột khác thì nằm ở cột đó
 - **WHEN** các cột là `[Focus] [Bookmarks, Inspector]`, người dùng kéo tab "Bookmarks" lên hàng tab của cột thứ nhất, bên phải khung Focus
-- **THEN** lớp phủ "Join tabs" trùm cột thứ nhất và có vạch chèn sau khung Focus; sau khi thả, các cột là `[Focus, Bookmarks] [Inspector]`
+- **THEN** lớp phủ viền accent (không nhãn) trùm cột thứ nhất và có vạch chèn sau khung Focus; sau khi thả, các cột là `[Focus, Bookmarks] [Inspector]`
 
 #### Scenario: Tách cạnh một cột ở giữa
 - **WHEN** các cột là `[Focus] [Bookmarks] [Inspector]` và người dùng thả Focus ở dải mép phải của cột Bookmarks

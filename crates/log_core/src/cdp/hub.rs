@@ -414,7 +414,6 @@ impl Actor {
             match attempt {
                 Ok(found) => {
                     backoff = self.config.backoff_first;
-                    failing_since = None;
                     let Found {
                         connection,
                         mut events,

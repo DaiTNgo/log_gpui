@@ -52,7 +52,7 @@ pub fn right_dock(w: Ws) -> impl IntoElement {
     let fmt = computed(move || w.fmt_fields());
     // No Log Space open: nothing to filter, so no dock (⌘⌥B's choice is kept for later).
     // Settings, a Log Format and a Command page have no right dock: it is not shown there, and shows again on a Log Space.
-    let on_page = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_)))));
+    let on_page = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_) | Page::Compare(_)))));
     when(move || side.get() && !w.tabs.with(|v| v.is_empty()) && !on_page.get(), move || {
         let body = dynamic(move || match panel.get() {
             Panel::Highlights => untracked(|| highlights(w)),

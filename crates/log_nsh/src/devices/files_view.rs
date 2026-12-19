@@ -37,6 +37,8 @@ pub struct FilesView {
     pub perm: bool,
     /// The Owner column shows.
     pub owner: bool,
+    /// Hidden files and folders (a name starting with a dot) show.
+    pub hidden: bool,
 }
 
 impl FilesView {
@@ -56,6 +58,7 @@ impl FilesView {
                 Some(("desc", b)) => v.desc = b == "true",
                 Some(("perm", b)) => v.perm = b == "true",
                 Some(("owner", b)) => v.owner = b == "true",
+                Some(("hidden", b)) => v.hidden = b == "true",
                 _ => {}
             }
         }
@@ -63,7 +66,7 @@ impl FilesView {
     }
 
     pub fn to_text(self) -> String {
-        format!("sort\t{}\ndesc\t{}\nperm\t{}\nowner\t{}\n", self.key.id(), self.desc, self.perm, self.owner)
+        format!("sort\t{}\ndesc\t{}\nperm\t{}\nowner\t{}\nhidden\t{}\n", self.key.id(), self.desc, self.perm, self.owner, self.hidden)
     }
 
     pub fn save(self) {
@@ -79,11 +82,17 @@ impl FilesView {
     }
 }
 
-/// The entries in the order Files shows them: folders first, then by `v`.
+/// Whether `name` is a hidden file or folder: it starts with a dot.
+pub fn is_hidden(name: &str) -> bool {
+    name.starts_with('.')
+}
+
+/// The entries in the order Files shows them: folders first, then by `v`;
+/// the hidden ones only when `v.hidden`.
 /// Folders sorted by Size keep their name order (a folder's size means nothing).
 pub fn sorted<'a>(entries: &'a [FileEntry], v: FilesView) -> Vec<&'a FileEntry> {
     let by_name = |a: &FileEntry, b: &FileEntry| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name));
-    let mut out: Vec<&FileEntry> = entries.iter().collect();
+    let mut out: Vec<&FileEntry> = entries.iter().filter(|e| v.hidden || !is_hidden(&e.name)).collect();
     out.sort_by(|a, b| {
         b.is_dir.cmp(&a.is_dir).then_with(|| {
             let ord = match v.key {
@@ -249,6 +258,18 @@ mod tests {
     }
 
     #[test]
+    fn hidden_names_show_only_when_asked() {
+        let list = [e(".env", false, 1, 1), e("app.log", false, 2, 2), e(".cache", true, 0, 3), e("old", true, 0, 4)];
+        let v = FilesView::default();
+        assert!(!v.hidden, "hidden files start out hidden");
+        assert_eq!(names(sorted(&list, v)), ["old", "app.log"]);
+        let v = FilesView { hidden: true, ..v };
+        assert_eq!(names(sorted(&list, v)), [".cache", "old", ".env", "app.log"]);
+        assert_eq!(FilesView::from_text(&v.to_text()), v, "kept across restarts");
+        assert!(!FilesView::from_text("sort\tname\n").hidden, "an old file has no hidden line");
+    }
+
+    #[test]
     fn folders_come_first_whatever_the_order() {
         let list = [e("b.log", false, 5, 3), e("z", true, 0, 1), e("A.log", false, 9, 1), e("a", true, 0, 2)];
         let v = FilesView::default();
@@ -268,7 +289,7 @@ mod tests {
 
     #[test]
     fn the_view_is_kept_as_text() {
-        let v = FilesView { key: SortKey::Size, desc: true, perm: true, owner: false };
+        let v = FilesView { key: SortKey::Size, desc: true, perm: true, owner: false, hidden: false };
         assert_eq!(FilesView::from_text(&v.to_text()), v);
         assert_eq!(FilesView::from_text("sort\tnope\n"), FilesView::default());
     }

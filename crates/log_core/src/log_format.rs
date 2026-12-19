@@ -39,11 +39,96 @@ const TIMESTAMP_RE: &str = concat!(
     r"|[A-Z][a-z]{2}\s+\d+\s+\d{2}:\d{2}:\d{2})"
 );
 
+// ─── The logcat layouts (openspec `logcat-advanced`) ─────────────────────────
+//
+// One built-in template per `adb logcat -v <layout>` (log_nsh `formats.rs`
+// lists them with the ids of `adb::advanced::LogcatLayout::format_id`).
+// Every template with a date reads the same date token, `LOGCAT_DATE`:
+// `12-17 08:36:07.701`, with the year (`-v year`), with the zone (`-v zone`),
+// with a fraction of 3, 6 or 9 digits (ms, `-v usec`, `-v nsec`), as seconds
+// since 1970 (`-v epoch`, `1766000167.701`) or as seconds since boot
+// (`-v monotonic`, ` 91234.701`: it is no date, so the line has no time of its
+// own). `-v uid` puts one more word before the pid, read and left out. A
+// short tag is padded with spaces before its colon or bracket (`W HWUI    :
+// …`): MODULE is read without them.
+//
+// Consts are literals so they can be consts; `logcat_layout_tests` checks that
+// each holds the shared pieces as written here.
+
+/// What the `timestamp` field of a logcat template reads (see above).
+pub const LOGCAT_DATE: &str = r"(?<timestamp>(?:\d{4}-)?\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+(?:\s+[+-]\d{4})?|\d{9,10}\.\d+|\d{1,8}\.\d+)";
+
+/// The `uptime` column that takes the place of `LOGCAT_DATE` when the lines
+/// are seconds since boot (`-v monotonic`): see `logcat_with_uptime`.
+pub const LOGCAT_UPTIME: &str = r"(?<uptime>\d{1,8}\.\d+)";
+
 /// The built-in "logcat" format (log_nsh `formats.rs`): `logcat -v
-/// threadtime`, with or without `-v year -v zone`. A short tag is padded with
-/// spaces before its colon (`W HWUI    : …`): MODULE is read without them.
-pub const LOGCAT_TEMPLATE: &str =
-    r"%{TIMESTAMP:timestamp} %{INT:pid} %{INT:tid} %{LEVEL:level} (?<module>[^:]*[^\s:])%{DATA}: %{GREEDY:message}";
+/// threadtime`, with or without `-v year -v zone`, the other time words and
+/// `-v uid`. Columns: timestamp, pid, tid, level, module, message.
+pub const LOGCAT_TEMPLATE: &str = r"(?<timestamp>(?:\d{4}-)?\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+(?:\s+[+-]\d{4})?|\d{9,10}\.\d+|\d{1,8}\.\d+) (?:%{WORD}\s+)?%{INT:pid} %{INT:tid} %{LEVEL:level} (?<module>[^:]*[^\s:])%{DATA}: %{GREEDY:message}";
+
+/// `logcat -v time`: `12-17 08:36:07.701 D/Tag     ( 1234): msg`. Columns:
+/// timestamp, level, module, pid, message.
+pub const LOGCAT_TIME_TEMPLATE: &str = r"(?<timestamp>(?:\d{4}-)?\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+(?:\s+[+-]\d{4})?|\d{9,10}\.\d+|\d{1,8}\.\d+) (?<level>[VDIWEF])/(?<module>[^(]*[^\s(])(?:\s*)((?:\s*%{WORD}:)?(?:\s*)%{INT:pid}): %{GREEDY:message}";
+
+/// `logcat -v brief`: `D/Tag     ( 1234): msg`. Columns: level, module, pid,
+/// message. No date: the file carries "No timestamps".
+pub const LOGCAT_BRIEF_TEMPLATE: &str = r"(?<level>[VDIWEF])/(?<module>[^(]*[^\s(])(?:\s*)((?:\s*%{WORD}:)?(?:\s*)%{INT:pid}): %{GREEDY:message}";
+
+/// `logcat -v process`: `D( 1234) msg  (Tag)`. Columns: level, pid, message
+/// (the tag in brackets at the end stays in the message).
+pub const LOGCAT_PROCESS_TEMPLATE: &str = r"(?<level>[VDIWEF])((?:\s*%{WORD}:)?(?:\s*)%{INT:pid}) %{GREEDY:message}";
+
+/// `logcat -v tag`: `D/Tag     : msg`. Columns: level, module, message.
+pub const LOGCAT_TAG_TEMPLATE: &str = r"(?<level>[VDIWEF])/(?<module>[^:]*[^\s:])%{DATA}: %{GREEDY:message}";
+
+/// `logcat -v thread`: `D( 1234: 5678) msg`. Columns: level, pid, tid, message.
+pub const LOGCAT_THREAD_TEMPLATE: &str = r"(?<level>[VDIWEF])((?:\s*%{WORD}:)?(?:\s*)%{INT:pid}:(?:\s*)%{INT:tid}) %{GREEDY:message}";
+
+/// `logcat -v long`, its header line `[ 12-17 08:36:07.701  1234: 5678 D/Tag ]`.
+/// The message lines under it and the blank line that ends the record have no
+/// time: they are its Continuation Lines, so the record is one block (its
+/// Parent Line and the lines under it) that Filter, the Inspector and
+/// Highlight Rules take as one. Columns: timestamp, pid, tid, level, module,
+/// message (the header line itself: the message lines are the rows under it).
+pub const LOGCAT_LONG_TEMPLATE: &str = r"[ (?<timestamp>(?:\d{4}-)?\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+(?:\s+[+-]\d{4})?|\d{9,10}\.\d+|\d{1,8}\.\d+) (?:\s*%{WORD}:)?(?:\s*)%{INT:pid}:(?:\s*)%{INT:tid} (?<level>[VDIWEF])/(?<module>[^\]]*[^\s\]])(?:\s*)](?:\s*)%{GREEDY:message}";
+
+/// The text Android Studio's Logcat window copies, its Standard view (package
+/// shown or hidden): `2026-12-17 08:36:07.701  1234-5678  Tag  com.example.app  D  msg`.
+/// Columns: timestamp, pid, tid, module, package, level, message. Its Compact
+/// view (no pid, tid or package) is not read.
+pub const LOGCAT_STUDIO_TEMPLATE: &str = r"(?<timestamp>(?:\d{4}-)?\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+) %{INT:pid}-%{INT:tid} %{NOTSPACE:module} (?<package>\S{2,}|)(?:\s*)(?<level>[VDIWEF]) %{GREEDY:message}";
+
+/// The built-in template of the Log Format of `layout` (`None` for `raw`,
+/// whose lines are messages only, and which has no format).
+pub fn logcat_template(layout: crate::adb::advanced::LogcatLayout) -> Option<&'static str> {
+    layout.format_id().and_then(logcat_template_for_id)
+}
+
+/// The built-in logcat template of the Log Format `id` (`builtin-logcat`,
+/// `builtin-logcat-time`, … `builtin-logcat-studio`); `None` for any other id.
+pub fn logcat_template_for_id(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "builtin-logcat" => LOGCAT_TEMPLATE,
+        "builtin-logcat-time" => LOGCAT_TIME_TEMPLATE,
+        "builtin-logcat-brief" => LOGCAT_BRIEF_TEMPLATE,
+        "builtin-logcat-process" => LOGCAT_PROCESS_TEMPLATE,
+        "builtin-logcat-tag" => LOGCAT_TAG_TEMPLATE,
+        "builtin-logcat-thread" => LOGCAT_THREAD_TEMPLATE,
+        "builtin-logcat-long" => LOGCAT_LONG_TEMPLATE,
+        id if id == crate::adb::advanced::STUDIO_FORMAT_ID => LOGCAT_STUDIO_TEMPLATE,
+        _ => return None,
+    })
+}
+
+/// `template` for lines of seconds since boot (`-v monotonic`): the date is
+/// read into an `uptime` column instead of `timestamp`, so the line is given
+/// no time of its own. The built-in templates read such a number into
+/// `timestamp` as text (no time); a live Logcat that asked for `monotonic`
+/// can use this to have the `uptime` column the spec names.
+pub fn logcat_with_uptime(template: &str) -> String {
+    template.replacen(LOGCAT_DATE, LOGCAT_UPTIME, 1)
+}
 
 /// Most memory a compiled template may take.
 const SIZE_LIMIT: usize = 2 << 20;
@@ -148,10 +233,41 @@ fn group_end(t: &str, start: usize) -> Option<usize> {
     None
 }
 
+/// `body`, the inside of a raw `(?:…)` group of a template, with each
+/// `%{TOKEN}` in it replaced by the regex it stands for (in a group of its
+/// own, so a `|` in one stays inside it). `offset` is where `body` starts in
+/// the template, for the error's span.
+fn expand_tokens(body: &str, offset: usize) -> Result<String, TemplateError> {
+    let mut out = String::new();
+    let (mut rest, mut at) = (body, offset);
+    while let Some(open) = rest.find("%{") {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 2..];
+        let Some(close) = after.find('}') else {
+            return Err(TemplateError { message: "This Format Token is not closed — add }".into(), span: at + open..at + rest.len() });
+        };
+        let token = &after[..close];
+        let span = at + open + 2..at + open + 2 + close;
+        if token.contains(':') {
+            return Err(TemplateError { message: "A field cannot be read inside a (?:…) group — name it outside, with %{TOKEN:field} or (?<field>…)".into(), span });
+        }
+        let Some((_, re)) = TOKENS.iter().find(|(t, _)| *t == token) else {
+            let names: Vec<&str> = TOKENS.iter().map(|(t, _)| *t).collect();
+            return Err(TemplateError { message: format!("{token} is not a Format Token — use one of {}", names.join(", ")), span });
+        };
+        out.push_str(&format!("(?:{re})"));
+        at += open + 2 + close + 1;
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 /// Compile a template. `%{TOKEN}` matches without reading, `%{TOKEN:field}`
 /// reads a field, a named group `(?<field>…)` is raw regex read as a field,
-/// a run of whitespace matches one or more whitespace characters, and every
-/// other character matches itself.
+/// a raw group `(?:…)` is regex that reads nothing (`%{TOKEN}`s allowed in
+/// it, a `?`, `*` or `+` may follow), a run of whitespace matches one or
+/// more whitespace characters, and every other character matches itself.
 pub fn compile_template(template: &str) -> Result<CompiledFormat, TemplateError> {
     if template.trim().is_empty() {
         return Err(TemplateError { message: "Type a template, like %{TIMESTAMP:timestamp} %{GREEDY:message}".into(), span: 0..0 });
@@ -221,6 +337,19 @@ pub fn compile_template(template: &str) -> Result<CompiledFormat, TemplateError>
             }
             regex.push_str(&format!("(?P<{name}>{body})"));
             i = end;
+        } else if rest.starts_with("(?:") {
+            // A raw group `(?:…)`, with `%{TOKEN}`s in it and a `?`, `*` or `+`
+            // after it: for what the line may or may not have (`(?:%{WORD}\s+)?`).
+            let Some(end) = group_end(template, i) else {
+                return Err(TemplateError { message: "This group is not closed — add )".into(), span: i..template.len() });
+            };
+            let body = expand_tokens(&template[i + 3..end - 1], i + 3)?;
+            regex.push_str(&format!("(?:{body})"));
+            i = end;
+            if let Some(q) = template[i..].chars().next().filter(|c| matches!(c, '?' | '*' | '+')) {
+                regex.push(q);
+                i += 1;
+            }
         } else {
             let ch = rest.chars().next().unwrap();
             if ch.is_whitespace() {
@@ -556,5 +685,199 @@ mod logcat_template_tests {
         let old = "09-05 12:34:56.789  1234  5678 E AndroidRuntime: FATAL EXCEPTION: main";
         assert_eq!(field(old, "module").unwrap(), "AndroidRuntime");
         assert_eq!(field(old, "message").unwrap(), "FATAL EXCEPTION: main");
+    }
+}
+
+/// The templates of the logcat layouts read the samples of
+/// `adb/testdata/logcat_*.txt` (written from the documented output of each
+/// `-v` word, not captured on a device: see that folder's README).
+#[cfg(test)]
+mod logcat_layout_tests {
+    use super::*;
+    use crate::adb::advanced::{LogcatLayout, STUDIO_FORMAT_ID};
+
+    const START: &str = "Start proc 5019:com.example.app/u0a145 for service {com.example.app/com.example.app.SyncService}";
+
+    /// Every field the format read from `line`, empty ones too, as text.
+    fn read(f: &CompiledFormat, line: &str) -> HashMap<String, String> {
+        f.read(line).unwrap_or_else(|| panic!("not read: {line:?}")).into_iter().map(|(k, r)| (k, line[r].to_string())).collect()
+    }
+
+    fn compiled(id: &str) -> CompiledFormat {
+        compile_template(logcat_template_for_id(id).unwrap()).unwrap_or_else(|e| panic!("{id}: {}", e.message))
+    }
+
+    /// The first sample line is `I ActivityManager`, pid 626, tid 658; the
+    /// third is `W HWUI` (a short tag padded by logcat), pid 5019, tid 5033.
+    /// Every line is read. `timestamp` is what the first line's `timestamp`
+    /// field holds (`None`: the layout has none).
+    fn check(text: &str, id: &str, timestamp: Option<&str>, message_of_first: Option<&str>) {
+        let f = compiled(id);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.len() >= 6, "{id}: the sample has lines");
+        for l in &lines {
+            assert!(f.read(l).is_some(), "{id} reads {l:?}");
+        }
+        let (first, third) = (read(&f, lines[0]), read(&f, lines[2]));
+        assert_eq!(first.get("timestamp").map(String::as_str), timestamp, "{id}: timestamp of {:?}", lines[0]);
+        assert_eq!(first["level"], "I", "{id}");
+        assert_eq!(third["level"], "W", "{id}");
+        if f.fields.iter().any(|x| x == "pid") {
+            assert_eq!((first["pid"].as_str(), third["pid"].as_str()), ("626", "5019"), "{id}: a uid is not the pid");
+        }
+        if f.fields.iter().any(|x| x == "tid") {
+            assert_eq!((first["tid"].as_str(), third["tid"].as_str()), ("658", "5033"), "{id}");
+        }
+        if f.fields.iter().any(|x| x == "module") {
+            assert_eq!((first["module"].as_str(), third["module"].as_str()), ("ActivityManager", "HWUI"), "{id}: tag without its padding");
+        }
+        if let Some(m) = message_of_first {
+            assert_eq!(first["message"], m, "{id}");
+        }
+    }
+
+    #[test]
+    fn each_layout_has_the_columns_of_the_spec() {
+        let want: [(&str, &[&str]); 8] = [
+            ("builtin-logcat", &["timestamp", "pid", "tid", "level", "module", "message"]),
+            ("builtin-logcat-time", &["timestamp", "level", "module", "pid", "message"]),
+            ("builtin-logcat-brief", &["level", "module", "pid", "message"]),
+            ("builtin-logcat-process", &["level", "pid", "message"]),
+            ("builtin-logcat-tag", &["level", "module", "message"]),
+            ("builtin-logcat-thread", &["level", "pid", "tid", "message"]),
+            ("builtin-logcat-long", &["timestamp", "pid", "tid", "level", "module", "message"]),
+            (STUDIO_FORMAT_ID, &["timestamp", "pid", "tid", "module", "package", "level", "message"]),
+        ];
+        for (id, cols) in want {
+            let got = compiled(id).fields;
+            let got: Vec<&str> = got.iter().map(String::as_str).collect();
+            assert_eq!(got, cols, "{id}");
+        }
+    }
+
+    #[test]
+    fn the_ids_of_the_layouts_name_a_template_and_raw_has_none() {
+        for layout in LogcatLayout::ALL {
+            match layout.format_id() {
+                Some(id) => assert_eq!(logcat_template(layout), logcat_template_for_id(id), "{id}"),
+                None => assert_eq!((layout, logcat_template(layout)), (LogcatLayout::Raw, None)),
+            }
+        }
+        assert_eq!(logcat_template_for_id("builtin-logcat"), Some(LOGCAT_TEMPLATE));
+        assert_eq!(logcat_template_for_id("builtin-syslog"), None);
+        // The date token is the same piece of text in every template that has a date.
+        for t in [LOGCAT_TEMPLATE, LOGCAT_TIME_TEMPLATE, LOGCAT_LONG_TEMPLATE] {
+            assert!(t.contains(LOGCAT_DATE), "{t}");
+        }
+    }
+
+    #[test]
+    fn threadtime_reads_every_option_of_it() {
+        check(include_str!("adb/testdata/logcat_threadtime.txt"), "builtin-logcat", Some("12-17 08:36:07.701"), Some(START));
+        check(include_str!("adb/testdata/logcat_threadtime_usec.txt"), "builtin-logcat", Some("2026-12-17 08:36:07.701234"), Some(START));
+        check(include_str!("adb/testdata/logcat_threadtime_nsec_zone_uid.txt"), "builtin-logcat", Some("2026-12-17 08:36:07.701234567 +0700"), Some(START));
+        check(include_str!("adb/testdata/logcat_threadtime_epoch.txt"), "builtin-logcat", Some("1766000167.701"), Some(START));
+        check(include_str!("adb/testdata/logcat_threadtime_monotonic.txt"), "builtin-logcat", Some("91234.701"), Some(START));
+        // A short tag is read without its padding and its colon.
+        let tag = include_str!("adb/testdata/logcat_threadtime.txt").lines().nth(2).unwrap();
+        assert_eq!(read(&compiled("builtin-logcat"), tag)["message"], "Image decoding logging dropped!");
+    }
+
+    #[test]
+    fn time_reads_every_option_of_it() {
+        check(include_str!("adb/testdata/logcat_time.txt"), "builtin-logcat-time", Some("12-17 08:36:07.701"), Some(START));
+        check(include_str!("adb/testdata/logcat_time_year_zone_usec.txt"), "builtin-logcat-time", Some("2026-12-17 08:36:07.701234 +0700"), Some(START));
+        check(include_str!("adb/testdata/logcat_time_uid.txt"), "builtin-logcat-time", Some("12-17 08:36:07.701"), Some(START));
+        check(include_str!("adb/testdata/logcat_time_epoch.txt"), "builtin-logcat-time", Some("1766000167.701"), Some(START));
+        check(include_str!("adb/testdata/logcat_time_monotonic.txt"), "builtin-logcat-time", Some("91234.701"), Some(START));
+        let line = "12-17 08:36:07.701 D/Tag( 1234): msg";
+        assert_eq!(read(&compiled("builtin-logcat-time"), line)["pid"], "1234");
+        let five = "12-17 08:36:07.701 D/Tag(12345): msg";
+        assert_eq!(read(&compiled("builtin-logcat-time"), five)["pid"], "12345");
+    }
+
+    #[test]
+    fn the_layouts_without_a_date_read_their_columns() {
+        check(include_str!("adb/testdata/logcat_brief.txt"), "builtin-logcat-brief", None, Some(START));
+        check(include_str!("adb/testdata/logcat_brief_uid.txt"), "builtin-logcat-brief", None, Some(START));
+        check(include_str!("adb/testdata/logcat_tag.txt"), "builtin-logcat-tag", None, Some(START));
+        check(include_str!("adb/testdata/logcat_thread.txt"), "builtin-logcat-thread", None, Some(START));
+        check(include_str!("adb/testdata/logcat_thread_uid.txt"), "builtin-logcat-thread", None, Some(START));
+        // The tag in brackets at the end of a process line stays in its message.
+        let with_tag = format!("{START}  (ActivityManager)");
+        check(include_str!("adb/testdata/logcat_process.txt"), "builtin-logcat-process", None, Some(with_tag.as_str()));
+        check(include_str!("adb/testdata/logcat_process_uid.txt"), "builtin-logcat-process", None, Some(with_tag.as_str()));
+    }
+
+    #[test]
+    fn raw_has_no_format_and_android_studio_has_a_package() {
+        let f = compiled(STUDIO_FORMAT_ID);
+        let shown = include_str!("adb/testdata/logcat_studio.txt");
+        check(shown, STUDIO_FORMAT_ID, Some("2026-12-17 08:36:07.701"), Some(START));
+        let first = read(&f, shown.lines().next().unwrap());
+        assert_eq!((first["package"].as_str(), first["pid"].as_str(), first["tid"].as_str()), ("system_process", "626", "658"));
+        let hidden = include_str!("adb/testdata/logcat_studio_no_package.txt");
+        check(hidden, STUDIO_FORMAT_ID, Some("2026-12-17 08:36:07.701"), Some(START));
+        let first = read(&f, hidden.lines().next().unwrap());
+        assert_eq!(first["package"], "", "no package column in the copy");
+        // A message that starts like a level is still the message.
+        let line = "2026-12-17 08:36:07.701   5019-5019   Tag   com.example.app   D  E boom";
+        let m = read(&f, line);
+        assert_eq!((m["level"].as_str(), m["message"].as_str(), m["package"].as_str()), ("D", "E boom", "com.example.app"));
+        let m = read(&f, "2026-12-17 08:36:07.701   5019-5019   Tag   D  E boom");
+        assert_eq!((m["level"].as_str(), m["message"].as_str(), m["package"].as_str()), ("D", "E boom", ""));
+    }
+
+    #[test]
+    fn long_reads_its_header_lines_only() {
+        for (text, ts) in [
+            (include_str!("adb/testdata/logcat_long.txt"), "12-17 08:36:07.701"),
+            (include_str!("adb/testdata/logcat_long_year_zone_usec.txt"), "2026-12-17 08:36:07.701234 +0700"),
+            (include_str!("adb/testdata/logcat_long_uid.txt"), "12-17 08:36:07.701"),
+        ] {
+            let f = compiled("builtin-logcat-long");
+            let lines: Vec<&str> = text.lines().collect();
+            let m = read(&f, lines[0]);
+            assert_eq!(
+                (m["timestamp"].as_str(), m["pid"].as_str(), m["tid"].as_str(), m["level"].as_str(), m["module"].as_str()),
+                (ts, "626", "658", "I", "ActivityManager"),
+                "{:?}",
+                lines[0]
+            );
+            let headers = lines.iter().filter(|l| f.read(l).is_some()).count();
+            assert_eq!(headers, 6, "one header per record; the message lines and blank lines under it are not read");
+            assert!(f.read(START).is_none() && f.read("").is_none());
+            // The header of the next record.
+            assert_eq!(read(&f, lines[3])["module"], "nativeloader");
+        }
+    }
+
+    #[test]
+    fn since_boot_lines_go_to_an_uptime_column() {
+        let t = logcat_with_uptime(LOGCAT_TEMPLATE);
+        let f = compile_template(&t).unwrap();
+        assert_eq!(f.fields, ["uptime", "pid", "tid", "level", "module", "message"]);
+        let line = include_str!("adb/testdata/logcat_threadtime_monotonic.txt").lines().next().unwrap();
+        let m = read(&f, line);
+        assert_eq!((m["uptime"].as_str(), m["pid"].as_str(), m["message"].as_str()), ("91234.701", "626", START));
+        assert!(f.read(include_str!("adb/testdata/logcat_threadtime.txt").lines().next().unwrap()).is_none(), "a date is not an uptime");
+        // The `time` and `long` layouts have the same swap.
+        for t in [LOGCAT_TIME_TEMPLATE, LOGCAT_LONG_TEMPLATE] {
+            assert!(compile_template(&logcat_with_uptime(t)).unwrap().fields.iter().any(|x| x == "uptime"));
+        }
+    }
+
+    #[test]
+    fn a_raw_group_reads_nothing_and_may_be_optional() {
+        let f = compile_template("%{WORD:a} (?:%{INT}-)?%{WORD:b}").unwrap();
+        assert_eq!(f.fields, ["a", "b"]);
+        let m = |l: &str| f.read(l).map(|m| (l[m["a"].clone()].to_string(), l[m["b"].clone()].to_string()));
+        assert_eq!(m("x 12-y"), Some(("x".into(), "y".into())));
+        assert_eq!(m("x y"), Some(("x".into(), "y".into())));
+        // A literal bracket is still a literal one.
+        assert!(compile_template("(%{WORD:a})").unwrap().read("(x)").is_some());
+        assert!(compile_template("(?:%{WORD:a})").is_err(), "a field inside a raw group");
+        assert!(compile_template("(?:%{NOPE})").is_err());
+        assert!(compile_template("%{WORD:a} (?:x").is_err());
     }
 }

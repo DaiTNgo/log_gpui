@@ -42,7 +42,7 @@ fn menu(app: &Headless) -> Vec<String> {
 
 /// The Log Format submenu a Live row has, as the menu lists it (the formats the app has when none was added).
 fn log_format() -> Vec<&'static str> {
-    vec!["Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Log Format > Browser Console"]
+    vec!["Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > logcat (time)", "Log Format > logcat (brief)", "Log Format > logcat (process)", "Log Format > logcat (tag)", "Log Format > logcat (thread)", "Log Format > logcat (long)", "Log Format > logcat (Android Studio)", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Log Format > Browser Console", "Log Format > OTLP JSON Lines"]
 }
 
 /// `before`, the Log Format submenu, `after`.
@@ -242,6 +242,18 @@ fn live_log_spaces() {
     assert!(has(&app, "2 of 3"), "{:?}", texts(&app));
     palette_run(&mut app, "previous break", "pal-navigate-prev_break");
     assert!(has(&app, "2 of 3") && has(&app, "No Break before this line"), "{:?}", texts(&app));
+    // The keys: `r` and ⇧R, in the Main View.
+    app.press("id:gutter-1").unwrap();
+    settle(&mut app, 100);
+    app.press_key("r").unwrap();
+    settle(&mut app, 200);
+    assert!(has(&app, "2 of 3"), "r: {:?}", texts(&app));
+    app.press_key("r").unwrap();
+    settle(&mut app, 200);
+    assert!(has(&app, "3 of 3"), "{:?}", texts(&app));
+    app.press_key("shift+r").unwrap();
+    settle(&mut app, 200);
+    assert!(has(&app, "2 of 3"), "⇧R: {:?}", texts(&app));
 
     // ---- Load more on a file bigger than the Live Window (20): 10 older lines, Extended, back, the Full Read Limit (35).
     open_on(&mut app, "prod-2:/var/log/big/big.log");

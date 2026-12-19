@@ -301,6 +301,10 @@ fn device_files_browse() {
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/var/log/api/o").unwrap();
     until(&mut app, "a folder suggested", |a| shows(a, "id:dev-suggest-old"));
+    // A press on a suggestion takes it: the field stays a field, and goes on from the folder.
+    app.press("id:dev-suggest-old").unwrap();
+    settle(&mut app, 400);
+    assert!(shows(&app, "id:dev-path-hint") && !shows(&app, "id:dev-crumb-api") && !shows(&app, "id:dev-suggest-old"), "a press on a suggestion completes it: {:?}", texts(&app));
     app.press_key("tab").unwrap();
     settle(&mut app, 500);
     assert!(shows(&app, "id:dev-file-app.log"), "typing does not go there: {:?}", texts(&app));
@@ -371,7 +375,15 @@ fn device_files_browse() {
 
     // ---- Home: the signed-in user's home folder.
     app.press("id:dev-home").unwrap();
-    until(&mut app, "home", |a| shows(a, "id:dev-file-.profile"));
+    // Hidden files (a dot first) are hidden until the eye is pressed; it stays on.
+    until(&mut app, "home, only hidden files in it", |a| shows(a, "id:dev-files-only-hidden"));
+    assert!(!shows(&app, "id:dev-file-.profile"), "a hidden file stays hidden: {:?}", texts(&app));
+    app.press("id:dev-hidden").unwrap();
+    until(&mut app, "hidden files show", |a| shows(a, "id:dev-file-.profile"));
+    app.press("id:dev-hidden").unwrap();
+    until(&mut app, "hidden files hide again", |a| !shows(a, "id:dev-file-.profile"));
+    app.press("id:dev-hidden").unwrap();
+    until(&mut app, "hidden files show once more", |a| shows(a, "id:dev-file-.profile"));
 
     // ---- A double click on a file edits it (Follow is its own command): the editor opens that file alone.
     app.press("id:dev-file-.profile").unwrap();

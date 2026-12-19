@@ -9,7 +9,8 @@
 //! Bottom View builds its columns again whenever the layout changes, so
 //! nothing in the layout changes while dragging: `decide` (one pure solver) weighs
 //! where the pointer is, `drag_over` shows its plan (the tab row's boxes
-//! slid, or the overlay saying "Join tabs", "Split left" or "Split right")
+//! slid, the frame and insertion line of a join, or the overlay saying
+//! "Split left" or "Split right")
 //! and `drop_group` weighs the drop point again and applies that plan
 //! (ADR-0034).
 
@@ -195,17 +196,39 @@ const LINE_W: f32 = 2.0;
 /// The bands along the left and right edges of each column's body (under
 /// its tab row), in window points: where a drop makes a new column, shown
 /// faint while a group is held or dragged.
+#[cfg(test)]
 pub fn edge_bands(cols: &[Option<Rect>; MAX_COLS], bars: &[Option<Rect>; MAX_COLS]) -> Vec<Rect> {
+    edge_bands_but(cols, bars, &[false; MAX_COLS]).into_iter().flat_map(|(_, l, r)| [l, r]).collect()
+}
+
+/// `edge_bands`, as (column, left band, right band), without the columns
+/// marked in `skip` (where a drop makes no new column, so no band is shown).
+pub fn edge_bands_but(cols: &[Option<Rect>; MAX_COLS], bars: &[Option<Rect>; MAX_COLS], skip: &[bool; MAX_COLS]) -> Vec<(usize, Rect, Rect)> {
     let mut v = Vec::new();
     for c in 0..MAX_COLS {
         let Some(col) = cols[c] else { continue };
+        if skip[c] {
+            continue;
+        }
         let top = bars[c].map_or(col.y + size::BOTTOM_ROW_H, |b| b.y + b.h);
         let h = (col.y + col.h - top).max(0.0);
         let band = edge_band(col.w).min(col.w * 0.5);
-        v.push(Rect { x: col.x, y: top, w: band, h });
-        v.push(Rect { x: col.x + col.w - band, y: top, w: band, h });
+        v.push((c, Rect { x: col.x, y: top, w: band, h }, Rect { x: col.x + col.w - band, y: top, w: band, h }));
     }
     v
+}
+
+/// The columns where splitting group `k` off changes nothing: the one where
+/// it is alone (it would only be moved into a column of its own, as shown),
+/// so its edge bands are not drawn.
+pub(super) fn no_split_cols(w: Ws, k: FpTab) -> [bool; MAX_COLS] {
+    let l = w.bottom.layout.get();
+    let present = untracked(|| presence(w));
+    let mut skip = [false; MAX_COLS];
+    if let Some(c) = l.col(k) {
+        skip[c] = !l.column(c).into_iter().any(|o| o != k && present[idx(o)]);
+    }
+    skip
 }
 
 /// What a drop is weighed against: the Bottom View's measured frames (in
@@ -239,7 +262,8 @@ impl DropKind {
     pub fn label(self) -> &'static str {
         match self {
             DropKind::Reorder => "",
-            DropKind::Join => "Join tabs",
+            // The accent frame and the insertion line on the tab row say it.
+            DropKind::Join => "",
             DropKind::SplitLeft => "Split left",
             DropKind::SplitRight => "Split right",
         }
@@ -369,8 +393,7 @@ fn clear_preview(w: Ws) {
 /// A long press on a tab of group `k` at (`x`, `y`) in the window: the
 /// group is held up there (the preview at the pointer, the edge bands faint).
 pub(super) fn lift(w: Ws, k: FpTab, x: f32, y: f32) {
-    w.bottom.lifted.set(Some((k, x, y)));
-}
+    w.bottom.lifted.set(Some((k, x, y)));}
 
 /// The held group let go, or its drag begun: the app's own preview goes.
 pub(super) fn drop_lift(w: Ws) {
@@ -430,6 +453,12 @@ pub(super) fn bottom_touch(w: Ws, e: &TouchEvent) {
     let Some(p) = e.points.first() else { return };
     let (x, y) = (p.page.x.0, p.page.y.0);
     if e.phase != TouchPhase::Start {
+        return;
+    }
+    // A press on a tab is a grip that may start a drag: the column takes the
+    // focus when the tab is clicked (its own press), not now, or the buttons
+    // of the part the user works in would go from under the drag as it starts.
+    if w.bottom.group_at.get_untracked().iter().any(|g| g.is_some_and(|r| inside(r, x, y))) {
         return;
     }
     let col_at = w.bottom.col_at.get_untracked();
@@ -590,6 +619,16 @@ mod tests {
         let top = 100.0 + size::BOTTOM_ROW_H;
         assert_eq!(v[2], r(410.0, top, 80.0, 400.0 - top));
         assert_eq!(v[3], r(530.0, top, 80.0, 400.0 - top));
+    }
+
+    #[test]
+    fn a_skipped_column_has_no_edge_bands() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let cols = [Some(r(0.0, 100.0, 400.0, 300.0)), Some(r(410.0, 100.0, 400.0, 300.0)), None, None, None];
+        let bars = [None; MAX_COLS];
+        let v = edge_bands_but(&cols, &bars, &[true, false, false, false, false]);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].0, 1, "the column keeps its own number");
     }
 
     #[test]

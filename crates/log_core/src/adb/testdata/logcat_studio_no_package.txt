@@ -1,0 +1,8 @@
+2026-12-17 08:36:07.701    626-658    ActivityManager        I  Start proc 5019:com.example.app/u0a145 for service {com.example.app/com.example.app.SyncService}
+2026-12-17 08:36:07.715   5019-5019   nativeloader           D  Load libframework-connectivity-jni.so using APEX ns com_android_tethering
+2026-12-17 08:36:07.717   5019-5033   HWUI                   W  Image decoding logging dropped!
+2026-12-17 08:36:07.891    626-2107   Telecom                I  PhoneAccountRegistrar: Modify account
+2026-12-17 08:36:08.103   5019-5019   AndroidRuntime         E  FATAL EXCEPTION: main
+2026-12-17 08:36:08.103   5019-5019   AndroidRuntime         E  Process: com.example.app, PID: 5019
+2026-12-17 08:36:08.103   5019-5019   AndroidRuntime         E  java.lang.IllegalStateException: boom: not ready
+2026-12-17 08:36:08.116   5019-5019   Choreographer          V  Skipped 31 frames!  The application may be doing too much work on its main thread.

@@ -53,7 +53,9 @@ Resume by time needs the device's own time of the last line, which Arrival Time 
 
 Each layout is a built-in Log Format in `formats.rs` (ids `builtin-logcat-time`, `-brief`, `-process`, `-tag`, `-thread`, `-long`, `-studio`), templates built on a shared logcat date token that takes year/zone/fraction/epoch, and `(?:%{UID}\s+)?` before the pid. Auto-detect's logcat regex becomes one per layout, tried in order threadtime, time, studio, brief, thread, process, tag. A live Logcat with an Advanced layout sets its source's Log Format to the layout's format, so its columns are fixed from the first line (no detection on a stream).
 
-`long` needs multi-line records: the reader joins from a `[ … ]` header line to the next blank line. Spike 1.2 checks whether the Line Index's record reader (used by JSON and stack traces) takes a header-and-blank-line rule, or whether `long` is read by a small pre-step.
+The layout samples in `crates/log_core/src/adb/testdata/logcat_*.txt` are written by hand from the documented format, NOT captured on a device or copied from Android Studio (see the README there): tasks 1.2 and 1.3 stay open for a real capture, and what is guessed (the place of `-v uid` outside threadtime, Android Studio's exact columns, its Compact view, which is not read) is listed in that README.
+
+`long` needs multi-line records. Finding of spike 1.2: the Line Index has no record reader (a stored line is a row; what groups lines is the Parent Line and its Continuation Lines), so no pre-step is needed: the `logcat (long)` format reads the `[ … ]` header line (time, pid, tid, level, tag), and the message lines and the blank line that ends the record have no time, so they are the header's Continuation Lines and take its values (Rule 19). A record is one block (the Inspector shows it whole, Filter and Highlight Rules treat it as one), its message lines being rows under the header row, not joined into one row: joining would change the stored text and the line numbers.
 
 ### 6. Device filters are the user's, and said
 
@@ -65,6 +67,17 @@ A filter on the device drops lines before they reach the app. Sources says so ap
 - [Device-side filters drop lines the user later wants] → the Sources note; Edit… changes it in place.
 - [Arrival Time hides a phone's real ordering under USB bursts] → lines of one Logcat keep logcat's order; only their place among other sources is approximate, and the TIMESTAMP cell shows it in italics.
 - [Auto-detect mistakes `tag` lines (`I/Tag: msg`) for another log] → layouts are tried after the specific ones and need most of the first lines to match, as today.
+
+**Android release table** (`FIRST_RELEASE` in `crates/log_core/src/adb/advanced.rs`; **from AOSP history, not verified on emulators**: task 1.1 stays open until Android 7, 10 and 14 are tried). The first release (major number of `ro.build.version.release`) that takes the option; an empty or unknown release is taken to take everything. When unsure the table is low, so a word is greyed only when it is nearly certain to fail:
+
+| Option | First release | Notes |
+|---|---|---|
+| `-v usec` | 5 | the first draft of this design said 7: check on the Android 7 emulator and an older one if there is one |
+| `-v nsec` | 7 | |
+| `-v monotonic` | 7 | |
+| `--pid` | 7 | |
+| `-e` / `--regex` | 7 | the first draft said 8 |
+| `-v epoch`, `-v year`, `-v zone`, `-v uid`, `-T` | not checked | the plain Logcat already sends year, zone and uid; those that do not know them fail at once with logcat's own message |
 
 ## Migration Plan
 

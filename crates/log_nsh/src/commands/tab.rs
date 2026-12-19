@@ -925,7 +925,7 @@ fn header(w: Ws, page: &str, d: &Draft, c: &TermCmd) -> View {
                 .tooltip(tip("More".to_string()))
                 .test_id("cmd-more")
                 .on_press(move || more_menu(w, &mc))
-                .child(icon(ic::DOTS, size::ICON).text_color(rgb(pal::MUTED.get()))),
+                .child(more_dots(size::ICON).text_color(rgb(pal::MUTED.get()))),
         )
 }
 

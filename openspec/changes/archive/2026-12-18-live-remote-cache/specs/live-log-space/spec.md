@@ -28,6 +28,8 @@ Khi người dùng chọn lại tab, hệ thống SHALL hiện ngay các dòng t
 
 Bookmark của dòng còn trong Remote Cache SHALL vẫn trỏ tới dòng đó.
 
+Một Live Log Space còn theo Local Live File, Browser Console hoặc Logcat (text của chúng còn trong memory) SHALL thành Dormant như trước: bỏ mọi dòng, xoá Remote Cache của các Remote File trong nó, và theo lại các nguồn khi được chọn lại.
+
 #### Scenario: File được ghi thêm khi tab Dormant
 - **WHEN** tab "Checkout" giữ 100.000 dòng của `web1:/app/app.log` thành Dormant Tab, file được ghi thêm 5.000 dòng, rồi người dùng chọn lại tab
 - **THEN** 100.000 dòng hiện ngay từ Remote Cache, chỉ 5.000 dòng mới được đọc từ `web1` và hiện bên dưới, và không dòng nào lặp

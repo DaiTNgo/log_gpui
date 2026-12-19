@@ -1,7 +1,8 @@
 //! Moving through the Main View (headless, `nsh-testing`): a Static Log
 //! Space opens at line 1 with no current line, a click or the start of a
 //! text selection in a row makes it the current line, Next / Previous
-//! Bookmark stop at the first line of each Bookmark, the Break commands are
+//! Bookmark stop at the first line of each Bookmark, `u` / ⇧U, `w` / ⇧W go
+//! the same way by key (not while typing in Search), the Break commands are
 //! not listed on a Static Log Space, and the Time Gap mark: over its
 //! threshold, not across a stack trace, never copied, gone at once when the
 //! setting changes. Its own test binary (one open path per process).
@@ -43,7 +44,7 @@ fn run(app: &mut Headless, q: &str, id: &str) {
 }
 
 /// Line 2 comes 12.4 s after line 1; line 4 has a stack trace (5–7) and
-/// line 8 comes 20 s after it; then a line a second.
+/// line 8 comes 20 s after it; then a line a second, lines 15 and 22 WARN.
 fn log() -> String {
     let mut s = String::new();
     s.push_str("2026-12-08 10:00:00.100 INFO api first\n");
@@ -54,7 +55,8 @@ fn log() -> String {
         s.push_str(&format!("    at com.shop.Api.call{i}(Api.java:{i})\n"));
     }
     for i in 0..23 {
-        s.push_str(&format!("2026-12-08 10:00:{:02}.000 INFO api step {i}\n", 34 + i));
+        let level = if i == 7 || i == 14 { "WARN" } else { "INFO" };
+        s.push_str(&format!("2026-12-08 10:00:{:02}.000 {level} api step {i}\n", 34 + i));
     }
     s
 }
@@ -152,7 +154,54 @@ fn moves_by_landmarks_and_marks_time_gaps() {
     run(&mut app, "previous bookmark", "pal-navigate-prev_bookmark");
     assert!(has(&app, "10 of 30"), "{:?}", texts(&app));
 
-    // ---- The Break commands are not listed on a Static Log Space.
+    // ---- `u` and ⇧U do the same by key, in the Main View; a `u` typed in Search stays in the field.
+    app.press("id:gutter-1").unwrap();
+    settle(&mut app, 100);
+    assert!(has(&app, "1 of 30"), "{:?}", texts(&app));
+    app.type_text("id:search", "u").unwrap();
+    settle(&mut app, 150);
+    assert!(!has(&app, "10 of 30") && !has(&app, "20 of 30"), "a u typed in Search moves nothing: {:?}", texts(&app));
+    app.clear("id:search").unwrap();
+    app.press("id:gutter-1").unwrap();
+    settle(&mut app, 100);
+    app.press_key("u").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "10 of 30"), "u: {:?}", texts(&app));
+    app.press_key("u").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "20 of 30"), "u, the whole run in one go: {:?}", texts(&app));
+    app.press_key("u").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "20 of 30") && has(&app, "No Bookmark after this line"), "{:?}", texts(&app));
+    app.press_key("shift+u").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "10 of 30"), "⇧U: {:?}", texts(&app));
+
+    // ---- `w` and ⇧W: the lines with LEVEL WARN (15 and 22), no wrap.
+    app.press_key("w").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "15 of 30"), "w: {:?}", texts(&app));
+    app.press_key("w").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "22 of 30"), "{:?}", texts(&app));
+    app.press_key("w").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "22 of 30") && has(&app, "No warning after this line"), "{:?}", texts(&app));
+    app.press_key("shift+w").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "15 of 30"), "⇧W: {:?}", texts(&app));
+    app.press_key("shift+w").unwrap();
+    settle(&mut app, 300);
+    assert!(has(&app, "15 of 30") && has(&app, "No warning before this line"), "{:?}", texts(&app));
+    // Back to the line the next steps expect.
+    app.press_key("shift+u").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "10 of 30"), "{:?}", texts(&app));
+
+    // ---- The Break commands are not listed on a Static Log Space, and `r` does nothing there.
+    app.press_key("r").unwrap();
+    settle(&mut app, 150);
+    assert!(has(&app, "10 of 30"), "r on a Static Log Space: {:?}", texts(&app));
     app.press_key("mod+k").unwrap();
     settle(&mut app, 150);
     app.clear("id:pal-input").unwrap();

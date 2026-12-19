@@ -916,6 +916,22 @@ impl LiveFile {
                     false
                 }
             },
+            // Edit… changed what a Logcat reads: a Break says what it reads now, and the
+            // lines after it are read with the Log Format of its (new) layout.
+            SourceEvent::CommandChanged { .. } => {
+                if let Follow::Logcat(spec) = &self.what {
+                    let text = format!("{} · {}", self.shown_label(), spec.now_reads());
+                    self.breaks.entry(self.held()).and_modify(|t| {
+                        t.push_str(" · ");
+                        t.push_str(&text);
+                    }).or_insert(text);
+                    let lib = crate::formats::library();
+                    self.own = super::own_format(&lib, &self.what, LOGCAT_KEY);
+                }
+                // Its lines take Arrival Time, or not, by what the new layout carries.
+                self.arrival.new_generation();
+                false
+            }
             SourceEvent::Navigated { url } => {
                 let text = format!("{} · navigated to {url} {}", self.shown_label(), now());
                 self.breaks.insert(self.held(), text);
@@ -939,7 +955,12 @@ impl LiveFile {
                         }
                         if let Some(l) = self.lost.take() {
                             log::info!("live file {} on {}: reconnected after {} tries", self.name, self.device, l.tries);
-                            self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; it read on where it stopped", crate::os_words::shown_device_here(&self.device), l.at, now()));
+                            // A Logcat whose lines have no date cannot read on from the time of its last line.
+                            let went_on = match &self.what {
+                                Follow::Logcat(spec) if !log_core::adb::advanced::LogcatShape::of(&spec.advanced).date => "it reads from now on: lines in between may be missing",
+                                _ => "it read on where it stopped",
+                            };
+                            self.breaks.insert(self.held(), format!("{} · connection lost {} — back {}; {went_on}", crate::os_words::shown_device_here(&self.device), l.at, now()));
                         }
                     }
                     _ => {}
@@ -1432,6 +1453,7 @@ impl LiveSpace {
     }
 
     /// The same space with Row Order `order` (see [`Self::load_order`]).
+    #[cfg(test)]
     #[must_use]
     pub fn with_order(mut self, order: RowOrder) -> Self {
         self.load_order(order);
@@ -1601,6 +1623,8 @@ impl LiveSpace {
             return false;
         }
         let mut changed = false;
+        // A Logcat was edited: its own Log Format may have changed, so the files read again.
+        let mut reformat = false;
         let limits = self.limits;
         // What this pump did to the order: new lines at the end of each file,
         // older lines read above, and the files whose oldest lines left.
@@ -1612,6 +1636,7 @@ impl LiveSpace {
             // leaves it to the pump, off the UI thread).
             if self.paused.is_none() {
                 while let Some(ev) = f.pending.pop_front() {
+                    reformat |= matches!(ev, SourceEvent::CommandChanged { .. });
                     let structural = f.apply_noted(ev, &limits, i, &mut note);
                     self.rebuild |= structural;
                     changed = true;
@@ -1633,6 +1658,7 @@ impl LiveSpace {
                     changed = true;
                     continue;
                 }
+                reformat |= matches!(ev, SourceEvent::CommandChanged { .. });
                 let structural = f.apply_noted(ev, &limits, i, &mut note);
                 self.rebuild |= structural;
                 changed = true;
@@ -1644,6 +1670,10 @@ impl LiveSpace {
             }
         }
         self.record(note, &trimmed);
+        if reformat {
+            self.apply_format();
+            changed = true;
+        }
         changed
     }
 
@@ -3315,5 +3345,143 @@ mod tests {
         assert_eq!(resume.held_start(), Some(0), "held from the file's first byte");
         assert_eq!(shown(&mut s).0, before[..5].to_vec());
         assert_eq!(s.files[0].first, 0, "places kept");
+    }
+
+    /// Task 6.1 of live-remote-cache: memory and timings of a Live File of
+    /// `PROBE_LINES` lines (default 1.000.000) with a Live Window of
+    /// `PROBE_WINDOW` (default 100.000), its text in memory or (`PROBE_CACHE=1`)
+    /// in a Remote Cache. Run one at a time:
+    /// `PROBE_CACHE=1 cargo test --lib probe_remote_cache -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn probe_remote_cache() {
+        fn rss_mb() -> f64 {
+            let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().unwrap_or(0.0) / 1024.0
+        }
+        let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let (total, window) = (env("PROBE_LINES", 1_000_000), env("PROBE_WINDOW", 100_000));
+        let cache = std::env::var("PROBE_CACHE").is_ok_and(|v| v == "1");
+        let root = TempDir::new("probe");
+        let limits = Limits { window, step: window, full: total * 2 };
+        let (f, tx, _rx) = if cache { cached_fake(window, &root.0) } else { fake(window) };
+        let mut s = LiveSpace::new("probe".into(), limits);
+        s.add(f);
+        let start_rss = rss_mb();
+        let t = std::time::Instant::now();
+        let (mut end, mut cuts, mut cut_ms) = (0u64, 0usize, Vec::new());
+        let batch = 10_000;
+        for at in (0..total).step_by(batch) {
+            let l = lines(at, (at + batch).min(total));
+            let lens: Vec<u32> = l.iter().map(|x| x.len() as u32 + 1).collect();
+            end += lens.iter().map(|&n| u64::from(n)).sum::<u64>();
+            tx.try_send(SourceEvent::Tail { lines: l, generation: 0, bytes: lens, end_offset: end }).unwrap();
+            tx.try_send(SourceEvent::Checkpoint { generation: 0, inode: Some(3), server_end: end, head_hash: 1, tail_hash: 2 }).unwrap();
+            let before = s.files[0].held();
+            let p = std::time::Instant::now();
+            s.pump();
+            if s.files[0].held() < before + batch {
+                cuts += 1;
+                cut_ms.push(p.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        let fill = t.elapsed();
+        let _ = s.build(64, 8);
+        let held_rss = rss_mb();
+        let worst = cut_ms.iter().cloned().fold(0.0, f64::max);
+        let mean = if cut_ms.is_empty() { 0.0 } else { cut_ms.iter().sum::<f64>() / cut_ms.len() as f64 };
+        println!(
+            "probe {} lines={total} window={window}: held={} fill={:.0} ms, cuts={cuts} (pump with cut: mean {mean:.0} ms, worst {worst:.0} ms), rss {start_rss:.0} -> {held_rss:.0} MB (+{:.0}), held_bytes={}",
+            if cache { "cache" } else { "memory" },
+            s.files[0].held(),
+            fill.as_secs_f64() * 1000.0,
+            held_rss - start_rss,
+            s.files[0].held_bytes()
+        );
+        if cache {
+            let t = std::time::Instant::now();
+            s.sleep();
+            let slept = t.elapsed();
+            let asleep_rss = rss_mb();
+            let t = std::time::Instant::now();
+            s.wake(|_, _| {
+                let (_tx, events) = async_channel::unbounded();
+                let (commands, _rx) = async_channel::unbounded();
+                Ok(SourceHandle { events, commands })
+            });
+            let woke = t.elapsed();
+            let t = std::time::Instant::now();
+            let built = s.build(64, 8).map(|b| b.len()).unwrap_or(0);
+            let build = t.elapsed();
+            println!(
+                "probe cache sleep {:.0} ms (rss {asleep_rss:.0} MB), wake (index again) {:.0} ms, first build {:.0} ms of {built} rows, rss {:.0} MB",
+                slept.as_secs_f64() * 1000.0,
+                woke.as_secs_f64() * 1000.0,
+                build.as_secs_f64() * 1000.0,
+                rss_mb()
+            );
+        }
+    }
+
+    // ---- A Logcat with Advanced options (openspec logcat-advanced).
+
+    fn logcat_fake(spec: crate::device::LogcatSpec) -> (LiveFile, async_channel::Sender<SourceEvent>, async_channel::Receiver<SourceCommand>) {
+        let (tx, events) = async_channel::unbounded();
+        let (commands, rx) = async_channel::unbounded();
+        let f = LiveFile::new("logcat".into(), "pixel-7".into(), Follow::Logcat(spec), SourceHandle { events, commands }, IndexOptions::default(), 100);
+        (f, tx, rx)
+    }
+
+    fn lost_and_back(spec: crate::device::LogcatSpec) -> String {
+        let (f, tx, _rx) = logcat_fake(spec);
+        let mut s = LiveSpace::new("pixel-7".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
+        tx.try_send(SourceEvent::Status(SourceStatus::Reconnecting)).unwrap();
+        tx.try_send(SourceEvent::Status(SourceStatus::Live)).unwrap();
+        s.pump();
+        s.files[0].breaks.values().next().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_logcat_with_no_dates_says_it_reads_from_now_on_after_a_lost_connection() {
+        use log_core::adb::advanced::{LogcatAdvanced, LogcatLayout, LogcatTime};
+        let with = |advanced| crate::device::LogcatSpec { advanced, ..Default::default() };
+        for advanced in [
+            LogcatAdvanced { layout: LogcatLayout::Brief, ..Default::default() },
+            LogcatAdvanced { layout: LogcatLayout::Raw, ..Default::default() },
+            LogcatAdvanced { time: LogcatTime::SinceBoot, ..Default::default() },
+        ] {
+            let text = lost_and_back(with(advanced));
+            assert!(text.starts_with("pixel-7 · connection lost") && text.ends_with("it reads from now on: lines in between may be missing"), "{text}");
+        }
+        // With dates it resumes by time, as before.
+        for advanced in [LogcatAdvanced::default(), LogcatAdvanced { layout: LogcatLayout::Time, time: LogcatTime::Us, ..Default::default() }] {
+            let text = lost_and_back(with(advanced));
+            assert!(text.ends_with("it read on where it stopped"), "{text}");
+        }
+    }
+
+    #[test]
+    fn editing_a_logcat_leaves_a_break_with_what_it_reads_now() {
+        use log_core::adb::advanced::LogcatAdvanced;
+        let (f, tx, _rx) = logcat_fake(crate::device::LogcatSpec::default());
+        let mut s = LiveSpace::new("pixel-7".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::Append { lines: vec!["I/tag( 1): before".into()], bytes: vec![], streams: None, arrival_ms: None }).unwrap();
+        s.pump();
+        // Edit… gave the Logcat its new options; the source then says the command changed.
+        s.files[0].what = Follow::Logcat(crate::device::LogcatSpec { advanced: LogcatAdvanced { device_filter: "OkHttp:D *:S".into(), ..Default::default() }, ..Default::default() });
+        tx.try_send(SourceEvent::CommandChanged { from: "pixel-7:logcat".into(), to: "pixel-7:logcat · advanced".into() }).unwrap();
+        assert!(s.pump());
+        let text = s.files[0].breaks.get(&1).cloned().unwrap_or_default();
+        assert!(text.ends_with("now reads main, system, crash · filtered on the device: OkHttp:D *:S"), "{text}");
+        // A Command that is not a Logcat has no such Break (its Break comes from its own Edit…).
+        let (f, tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("prod-2".into(), Limits::default());
+        s.add(f);
+        tx.try_send(SourceEvent::CommandChanged { from: "a".into(), to: "b".into() }).unwrap();
+        s.pump();
+        assert!(s.files[0].breaks.is_empty());
     }
 }

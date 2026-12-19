@@ -426,6 +426,10 @@ pub fn install(w: Ws) {
         let _ = cols(w);
         let _ = w.fp.tabs.get();
         let _ = w.bottom.lists.get();
+        // The part the user works in shows its buttons after its box (the
+        // others do not): the box is wider or narrower with no change of
+        // layout, and a drop is weighed against the boxes as they are.
+        let _ = active(w);
         set_timeout(std::time::Duration::from_millis(16), move || {
             dnd::measure_view(w);
         });

@@ -287,6 +287,10 @@ pub fn builtin() -> Vec<Command> {
             }
         }),
         win("workspace.close_all_tabs", "Close All Tabs", None, |w| w.close_all_tabs()),
+        // Compare: two Runs of a Log Space side by side. New… asks (the picker) unless it is given arguments.
+        Command { asks: true, args: crate::compare::cmds::NEW_ARGS, ..Command::view("compare.new", "Compare", "New…", crate::compare::cmds::new) },
+        Command::view("compare.next", "Compare", "Next Difference", crate::compare::cmds::next),
+        Command::view("compare.previous", "Compare", "Previous Difference", crate::compare::cmds::previous),
         // The Log Space of the View (or whose File View it is): no question, Undo instead.
         Command { log_only: true, ..Command::view("workspace.remove_log_space", "Workspace", "Remove Log Space", remove_log_space) },
         all("dock.log_spaces", "Dock", "Log Spaces", None, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),
@@ -323,8 +327,8 @@ pub fn builtin() -> Vec<Command> {
         // Rows and Level Markers (agent-group-mcp 5.4, 5.6).
         vc::agent("navigate.go_to_row", "Navigate", "Go to Row", vc::GO_TO_ROW, vc::go_to_row),
         vc::agent("navigate.select_rows", "Navigate", "Select Rows", vc::SELECT_ROWS, vc::select_rows),
-        nav("navigate.next_warning", "Next Warning", None, |cx| vc::jump_warning(cx, true)),
-        nav("navigate.prev_warning", "Previous Warning", None, |cx| vc::jump_warning(cx, false)),
+        nav("navigate.next_warning", "Next Warning", Some(K::GoNextWarning), |cx| vc::jump_warning(cx, true)),
+        nav("navigate.prev_warning", "Previous Warning", Some(K::GoPrevWarning), |cx| vc::jump_warning(cx, false)),
         // The Bottom View is the window's (`bottom::install` puts in the one that also hides it).
         Command { keymap: Some(K::ToggleInspector), log_only: true, on: Some(|w| crate::bottom::in_sight(w, FpTab::Inspector)), ..Command::window("inspector.toggle", "Inspector", "Show / Hide", |w| crate::bottom::open_on(w, FpTab::Inspector)) },
         // Bookmarks, Markers, Highlight Rules, Focus Tabs with `args` (agent-group-mcp 5.5–5.7).

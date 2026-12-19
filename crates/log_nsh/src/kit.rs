@@ -99,6 +99,13 @@ pub(crate) mod pal {
         blend(ground, FG.get(), super::alpha::ROW_HOVER_BLEND)
     }
 
+    /// A button's ground under the pointer when it sits on a row or tab
+    /// that already shows HOVER: HOVER a step darker (lighter on a dark
+    /// Theme), so the button stands out from the row around it.
+    pub fn hover_in_hover() -> u32 {
+        blend(HOVER.get(), FG.get(), super::alpha::HOVER_STRONG)
+    }
+
     /// `color` laid over BG at `alpha` (0..1): a lighter ground of the same hue.
     pub fn tint(color: u32, alpha: f32) -> u32 {
         blend(BG.get(), color, alpha)
@@ -121,6 +128,8 @@ pub(crate) mod ic {
     pub const PEN: &str = "M10.5 2.5l3 3L6 13H3v-3z";
     pub const DOTS: &str = "M3.5 8h.01 M8 8h.01 M12.5 8h.01";
     pub const PLAY: &str = "M4 2.5l9 5.5-9 5.5z";
+    /// Two panes side by side (Compare).
+    pub const COMPARE: &str = "M2 3h5v10H2z M9 3h5v10H9z";
     pub const GEAR: &str = "M8 5.7a2.3 2.3 0 1 1 0 4.6a2.3 2.3 0 0 1 0-4.6z M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4";
     pub const SEARCH: &str = "M7 2.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 0 1 0-9z M10.3 10.3L14 14";
     pub const CLOCK: &str = "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 0 1 0-11z M8 5v3.2l2.2 1.4";
@@ -479,6 +488,13 @@ pub(crate) fn icon(path: &'static str, size: f32) -> nsh_core::element::Svg {
     svg(ImageSrc::svg_markup(&markup)).w(px(size)).h(px(size)).flex_none()
 }
 
+/// The "more" mark (⋯): three filled dots, `size` points square, larger and
+/// clearer than a stroked path would draw them.
+pub(crate) fn more_dots(size: f32) -> nsh_core::element::Svg {
+    const MARKUP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g fill="currentColor"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></g></svg>"#;
+    svg(ImageSrc::svg_markup(MARKUP)).w(px(size)).h(px(size)).flex_none()
+}
+
 pub(crate) fn mono(s: impl IntoReactive<SharedString>) -> Text {
     text(s).font_family(mono_family()).text_size(px(data_font::size())).whitespace_nowrap()
 }
@@ -734,6 +750,22 @@ pub(crate) trait HoverBg: Interactive {
 }
 
 impl<T: Interactive> HoverBg for T {}
+
+/// The stronger ground under the pointer, for a button inside a row or tab
+/// that already shows HOVER (`pal::hover_in_hover`).
+pub(crate) trait HoverInHoverBg: Interactive {
+    fn hover_in_hover_bg(self) -> Self {
+        self.hover(|s| s.bg(rgb(pal::hover_in_hover())))
+    }
+}
+
+impl<T: Interactive> HoverInHoverBg for T {}
+
+/// A `w`×`h` button inside a row or tab: the pointer cursor, and the
+/// stronger hover ground, so it shows over the row's own HOVER.
+pub(crate) fn inner_box_btn(w: f32, h: f32, radius: f32) -> View {
+    view().cursor_pointer().hover_in_hover_bg().w(px(w)).h(px(h)).rounded(px(radius)).items_center().justify_center()
+}
 
 /// Something to press: the pointer cursor, and the HOVER ground under it.
 pub(crate) fn pressable() -> View {
