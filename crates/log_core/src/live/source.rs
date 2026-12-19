@@ -316,6 +316,14 @@ pub enum SourceEvent {
     /// (`None` when it could not be counted).
     TotalLines(Option<usize>),
     Break { kind: BreakKind },
+    /// A Break in its own words: a Log Terminal's Run starts ("▶ npm run dev
+    /// · ~/app") or ends ("exit 0", "stopped · exit 130"). With
+    /// `starts_generation` the lines after it are a new Generation (line
+    /// numbers from 1).
+    Marker { text: String, starts_generation: bool },
+    /// The state of a Log Terminal changed (its pending line, whether a
+    /// command runs, its folder): the app reads it from the terminal's link.
+    TerminalChanged,
     /// A tab read by a Browser Console moved to another page: a Break
     /// "navigated to <url>", with the same Generation (the line numbers go
     /// on). `url` is the new URL, as the tab says it.

@@ -156,6 +156,12 @@ impl Terminal {
         let _ = self.control.try_send(control);
     }
 
+    /// A handle to type into this terminal and read its state, that outlives
+    /// nothing: it stops working when the terminal is dropped.
+    pub fn link(&self) -> super::source::TerminalLink {
+        super::source::TerminalLink::new(self.control.clone(), self.state.clone())
+    }
+
     pub fn state(&self) -> TerminalState {
         self.state.lock().unwrap().clone()
     }

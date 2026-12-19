@@ -224,3 +224,73 @@ fn shutting_down_kills_the_shell_and_its_command() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[test]
+fn the_source_makes_each_command_a_generation_with_breaks_and_arrival_times() {
+    use log_core::live::{LineSource, SourceEvent};
+    use log_core::terminal::TerminalSource;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    unsafe { std::env::set_var("HOME", &home) };
+    unsafe { std::env::remove_var("ZDOTDIR") };
+    let (source, link) = TerminalSource::new(TerminalConfig {
+        shell: "/bin/zsh".into(),
+        folder: home.canonicalize().unwrap(),
+        support_dir: dir.path().join("support"),
+        cols: 120,
+        rows: 40,
+        start_now: true,
+    });
+    let handle = source.spawn();
+    let mut events = Vec::new();
+    let mut take_until = |events: &mut Vec<SourceEvent>, what: &str, done: &dyn Fn(&[SourceEvent]) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done(events) {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}: {events:?}");
+            match handle.events.try_recv() {
+                Ok(e) => events.push(e),
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    };
+    take_until(&mut events, "the shell", &|_| link.state().phase == Phase::Idle);
+    link.send(Control::Submit("echo one".into()));
+    take_until(&mut events, "the end of the first run", &|e| e.iter().filter(|e| matches!(e, SourceEvent::Marker { .. })).count() >= 2);
+    link.send(Control::Submit("echo two".into()));
+    take_until(&mut events, "the end of the second run", &|e| e.iter().filter(|e| matches!(e, SourceEvent::Marker { .. })).count() >= 4);
+
+    let markers: Vec<(&str, bool)> = events
+        .iter()
+        .filter_map(|e| match e {
+            SourceEvent::Marker { text, starts_generation } => Some((text.as_str(), *starts_generation)),
+            _ => None,
+        })
+        .collect();
+    assert!(markers[0].0.starts_with("▶ echo one · ") && markers[0].1);
+    assert_eq!(markers[1], ("exit 0", false));
+    assert!(markers[2].0.starts_with("▶ echo two · ") && markers[2].1);
+    assert_eq!(markers[3], ("exit 0", false));
+    let appended: Vec<(&Vec<String>, Option<i64>)> = events
+        .iter()
+        .filter_map(|e| match e {
+            SourceEvent::Append { lines, arrival_ms, .. } => Some((lines, *arrival_ms)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(appended.len(), 2);
+    assert_eq!(appended[0].0, &vec!["one".to_string()]);
+    assert_eq!(appended[1].0, &vec!["two".to_string()]);
+    assert!(appended.iter().all(|(_, at)| at.is_some()));
+    // Order: Break, lines, Break.
+    let kinds: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            SourceEvent::Marker { .. } => Some("marker"),
+            SourceEvent::Append { .. } => Some("append"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, ["marker", "append", "marker", "marker", "append", "marker"]);
+    handle.send(log_core::live::SourceCommand::Close);
+}
