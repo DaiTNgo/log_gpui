@@ -217,9 +217,7 @@ fn devices_dock_and_device_tab() {
     // ---- At the top folder, "Up one folder" stays (off): the path field does not move (ticket 23, row 8).
     let (path, list) = (bounds(&app, "dev-path"), bounds(&app, "dev-drop-target"));
     assert!(shows(&app, "id:dev-selection"), "the selection bar is there with nothing ticked (ticket 23, row 6)");
-    // The path is a breadcrumb: a click makes it a field.
-    app.press("id:dev-path").unwrap();
-    settle(&mut app, 200);
+    // The path is a field, the same box before and after it is typed in.
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/").unwrap();
     app.submit("id:dev-path").unwrap();
@@ -228,8 +226,6 @@ fn devices_dock_and_device_tab() {
 
     // ---- Glob guidance only while a glob is typed; it picks what matches. The list does not move (ticket 23, row 9).
     assert!(!shows(&app, "id:dev-glob-hint"));
-    app.press("id:dev-path").unwrap();
-    settle(&mut app, 200);
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/var/log/api/*.log").unwrap();
     settle(&mut app, 300);
@@ -264,8 +260,6 @@ fn devices_dock_and_device_tab() {
     until(&mut app, "listed after upload", |a| has(a, "build.tar.gz"));
 
     // ---- Select, then Follow: opens the files as a Live Log Space.
-    app.press("id:dev-path").unwrap();
-    settle(&mut app, 200);
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/var/log/api/").unwrap();
     app.submit("id:dev-path").unwrap();

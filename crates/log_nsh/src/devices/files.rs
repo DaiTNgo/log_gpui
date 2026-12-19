@@ -36,12 +36,14 @@ const SUGGEST_MAX: usize = 8;
 const SUGGEST_WAIT_MS: u64 = 300;
 /// The suggestions' width at least: a folder name of about 24 letters.
 const SUGGEST_W: f32 = 200.0;
-/// How long the path field waits after losing focus before it turns back into the breadcrumb:
+/// How long the path field waits after losing focus before it counts as left:
 /// a press on a suggestion takes the focus first and is only a press a moment later.
 const PATH_BLUR_WAIT_MS: u64 = 150;
+/// How long after an edit begins the field is focused and its path selected (once it is laid out).
+const PATH_FOCUS_WAIT_MS: u64 = 30;
 /// A press on a suggestion not let go within this long is given up.
 const PICK_ABORT_MS: u64 = 2000;
-/// The path's breadcrumb and its field are the same box: the same border, and the same space before the first letter.
+/// The path field's space before the first letter.
 const PATH_PAD: f32 = sp::SM + sp::XXS;
 /// The floating dialogs of Files: their width, and how much the panel behind them dims.
 const DIALOG_W: f32 = 300.0;
@@ -439,7 +441,7 @@ fn short(p: &str) -> String {
 }
 
 thread_local! {
-    /// Whether each Device's path shows as a field (else its breadcrumb): ⌘L sets it.
+    /// Whether each Device's path is being edited: ⌘L sets it.
     static PATH_EDIT: std::cell::RefCell<std::collections::HashMap<String, Signal<bool>>> = Default::default();
 }
 
@@ -460,10 +462,9 @@ fn suggestions(typed: &str, folders: &[String], show_hidden: bool) -> Vec<String
     folders.iter().filter(|f| (hidden_ok || !files_view::is_hidden(f)) && f.to_lowercase().starts_with(&part) && f.to_lowercase() != part).take(SUGGEST_MAX).cloned().collect()
 }
 
-/// The path: a breadcrumb whose parts go to their folder; a click on it or
-/// ⌘L makes it a field where a folder goes there on Enter, a file selects
-/// it, a glob picks what it matches (at once, in this folder). Back,
-/// Forward, Up and Home before it.
+/// The path: a field where a folder goes there on Enter, a file selects it,
+/// a glob picks what it matches (at once, in this folder); ⌘L focuses it.
+/// Back, Forward, Up and Home before it.
 fn path_row(w: Ws, name: &str) -> View {
     let devs = w.dev;
     let n = name.to_string();
@@ -517,206 +518,213 @@ fn path_row(w: Ws, name: &str) -> View {
             }
         }
     };
-    let field = {
+    // The path is only an input: it follows where Files is, and nothing moves when it is clicked or left.
+    let anchor = element_ref();
+    // What the field shows: the path; while it is not edited and too long for the field, its end.
+    let box_w = signal(0.0f32);
+    let display = signal(String::new());
+    effect(move || {
+        let full = path_sig.get();
+        let shown = if editing.get() {
+            full
+        } else {
+            let char_w = font::SM * (font::MONO_CHAR_W / font::MONO);
+            let room = box_w.get() - 2.0 * PATH_PAD - 2.0;
+            let cap = if room > 0.0 { (room / char_w).floor() as usize } else { 0 };
+            files_view::tail_fit(&full, cap.saturating_sub(1))
+        };
+        if display.get_untracked() != shown {
+            display.set(shown);
+        }
+    });
+    // What the path was when the edit began: Esc puts it back.
+    let before = signal(String::new());
+    let shown = computed({
         let n = n.clone();
-        let typed = typed.clone();
         move || {
-            let before = devs.rt_with(&n, |rt| rt.path.clone());
-            path_sig.set(before.clone());
-            picking.set(false);
-            let shown = computed({
-                let n = n.clone();
-                move || {
-                    let s = path_sig.get();
-                    let dir = device::dir_of(&s);
-                    let folders: Vec<String> = devs.rt_with(&n, |rt| {
-                        if rt.dir == dir {
-                            match &rt.entries {
-                                Some(Ok(v)) => v.iter().filter(|e| e.is_dir).map(|e| e.name.clone()).collect(),
-                                _ => Vec::new(),
-                            }
-                        } else {
-                            other.with(|o| o.as_ref().filter(|o| o.0 == dir).map(|o| o.1.clone()).unwrap_or_default())
-                        }
-                    });
-                    suggestions(&s, &folders, devs.fview.get().hidden)
+            if !editing.get() {
+                return Vec::new();
+            }
+            let s = path_sig.get();
+            let dir = device::dir_of(&s);
+            let folders: Vec<String> = devs.rt_with(&n, |rt| {
+                if rt.dir == dir {
+                    match &rt.entries {
+                        Some(Ok(v)) => v.iter().filter(|e| e.is_dir).map(|e| e.name.clone()).collect(),
+                        _ => Vec::new(),
+                    }
+                } else {
+                    other.with(|o| o.as_ref().filter(|o| o.0 == dir).map(|o| o.1.clone()).unwrap_or_default())
                 }
             });
-            let anchor = element_ref();
-            let complete = {
-                let typed = typed.clone();
+            suggestions(&s, &folders, devs.fview.get().hidden)
+        }
+    });
+    let complete = {
+        let typed = typed.clone();
+        let anchor = anchor.clone();
+        move |pick: &str| {
+            let s = path_sig.get_untracked();
+            typed(&format!("{}{pick}/", device::dir_of(&s)));
+            // A press on a suggestion took the focus: the field has it back, the caret at the end, to go on typing.
+            picking.set(false);
+            anchor.focus();
+            // Once the new text is in the field: a caret set before it would stay where the old text ended, and the
+            // field would not scroll to it.
+            let anchor = anchor.clone();
+            set_timeout(std::time::Duration::from_millis(PATH_FOCUS_WAIT_MS), move || {
+                let end = path_sig.get_untracked().encode_utf16().count() as u32;
+                anchor.focus();
+                anchor.set_selection(end, end);
+                anchor.scroll_to_end(false);
+            });
+        }
+    };
+    // An edit begins (a click, ⌘L, Tab onto the field): the path is remembered, the field focused, the whole path selected.
+    effect({
+        let n = n.clone();
+        let anchor = anchor.clone();
+        move || {
+            if editing.get() {
+                // Untracked: the path typed after this must not be taken for the one before.
+                before.set(untracked(|| devs.rt_with(&n, |rt| rt.path.clone())));
+                picking.set(false);
                 let anchor = anchor.clone();
-                move |pick: &str| {
-                    let s = path_sig.get_untracked();
-                    typed(&format!("{}{pick}/", device::dir_of(&s)));
-                    // A press on a suggestion took the focus: the field has it back, the caret at the end, to go on typing.
-                    picking.set(false);
+                set_timeout(std::time::Duration::from_millis(PATH_FOCUS_WAIT_MS), move || {
                     anchor.focus();
-                    let end = path_sig.get_untracked().encode_utf16().count() as u32;
-                    anchor.set_selection(end, end);
+                    anchor.select_all();
+                });
+            }
+        }
+    });
+    let field = {
+        let (na, nb, nc, nd, ne) = (n.clone(), n.clone(), n.clone(), n.clone(), n.clone());
+        let typed2 = typed.clone();
+        let (anchor2, anchor3) = (anchor.clone(), anchor.clone());
+        input()
+            .element_ref(&anchor)
+            .w_full()
+            .h(px(size::ROW_H))
+            .px(px(PATH_PAD))
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(rgb(pal::ACCENT_BORDER.get()))
+            .bg(rgb(pal::BG.get()))
+            .font_family(crate::kit::mono_family())
+            .text_size(px(font::SM))
+            .placeholder("/var/log/…")
+            .label("Type a folder and press Enter to go there, a file to select it, or a glob such as /var/log/api/*.log. Tab completes a folder, Esc goes back.")
+            .value(display)
+            .select_text_on_focus(true)
+            .on_focus(move || {
+                super::set_list_focus(devs, &na, false);
+                super::set_path_focus(&na, true);
+                editing.set(true);
+            })
+            .on_blur(move || {
+                super::set_path_focus(&nb, false);
+                // Later, and not while a suggestion is pressed: its press would find it gone.
+                let nb = nb.clone();
+                set_timeout(std::time::Duration::from_millis(PATH_BLUR_WAIT_MS), move || {
+                    if !picking.get_untracked() && !super::path_focus(&nb) && editing.get_untracked() {
+                        // Left without Enter: the path goes back to where Files is.
+                        let b = before.get_untracked();
+                        devs.update(&nb, |rt| rt.path = b.clone());
+                        path_sig.set(b);
+                        editing.set(false);
+                    }
+                });
+            })
+            .on_change(move |s: &str| {
+                // Only edits made while the field has focus count: the
+                // Terminal's hidden input can report stray edits to it.
+                if super::path_focus(&nc) {
+                    typed2(s);
                 }
-            };
-            // Tab takes the first folder suggested.
-            on_key_with("tab", KeyOptions { when: When::Always, ..KeyOptions::default() }, {
+            })
+            .on_key_press(move |k: &str| {
+                if k.eq_ignore_ascii_case("escape") {
+                    let b = before.get_untracked();
+                    devs.update(&nd, |rt| rt.path = b.clone());
+                    path_sig.set(b);
+                    editing.set(false);
+                    anchor2.blur();
+                }
+            })
+            .on_submit(move |s: &str| {
+                editing.set(false);
+                anchor3.blur();
+                super::list(w, &ne, s);
+            })
+            .test_id("dev-path")
+    };
+    let np = n.clone();
+    let path_box = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(size::ROW_H))
+        .relative()
+        .on_layout(move |b: &Bounds<Points>| box_w.set(b.size.width.0))
+        // Tab takes the first folder suggested, while the path is edited.
+        .child(when(move || editing.get(), {
+            let complete = complete.clone();
+            move || {
                 let complete = complete.clone();
-                move |_| {
+                on_key_with("tab", KeyOptions { when: When::Always, ..KeyOptions::default() }, move |_| {
                     if let Some(first) = shown.get_untracked().first() {
                         complete(first);
                     }
-                }
-            });
-            let (na, nb, nc, nd) = (n.clone(), n.clone(), n.clone(), n.clone());
-            let typed2 = typed.clone();
-            let before2 = before.clone();
-            let np = n.clone();
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .child(
-                    input()
-                        .element_ref(&anchor)
-                        .h(px(size::ROW_H))
-                        .px(px(PATH_PAD))
-                        .rounded(px(radius::MD))
+                });
+                view()
+            }
+        }))
+        .child(field)
+        .child(dynamic(move || {
+            let v = shown.get();
+            if v.is_empty() {
+                return view();
+            }
+            let complete = complete.clone();
+            let np = np.clone();
+            view().child(
+                overlay().anchor(&anchor).placement(Placement::Bottom).align(Align::Start).offset(Points(sp::XXS)).child(
+                    view()
+                        .min_w(px(SUGGEST_W))
+                        .py(px(sp::XS))
+                        .rounded(px(radius::LG))
                         .border_1()
-                        .border_color(rgb(pal::ACCENT_BORDER.get()))
+                        .border_color(rgb(pal::LINE.get()))
                         .bg(rgb(pal::BG.get()))
-                        .font_family(crate::kit::mono_family())
-                        .text_size(px(font::SM))
-                        .placeholder("/var/log/…")
-                        .label("Type a folder and press Enter to go there, a file to select it, or a glob such as /var/log/api/*.log. Tab completes a folder, Esc goes back.")
-                        .value(path_sig)
-                        .auto_focus(true)
-                        .select_text_on_focus(true)
-                        .on_focus(move || {
-                            super::set_list_focus(devs, &na, false);
-                            super::set_path_focus(&na, true)
-                        })
-                        .on_blur(move || {
-                            super::set_path_focus(&nb, false);
-                            // Later, and not while a suggestion is pressed: its press would find it gone.
-                            let nb = nb.clone();
-                            set_timeout(std::time::Duration::from_millis(PATH_BLUR_WAIT_MS), move || {
-                                if !picking.get_untracked() && !super::path_focus(&nb) {
-                                    editing.set(false);
-                                }
-                            });
-                        })
-                        .on_change(move |s: &str| {
-                            // Only edits made while the field has focus count: the
-                            // Terminal's hidden input can report stray edits to it.
-                            if super::path_focus(&nc) {
-                                typed2(s);
-                            }
-                        })
-                        .on_key_press(move |k: &str| {
-                            if k.eq_ignore_ascii_case("escape") {
-                                let b = before2.clone();
-                                devs.update(&nd, |rt| rt.path = b.clone());
-                                path_sig.set(b);
-                                editing.set(false);
-                            }
-                        })
-                        .on_submit(move |s: &str| {
-                            editing.set(false);
-                            super::list(w, &n, s);
-                        })
-                        .test_id("dev-path"),
-                )
-                .child(dynamic(move || {
-                    let v = shown.get();
-                    if v.is_empty() {
-                        return view();
-                    }
-                    let complete = complete.clone();
-                    let np = np.clone();
-                    view().child(
-                        overlay().anchor(&anchor).placement(Placement::Bottom).align(Align::Start).offset(Points(sp::XXS)).child(
-                            view()
-                                .min_w(px(SUGGEST_W))
-                                .py(px(sp::XS))
-                                .rounded(px(radius::LG))
-                                .border_1()
-                                .border_color(rgb(pal::LINE.get()))
-                                .bg(rgb(pal::BG.get()))
-                                .test_id("dev-path-suggest")
-                                .children(v.into_iter().enumerate().map(move |(i, f)| {
-                                    let complete = complete.clone();
-                                    let f2 = f.clone();
+                        .test_id("dev-path-suggest")
+                        .children(v.into_iter().enumerate().map(move |(i, f)| {
+                            let complete = complete.clone();
+                            let f2 = f.clone();
+                            let np = np.clone();
+                            row_btn()
+                                .h(px(size::ROW_H))
+                                .gap(px(sp::SM))
+                                .px(px(sp::LG))
+                                .focusable(false)
+                                .test_id(&format!("dev-suggest-{f}"))
+                                .on_press_down(move || {
+                                    picking.set(true);
+                                    // A press let go elsewhere picks nothing: the field is then left.
                                     let np = np.clone();
-                                    row_btn()
-                                        .h(px(size::ROW_H))
-                                        .gap(px(sp::SM))
-                                        .px(px(sp::LG))
-                                        .focusable(false)
-                                        .test_id(&format!("dev-suggest-{f}"))
-                                        .on_press_down(move || {
-                                            picking.set(true);
-                                            // A press let go elsewhere picks nothing: the field then goes back to the breadcrumb.
-                                            let np = np.clone();
-                                            set_timeout(std::time::Duration::from_millis(PICK_ABORT_MS), move || {
-                                                if picking.get_untracked() && !super::path_focus(&np) {
-                                                    picking.set(false);
-                                                    editing.set(false);
-                                                }
-                                            });
-                                        })
-                                        .on_press(move || complete(&f2))
-                                        .child(icon(ic::FOLDER, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
-                                        .child(mono(format!("{f}/")).flex_1().text_size(px(font::SM)).text_color(rgb(pal::FG.get())))
-                                        .child(mono(if i == 0 { "Tab" } else { "" }).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
-                                })),
-                        ),
-                    )
-                }))
-        }
-    };
-    let crumbs = {
-        let n = n.clone();
-        move || {
-            let p = path_sig.get();
-            let dir = device::dir_of(&p);
-            let last = p[dir.len().min(p.len())..].to_string();
-            let mut row = pressable()
-                .flex_1()
-                .min_w(px(0.0))
-                .h(px(size::ROW_H))
-                .flex_row()
-                .items_center()
-                .gap(px(sp::XXS))
-                .px(px(PATH_PAD - sp::XXS))
-                .rounded(px(radius::MD))
-                .border_1()
-                .border_color(rgb(pal::LINE.get()))
-                .bg(rgb(pal::BG.get()))
-                .overflow_hidden()
-                .label(format!("{p} — click or {} to type a path", crate::palette_ui::key_label("mod+l")))
-                .test_id("dev-path")
-                .on_press(move || editing.set(true));
-            let seg = |label: String, to: String, id: String| {
-                let n = n.clone();
-                pressable()
-                    .flex_none()
-                    .px(px(sp::XXS))
-                    .rounded(px(radius::SM))
-                    .hover_bg()
-                    .test_id(&id)
-                    .on_press(move || super::list(w, &n, &to))
-                    .child(mono(label).text_size(px(font::SM)).text_color(rgb(pal::FG2.get())))
-            };
-            row = row.child(seg("/".to_string(), "/".to_string(), "dev-crumb-root".to_string()));
-            let mut at = String::from("/");
-            for part in dir.trim_matches('/').split('/').filter(|s| !s.is_empty()) {
-                at.push_str(part);
-                at.push('/');
-                row = row.child(seg(part.to_string(), at.clone(), format!("dev-crumb-{part}"))).child(mono("›").text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())));
-            }
-            if !last.is_empty() {
-                row = row.child(mono(last).truncate().text_size(px(font::SM)).text_color(rgb(pal::ACCENT.get())).test_id("dev-crumb-last"));
-            }
-            row
-        }
-    };
+                                    set_timeout(std::time::Duration::from_millis(PICK_ABORT_MS), move || {
+                                        if picking.get_untracked() && !super::path_focus(&np) {
+                                            picking.set(false);
+                                            editing.set(false);
+                                        }
+                                    });
+                                })
+                                .on_press(move || complete(&f2))
+                                .child(icon(ic::FOLDER, size::ICON_SM).text_color(rgb(pal::MUTED.get())))
+                                .child(mono(format!("{f}/")).flex_1().text_size(px(font::SM)).text_color(rgb(pal::FG.get())))
+                                .child(mono(if i == 0 { "Tab" } else { "" }).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))
+                        })),
+                ),
+            )
+        }));
     let (nb, nf) = (n.clone(), n.clone());
     view()
         .flex_none()
@@ -746,7 +754,7 @@ fn path_row(w: Ws, name: &str) -> View {
                     tool(tic::UP, if up { "Up one folder".to_string() } else { "At the top folder".to_string() }, "dev-up", up, false, move || super::go_up(w, &n))
                 }))
                 .child(tool(tic::HOME, "Home folder".to_string(), "dev-home", true, false, move || super::go_home(w, &nh)))
-                .child(dynamic(move || if editing.get() { untracked(field.clone()) } else { untracked(crumbs.clone()) }))
+                .child(path_box)
                 // The Filter opens in this row, where its button was (as Explorer's search box
                 // beside the path): the list below does not move.
                 .child(dynamic({

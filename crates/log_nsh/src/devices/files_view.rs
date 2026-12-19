@@ -108,6 +108,17 @@ pub fn sorted<'a>(entries: &'a [FileEntry], v: FilesView) -> Vec<&'a FileEntry> 
     out
 }
 
+/// `text` as it shows in a field `cap` characters wide: the whole of it, or
+/// "…" and its last `cap - 1` characters, so a long path shows the folder it ends in.
+pub fn tail_fit(text: &str, cap: usize) -> String {
+    let n = text.chars().count();
+    if n <= cap || cap < 2 {
+        return text.to_string();
+    }
+    let tail: String = text.chars().skip(n - (cap - 1)).collect();
+    format!("…{tail}")
+}
+
 /// Whether the quick Filter keeps `name`: it holds `filter`, any case; an empty Filter keeps all.
 pub fn kept(name: &str, filter: &str) -> bool {
     let f = filter.trim();
@@ -255,6 +266,15 @@ mod tests {
 
     fn names(v: Vec<&FileEntry>) -> Vec<&str> {
         v.into_iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_long_path_shows_its_end() {
+        assert_eq!(tail_fit("/var/log/", 20), "/var/log/");
+        assert_eq!(tail_fit("/root/trophy/apps/api/", 10), "…apps/api/");
+        assert_eq!(tail_fit("/root/trophy/apps/api/", 10).chars().count(), 10);
+        assert_eq!(tail_fit("/root/ünï/", 5), "…ünï/", "by characters, not bytes");
+        assert_eq!(tail_fit("/a/b", 0), "/a/b", "no width known: all of it");
     }
 
     #[test]
