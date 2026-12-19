@@ -1,5 +1,7 @@
 # 0033. ADB Goes Through The Local adb Server; The adb Program Only Starts It And Pairs
 
+> **Revised 2026-12-19 (OpenSpec `adb-server`, not built yet):** each ADB Device names its adb server: This Computer (as below), the server of a machine reached through an SSH Device (one `direct-tcpip` channel per adb connection on that Device's session, adb started and paired there over SSH), or a server at an address (plain TCP, nothing started there). The app still never stops or restarts a server by itself, but runs `adb kill-server` and `adb start-server` when the user presses Restart adb server… and agrees, which may drop other tools' devices. The rest stands.
+
 ## Context
 
 An ADB Device (an Android phone, tablet, TV box or emulator) must be read over USB, over Wi-Fi and from an emulator, on macOS, Windows and Linux, while Android Studio is often open and using the same phone. There are three ways to reach a device:
