@@ -1,6 +1,6 @@
 ## 1. Prerequisites and checks
 
-- [ ] 1.1 Confirm `main-view-scope` is merged (Scope model, Scope section, Scope chip, Undo). If not, build sections 2–5 and 7 first and leave Hide pattern (6.1) and the Scope's Patterns card (6.3) for after it lands. Check how the Scope's store handles an unknown condition kind (design Migration).
+- [ ] 1.1 Check how far `main-view-scope` (ADR-0040, accepted) is built: Scope applied at read, Scope section, chip, Undo, persistence of Scope and Filter. If not built, build sections 2–5 and 7 first and leave Hide pattern (6.1) and the Scope's Patterns card (6.3) for after it lands. Check how the Scope's store handles an unknown condition kind (design Migration).
 - [ ] 1.2 Check how `filter_index` maps (file, line) to view rows across Row Order switches and Live Window trims, and pick where the per-line pattern id lives (design D7, "Rows renumbered").
 
 ## 2. Core: shared normalizer and pattern table (`log_core`)
@@ -27,7 +27,7 @@
 - [ ] 4.2 The list: header (patterns, lines, counting progress, cap notice), columns Count · Level · Pattern · First · Last · When, the template with `∅` chips, one line, sideways scroll, never cut; hover shows the first line as stored.
 - [ ] 4.2a Values list under a row: opened from a `∅` chip or Show values; top 10 per wildcard with count and share, "+n more values", "from the first 100 000 of N lines"; a value's menu: Focus on this value, Copy value.
 - [ ] 4.3 Sort by Count / Level / First / Last; Find in patterns field; Main View | Focus switch (kept per Log Space for the run).
-- [ ] 4.4 Hidden section "Hidden from the Main View (n)" with Show again.
+- [ ] 4.4 Hidden section "Hidden by the Scope (n)": the Scope's pattern conditions with Show again, no counts (their lines are not kept, ADR-0040).
 - [ ] 4.5 Live: keep order while the pointer is over the list, "Re-sort" chip; Pause freezes the list.
 - [ ] 4.6 Command Palette "Patterns: Show".
 
@@ -38,8 +38,8 @@
 
 ## 6. Hide and Focus on
 
-- [ ] 6.1 Pattern conditions in the Scope: Hide pattern / Show again, one Undo step, toast, Scope chip count, kept across restarts as a template, carried by Saved Scopes; "applying…" until counted.
-- [ ] 6.2 Pattern conditions in the Filter: Focus on pattern / Stop focusing and Focus on this value (the template with that wildcard made constant), opens a Focus Tab when none is in sight, one Undo step, dropped on restart.
+- [ ] 6.1 Pattern conditions in the Scope: Hide pattern / Show again, one Undo step, toast, Scope chip count, tested at read time by masking + template match (lines dropped, ADR-0040), kept across restarts as a template, carried by Saved Scopes; hidden section "Hidden by the Scope" without counts.
+- [ ] 6.2 Pattern conditions in the Filter: Focus on pattern / Stop focusing and Focus on this value (the template with that wildcard made constant), opens a Focus Tab when none is in sight, one Undo step, kept across restarts with the Filter (ADR-0040).
 - [ ] 6.3 Patterns card in the Scope and Filter sections listing pattern conditions, removable; Continuation Lines follow their Parent Line.
 - [ ] 6.4 Copy pattern and Copy first line in the row's menu.
 

@@ -99,19 +99,23 @@ Chọn một hàng (bấm hoặc ↑↓) SHALL đưa dòng hiện tại của Ma
 - **THEN** dòng hiện tại về dòng đầu của mẫu và thanh trạng thái báo đã quay vòng
 
 ### Requirement: Hide pattern ghi vào Scope
-Menu chuột phải của một hàng SHALL có **Hide pattern**: thêm vào Scope một điều kiện mẫu ở trạng thái Hide. Các Parent Line của mẫu và Continuation Line của chúng SHALL rời Main View (và vì thế rời Focus). Việc này SHALL là một bước Undo và SHALL hiện toast nêu mẫu. Mẫu đã ẩn SHALL được liệt kê trong phần gập "Hidden from the Main View (n)" ở cuối danh sách, đếm trên mọi dòng đang giữ, với **Show again** gỡ điều kiện. Dòng trước timestamp đầu tiên luôn ở trong Scope, nên mẫu chỉ gồm các dòng đó SHALL NOT có Hide pattern. Hàng "Other messages" SHALL NOT có Hide pattern.
+Menu chuột phải của một hàng SHALL có **Hide pattern**: thêm vào Scope một điều kiện mẫu ở trạng thái Hide. Như mọi điều kiện của Scope, các Parent Line của mẫu và Continuation Line của chúng SHALL bị bỏ ngay và SHALL NOT được giữ khi đọc từ đó về sau. Việc này SHALL là một bước Undo và SHALL hiện toast nêu mẫu. Mẫu đã ẩn SHALL được liệt kê trong phần gập "Hidden by the Scope (n)" ở cuối danh sách, không có số lần, với **Show again** gỡ điều kiện. Khi điều kiện được gỡ (Undo hoặc Show again), dòng SHALL trở lại ở nơi đọc lại được (file, Remote File); với luồng một chiều chỉ dòng mới từ đó về sau được giữ. Dòng trước timestamp đầu tiên luôn ở trong Scope, nên mẫu chỉ gồm các dòng đó SHALL NOT có Hide pattern. Hàng "Other messages" SHALL NOT có Hide pattern.
 
 #### Scenario: Ẩn nhiễu khỏi Main View
 - **WHEN** người dùng chọn Hide pattern trên `heartbeat ok seq=∅`
-- **THEN** mọi dòng của mẫu rời Main View, chip Scope tăng một điều kiện ẩn, và mẫu chuyển xuống phần "Hidden from the Main View"
+- **THEN** mọi dòng của mẫu bị bỏ khỏi Main View, chip Scope tính thêm số dòng bị bỏ, và mẫu chuyển xuống phần "Hidden by the Scope"
 
 #### Scenario: Undo
-- **WHEN** vừa Hide pattern và người dùng bấm ⌘Z
-- **THEN** các dòng trở lại Main View và mẫu trở lại danh sách chính
+- **WHEN** vừa Hide pattern trên một Static Log Space và người dùng bấm ⌘Z
+- **THEN** điều kiện bị gỡ, các dòng được đọc lại vào Main View và mẫu trở lại danh sách chính
+
+#### Scenario: Luồng một chiều
+- **WHEN** người dùng Hide pattern trên một Live Log Space đọc Logcat rồi bấm Show again
+- **THEN** các dòng đã bị bỏ không trở lại; dòng mới của mẫu được giữ từ đó về sau
 
 #### Scenario: Show again
 - **WHEN** người dùng bấm Show again trên một mẫu trong phần đã ẩn
-- **THEN** điều kiện mẫu bị gỡ khỏi Scope và các dòng trở lại Main View
+- **THEN** điều kiện mẫu bị gỡ khỏi Scope và các dòng đọc lại được trở lại Main View
 
 ### Requirement: Focus on pattern ghi vào Filter
 Menu chuột phải của một hàng SHALL có **Focus on pattern**: thêm vào Filter một điều kiện mẫu ở trạng thái Show, nên Focus chỉ liệt kê các dòng của mẫu đó (cùng các mẫu khác đang Show). Nếu không Focus Tab nào đang hiện, Bottom View SHALL mở một Focus Tab như với điều kiện Filter đầu tiên. Khi điều kiện đã có, mục đó SHALL thành **Stop focusing**. Việc này SHALL là một bước Undo.
@@ -121,15 +125,15 @@ Menu chuột phải của một hàng SHALL có **Focus on pattern**: thêm vào
 - **THEN** Focus Tab chỉ liệt kê các dòng của mẫu đó, Main View không đổi
 
 ### Requirement: Điều kiện mẫu trong Scope và Filter
-Một **điều kiện mẫu** SHALL gồm một mẫu (các từ, có từ là chỗ thay đổi) và trạng thái Show hoặc Hide. Một dòng SHALL **khớp** điều kiện mẫu khi MESSAGE đã che của nó có cùng số từ và mọi từ cố định của điều kiện bằng từ ở cùng vị trí (chỗ thay đổi khớp mọi từ), bất kể dòng đang thuộc mẫu nào trong danh sách. Trong một Scope hoặc Filter, một dòng SHALL qua khi nó khớp một điều kiện đang Show (hoặc không có điều kiện nào Show) và không khớp điều kiện nào đang Hide; các điều kiện mẫu SHALL kết hợp với điều kiện của các cột khác bằng AND. Một Continuation Line SHALL theo Parent Line của nó. Phần Scope và phần Filter SHALL có thẻ **Patterns** liệt kê các điều kiện mẫu, mỗi điều kiện gỡ được; điều kiện mẫu SHALL NOT gõ tay được. Mẫu SHALL NOT là Filterable Column và SHALL NOT bị giới hạn 1000 giá trị. Điều kiện mẫu của Scope SHALL được nhớ qua lần khởi động lại cùng Scope, theo văn bản, và SHALL được Saved Scope mang theo; điều kiện mẫu của Filter SHALL mất khi khởi động lại như phần còn lại của Filter. Một điều kiện mà mẫu chưa có dòng nào SHALL được giữ và không khớp dòng nào.
+Một **điều kiện mẫu** SHALL gồm một mẫu (các từ, có từ là chỗ thay đổi) và trạng thái Show hoặc Hide. Một dòng SHALL **khớp** điều kiện mẫu khi MESSAGE đã che của nó có cùng số từ và mọi từ cố định của điều kiện bằng từ ở cùng vị trí (chỗ thay đổi khớp mọi từ), bất kể dòng đang thuộc mẫu nào trong danh sách. Trong một Scope hoặc Filter, một dòng SHALL qua khi nó khớp một điều kiện đang Show (hoặc không có điều kiện nào Show) và không khớp điều kiện nào đang Hide; các điều kiện mẫu SHALL kết hợp với điều kiện của các cột khác bằng AND. Một Continuation Line SHALL theo Parent Line của nó. Phần Scope và phần Filter SHALL có thẻ **Patterns** liệt kê các điều kiện mẫu, mỗi điều kiện gỡ được; điều kiện mẫu SHALL NOT gõ tay được. Mẫu SHALL NOT là Filterable Column và SHALL NOT bị giới hạn 1000 giá trị. Điều kiện mẫu của Scope SHALL được thử khi dòng được đọc, như mọi điều kiện của Scope; điều kiện mẫu của Filter SHALL được thử trên các dòng đã giữ. Điều kiện mẫu của Scope và của Filter SHALL được nhớ qua lần khởi động lại cùng Scope và Filter, dưới dạng mẫu; Saved Scope SHALL mang theo điều kiện mẫu của Scope. Một điều kiện mà mẫu chưa có dòng nào SHALL được giữ và không khớp dòng nào.
 
 #### Scenario: Scope nhớ mẫu đã ẩn
 - **WHEN** người dùng ẩn một mẫu, thoát rồi mở lại ứng dụng và Log Space đó
 - **THEN** mẫu vẫn bị ẩn khỏi Main View và thẻ Patterns của Scope vẫn liệt kê nó
 
-#### Scenario: Filter quên mẫu
-- **WHEN** người dùng Focus on pattern, thoát rồi mở lại ứng dụng
-- **THEN** Filter không còn điều kiện mẫu nào
+#### Scenario: Filter nhớ mẫu
+- **WHEN** người dùng Focus on pattern, thoát rồi mở lại ứng dụng và Log Space đó
+- **THEN** Filter vẫn có điều kiện mẫu đó và Focus Tab chỉ liệt kê các dòng của mẫu
 
 #### Scenario: Mẫu tổng quát hơn sau khi ẩn
 - **WHEN** người dùng ẩn `user bob logged in` khi nó còn là một mẫu riêng, rồi dòng `user alice logged in` đến và mẫu thành `user ∅ logged in`
@@ -151,7 +155,7 @@ Một **điều kiện mẫu** SHALL gồm một mẫu (các từ, có từ là 
 - **THEN** các mẫu có dòng đầu đến sau lúc tab bắt đầu đọc mang nhãn New
 
 ### Requirement: Đếm chạy nền và có giới hạn
-Patterns SHALL NOT tính gì cho tới khi nhóm Patterns được hiện lần đầu trong Log Space, hoặc tới khi phải áp một điều kiện mẫu. Khi đó hệ thống SHALL đọc lại MESSAGE của các Parent Line bằng một Scan chạy nền, đưa vào cây Drain theo thứ tự file, có tiến độ ("counting… 38%"), cho kết quả dần dần và SHALL NOT chặn việc đọc, cuộn hay gõ. Hệ thống SHALL NOT giữ văn bản của dòng trong bộ nhớ; chỉ các mẫu được giữ. Một Log Space SHALL có tối đa 10 000 mẫu; dòng của mẫu mới sau giới hạn SHALL được đếm vào một hàng "Other messages", và đầu danh sách SHALL báo đã dừng ở 10 000 mẫu. Khi Scope đã lưu có điều kiện mẫu mà việc đếm chưa xong, Main View SHALL giữ các dòng như trước và chip Scope SHALL ghi "applying…" tới khi áp xong.
+Patterns SHALL NOT tính gì cho tới khi nhóm Patterns được hiện lần đầu trong Log Space, hoặc tới khi một điều kiện mẫu của Filter cần các nhóm của nó (điều kiện mẫu của Scope chỉ cần bước che, lúc đọc). Khi đó hệ thống SHALL đọc lại MESSAGE của các Parent Line bằng một Scan chạy nền, đưa vào cây Drain theo thứ tự file, có tiến độ ("counting… 38%"), cho kết quả dần dần và SHALL NOT chặn việc đọc, cuộn hay gõ. Hệ thống SHALL NOT giữ văn bản của dòng trong bộ nhớ; chỉ các mẫu được giữ. Một Log Space SHALL có tối đa 10 000 mẫu; dòng của mẫu mới sau giới hạn SHALL được đếm vào một hàng "Other messages", và đầu danh sách SHALL báo đã dừng ở 10 000 mẫu. Khi Filter đã lưu có điều kiện mẫu mà các nhóm chưa dựng xong, Focus SHALL thử từng dòng ở nền trong lúc chờ.
 
 #### Scenario: File lớn
 - **WHEN** người dùng mở nhóm Patterns trên một file 4 GB lần đầu
@@ -162,7 +166,7 @@ Patterns SHALL NOT tính gì cho tới khi nhóm Patterns được hiện lần 
 - **THEN** danh sách có 10 000 mẫu cộng hàng "Other messages", và đầu danh sách báo đã dừng ở 10 000 mẫu
 
 #### Scenario: Chưa mở thì không tốn gì
-- **WHEN** người dùng mở một Log Space và chưa bao giờ hiện nhóm Patterns, Scope không có điều kiện mẫu
+- **WHEN** người dùng mở một Log Space và chưa bao giờ hiện nhóm Patterns, Scope và Filter không có điều kiện mẫu
 - **THEN** không có Scan nào cho Patterns chạy
 
 ### Requirement: Live cập nhật dần
