@@ -1,0 +1,40 @@
+## 1. Prerequisites
+
+- [ ] 1.1 Check whether `main-view-scope` is in main; if not, build without the `[scope]` part (not written on copy, "not supported in this version" on paste) behind one switch to turn on later
+- [ ] 1.2 Settle Open Question 6 (is the Filter kept across restarts?) with the user and note the answer in design.md Context
+
+## 2. Model and text (log_core::view_settings)
+
+- [ ] 2.1 Add `toml` to `log_core`; add `ViewSettings` (version, format, parts, scope, filter + time, search + colors, highlight lines + template, hidden columns, unknown keys) reusing `filter::ColumnFilter` and Value State (ADR-0024)
+- [ ] 2.2 `to_text`: header comment, `[view]`, one table per ticked non-empty part, keys `show`/`hide`/`show_contains`/`hide_contains`, Off values and SOURCE left out
+- [ ] 2.3 `from_text`: clean-up (fences, `> ` quotes, NBSP, zero-width, smart quotes), limits (64 KiB, 64 columns, 500 values, 200 rules, 1,000 / 4,000 chars, NUL), version check, unknown keys collected
+- [ ] 2.4 `plan(current, pasted, choices, columns)`: per part Replace/Add, before → after lines, skipped (column missing, too many values, unreadable time, regex error), "not seen yet" values, state conflicts, format note
+- [ ] 2.5 Unit tests: round trip of every part; text mangled by chat reads back; each limit refuses; newer version refuses; unknown table listed and ignored; Add with conflicting states; columns matched case-insensitively
+
+## 3. Copy (log_nsh)
+
+- [ ] 3.1 "Copy View Settings…" sheet: a tick per non-empty part (remembered), live preview, size and the 4,000-character warning, Copy
+- [ ] 3.2 Entries in the tab menu (Log Space and File View), the sidebar Log Space menu and the Command Palette
+- [ ] 3.3 "Copy … as View Settings" in the Scope, Filter and Highlights section menus and four Commands; toast; leave Highlights "Copy all" as is
+- [ ] 3.4 Highlights part writes rules with `hl_template::to_clipboard_text` per rule, `off` prefix for switched-off rules, the followed Template's name
+
+## 4. Paste (log_nsh)
+
+- [ ] 4.1 ⌘V on the Main View and Bottom View rows (not in text fields): read the clipboard, open the sheet only for View Settings Text; "Paste View Settings…" in menus and the Command Palette with the "no view settings" message
+- [ ] 4.2 Paste sheet: rows per part with tick and Replace/Add (defaults: Scope Add, Filter Replace, Search Replace only, Highlights Add, Columns Add), before → after text, skipped list, not understood, format note, escaped control/bidi characters
+- [ ] 4.3 Apply as one Undo step covering Scope, Filter, Time Range, Search (+ chosen Phrase colors), Highlights (+ Template link) and columns; toast with skipped count and Undo; Search History entry; open the Bottom View when needed
+- [ ] 4.4 Highlights: read lines with `from_clipboard_text` against the view's columns; Add via `merge_pasted`; follow the named Template when the result equals it; otherwise own list (●) and pre-fill "Save as new template"
+- [ ] 4.5 Pasted regexes built with the Search `size_limit` and a `dfa_size_limit`; refusals skip the part with the error
+- [ ] 4.6 Toast action "Save as Saved Scope…" when the Scope part was applied (opens the Scope section's save field)
+
+## 5. MCP
+
+- [ ] 5.1 `get_view_settings` (read level): text + JSON for `space` and `parts`
+- [ ] 5.2 `apply_view_settings` (Allow control unless `dry_run`): same parse, limits and plan; one Undo step and toast; Highlights to the Agent Tab's list; never Templates or Saved Scopes
+- [ ] 5.3 Tests for both tools: dry run changes nothing, refused without Allow control, Undo restores
+
+## 6. Docs
+
+- [ ] 6.1 CONTEXT.md: add **View Settings Text** (and its _Avoid_: share link, preset, profile); mention Copy/Paste View Settings under Log Space and Highlight Rule
+- [ ] 6.2 Finalise ADR-0043 (drop "Draft") once the open questions are answered
+- [ ] 6.3 Related tests only (`cargo test --test <name>` for the new view_settings tests and the MCP tests); GUI smoke: copy from one Log Space, paste in another of a different format, check the sheet and Undo
