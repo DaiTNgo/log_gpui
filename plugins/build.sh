@@ -44,10 +44,12 @@ for dir in "$@"; do
     mkdir -p "$out"
     wasm-tools component new "$core" -o "$out/$wasm"
     wasm-tools validate "$out/$wasm"
-    # The app gives a plugin nothing to import: refuse one that imports anything.
-    if wasm-tools component wit "$out/$wasm" | grep -q '^[[:space:]]*import '; then
+    # The app gives a plugin nothing to import but the contract's own types (no
+    # functions): refuse one that imports anything else (WASI, say).
+    other="$(wasm-tools component wit "$out/$wasm" | grep '^[[:space:]]*import ' | grep -v 'import logapp:telemetry/types@' || true)"
+    if [ -n "$other" ]; then
         echo "$name imports something (WASI?): the app will not load it" >&2
-        wasm-tools component wit "$out/$wasm" | grep '^[[:space:]]*import ' >&2
+        echo "$other" >&2
         exit 1
     fi
     cp "$dir/plugin.toml" "$out/"

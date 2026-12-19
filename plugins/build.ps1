@@ -45,7 +45,7 @@ foreach ($d in $dirs) {
     New-Item -ItemType Directory -Force $out | Out-Null
     wasm-tools component new $core -o (Join-Path $out $wasm)
     if ($LASTEXITCODE -ne 0) { throw "wasm-tools component new failed" }
-    $imports = wasm-tools component wit (Join-Path $out $wasm) | Select-String "^\s*import "
+    $imports = wasm-tools component wit (Join-Path $out $wasm) | Select-String "^\s*import " | Where-Object { $_.Line -notmatch "import logapp:telemetry/types@" }
     if ($imports) { throw "$name imports something (WASI?): the app will not load it`n$imports" }
     Copy-Item (Join-Path $dir "plugin.toml") $out
     Compress-Archive -Path $out -DestinationPath $zip
