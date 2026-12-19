@@ -21,8 +21,8 @@
 - [ ] 3.2 Stream filter: OSC 133 regions, OSC 7 folder, drop outside C…D, strip ANSI, `\r` rewrite, Backspace, pending line, alternate screen on/off, UTF-8 replace, Line Size Limit; unit tests with recorded byte streams per shell
 - [ ] 3.3 Fallback for shells without marks: each line as `<shell> -c` in its own pty, `cd` tracking, one-time note
 - [ ] 3.4 Terminal Log Space source: Runs as Generations, start and exit Breaks, Arrival Time per Generation rule, Received Row Order
-- [ ] 3.5 Cache file per Terminal Log Space, Live Window cap dropping whole Runs, kept across restarts, deleted by Clear and removal; Clear with Undo
-- [ ] 3.6 Per-Log-Space command history (100, across restarts) and pinned lines
+- [ ] 3.5 Cache file per Terminal Log Space, Live Window cap dropping whole Runs, deleted on quit, at start (crash leftovers), by Clear and by removal; Clear with Undo
+- [ ] 3.6 Per-Log-Space command history (100, this run of the app only, never written) and pinned lines (kept across restarts)
 
 ## 4. App: Log Terminal strip (`crates/log_nsh`)
 
@@ -32,11 +32,12 @@
 - [ ] 4.4 Focus: ⌃` toggles in a Terminal Log Space; focused strip counts as a text field for one-letter shortcuts; "⌃` to type into …" hint
 - [ ] 4.5 Full-screen note; "no command marks" note; "Save <host> as an SSH Device" hint opening Add Device prefilled
 - [ ] 4.6 Stop button; "Shell stopped · Enter to start" after reopen
+- [ ] 4.7 "Add source…" on a Terminal Log Space offers this computer's files with Follow on; one Log Terminal per Log Space
 
 ## 5. Lifecycle and agents
 
 - [ ] 5.1 Running command: reads while a tab is open, never Warm/Dormant, Watch sign with tooltip; idle shell follows rule 44 and ends when Dormant
-- [ ] 5.2 Close last tab while running: "Stop <command>?"; quit while running: per-OS confirm; stop group / Job Object; report a leftover process at next start (macOS crash)
+- [ ] 5.2 Closing the last tab and quitting stop the shell and command at once, no question; stop group / Job Object; report a leftover process at next start (macOS crash)
 - [ ] 5.3 MCP: no Command reaches the Log Terminal; test that fails if one is registered; read access to lines unchanged
 
 ## 6. Verify

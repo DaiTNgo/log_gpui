@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Tạo Terminal Log Space từ Open picker
-Phần máy này của Open picker SHALL có mục "Terminal…". Mục này SHALL hỏi thư mục bắt đầu (mặc định là thư mục nhà) rồi tạo một Live Log Space mới có một Log Terminal, mở tab của nó, khởi động shell và đặt focus vào Log Terminal. Mục "Follow output of a program…" SHALL vẫn còn, và hộp của nó SHALL thêm dòng "Or run it in a Terminal Log Space."
+Phần máy này của Open picker SHALL có mục "Terminal…". Mục này SHALL hỏi thư mục bắt đầu, mặc định là thư mục nhà của người dùng, rồi tạo một Live Log Space mới có một Log Terminal, mở tab của nó, khởi động shell và đặt focus vào Log Terminal. Mục "Follow output of a program…" SHALL vẫn còn, và hộp của nó SHALL thêm dòng "Or run it in a Terminal Log Space."
 
 #### Scenario: Tạo mới
 - **WHEN** người dùng chọn "Terminal…" trong Open picker và chọn `~/app`
@@ -136,15 +136,15 @@ Mỗi dòng SHALL nhận Arrival Time tại lúc dòng được hoàn tất. Quy
 - **WHEN** người dùng chọn Clear rồi nhấn ⌘Z
 - **THEN** các dòng mất đi rồi quay lại, và lệnh đang chạy vẫn tiếp tục ghi dòng mới
 
-### Requirement: Dòng lưu trên đĩa, giữ qua khởi động lại
-Dòng của Terminal Log Space SHALL được ghi vào một tệp cache trong thư mục dữ liệu của app. Số dòng SHALL bị giới hạn bởi Live Window. Khi vượt giới hạn, những Run cũ nhất SHALL bị bỏ trước, bỏ nguyên cả Run. Cache SHALL được giữ qua các lần khởi động lại, cùng với Log Space. Xoá Log Space hoặc Clear SHALL xoá cache.
+### Requirement: Dòng lưu trên đĩa, chỉ trong lần chạy này của app
+Dòng của Terminal Log Space SHALL được ghi vào một tệp cache trong thư mục dữ liệu của app. Số dòng SHALL bị giới hạn bởi Live Window. Khi vượt giới hạn, những Run cũ nhất SHALL bị bỏ trước, bỏ nguyên cả Run. Cache SHALL chỉ tồn tại trong lần chạy này của app: thoát app SHALL xoá nó, và khi khởi động app SHALL xoá mọi cache còn sót lại sau một lần app bị crash. Xoá Log Space hoặc Clear SHALL xoá cache.
 
 #### Scenario: Mở lại app
 - **WHEN** người dùng thoát app khi `npm run dev` đang chạy rồi mở app lại
-- **THEN** các dòng cũ vẫn còn, có Break "stopped · app quit", và Log Terminal ghi "Shell stopped · Enter to start"
+- **THEN** Terminal Log Space vẫn còn nhưng không có dòng nào, và Log Terminal ghi "Shell stopped · Enter to start"
 
 ### Requirement: Lịch sử và lệnh ghim
-Mỗi Terminal Log Space SHALL giữ 100 dòng lệnh mới nhất được gõ khi shell ở prompt. Lịch sử này SHALL được giữ qua các lần khởi động lại, gọi lại bằng ↑ ↓, và từng dòng xoá được trong danh sách lịch sử. Một dòng SHALL ghim được thành chip trên dải; nhấn chip thì app gõ dòng đó và nhấn Enter. Terminal Command SHALL NOT chạy trong Log Terminal, và lệnh trong `.logviewer/commands.toml` của một Project SHALL NOT chạy trên máy này.
+Mỗi Terminal Log Space SHALL giữ 100 dòng lệnh mới nhất được gõ khi shell ở prompt, gọi lại bằng ↑ ↓. Lịch sử này SHALL chỉ có trong lần chạy này của app và SHALL NOT được ghi ra file. Một dòng SHALL ghim được thành chip trên dải; nhấn chip thì app gõ dòng đó và nhấn Enter. Chip đã ghim SHALL được giữ cùng Log Space qua các lần khởi động lại. Terminal Command SHALL NOT chạy trong Log Terminal, và lệnh trong `.logviewer/commands.toml` của một Project SHALL NOT chạy trên máy này.
 
 #### Scenario: Chip
 - **WHEN** người dùng ghim `docker logs -f api` rồi nhấn vào chip
@@ -162,15 +162,19 @@ Khi được tạo, Terminal Log Space SHALL khởi động shell. Khi app mở 
 - **THEN** không tiến trình nào được khởi động cho tới khi người dùng nhấn Enter trong Log Terminal
 
 ### Requirement: Vòng đời khi rời tab, đóng tab và thoát app
-Khi có một lệnh đang chạy, Terminal Log Space SHALL đọc liên tục chừng nào còn một tab của nó đang mở, SHALL NOT bị Warm hay Dormant, và SHALL hiện dấu Watch kèm tooltip giải thích lý do. Khi shell đang rảnh, tab SHALL theo rule 44; khi tab thành Dormant, shell SHALL kết thúc và thư mục của nó SHALL được nhớ cho lần khởi động sau. Đóng tab cuối khi một lệnh đang chạy SHALL hỏi "Stop <lệnh>?" (Stop / Cancel). Thoát app khi một lệnh đang chạy SHALL hỏi theo thói quen của từng hệ điều hành. Khi dừng, app SHALL dừng cả nhóm tiến trình (Unix) hoặc Job Object (Windows).
+Khi có một lệnh đang chạy, Terminal Log Space SHALL đọc liên tục chừng nào còn một tab của nó đang mở, SHALL NOT bị Warm hay Dormant, và SHALL hiện dấu Watch kèm tooltip giải thích lý do. Khi shell đang rảnh, tab SHALL theo rule 44; khi tab thành Dormant, shell SHALL kết thúc và thư mục của nó SHALL được nhớ cho lần khởi động sau. Đóng tab cuối của Terminal Log Space hoặc thoát app SHALL dừng ngay shell và lệnh đang chạy, SHALL NOT hỏi. Khi dừng, app SHALL dừng cả nhóm tiến trình (Unix) hoặc Job Object (Windows).
 
 #### Scenario: Rời tab
 - **WHEN** `docker logs -f api` đang chạy và người dùng chuyển sang tab khác
 - **THEN** dòng mới vẫn được ghi, và tab có dấu Watch
 
 #### Scenario: Đóng tab
-- **WHEN** người dùng đóng tab cuối của Terminal Log Space khi `npm run dev` đang chạy, và chọn Cancel
-- **THEN** tab không đóng, và lệnh vẫn chạy
+- **WHEN** người dùng đóng tab cuối của Terminal Log Space khi `npm run dev` đang chạy
+- **THEN** tab đóng mà không hỏi, và `npm run dev` cùng các tiến trình nó sinh ra đều dừng
+
+#### Scenario: Thoát app
+- **WHEN** người dùng thoát app khi `docker logs -f api` đang chạy
+- **THEN** app thoát mà không hỏi, và tiến trình `docker logs` dừng
 
 ### Requirement: Agent không chạm vào Log Terminal
 Agent có quyền đọc SHALL đọc được dòng của Terminal Log Space. Không mức quyền nào SHALL cho agent tạo Terminal Log Space, gõ vào Log Terminal, chạy, chạy lại hay dừng lệnh của nó, hoặc đọc lịch sử của nó. Một test SHALL thất bại nếu có một Command chạm tới Log Terminal được đăng ký cho MCP server.
@@ -185,3 +189,10 @@ Khi một dòng lệnh bắt đầu bằng `ssh` và nêu một host mà chưa D
 #### Scenario: ssh lần đầu
 - **WHEN** người dùng chạy `ssh deploy@prod-2 tail -F /var/log/api/app.log`, và chưa có Device nào cho `prod-2`
 - **THEN** hàng trạng thái gợi ý "Save prod-2 as an SSH Device", và nhấn vào thì mở Add Device với user `deploy` và host `prod-2`
+
+### Requirement: Terminal Log Space theo dõi thêm file local
+"Add source…" trên một Terminal Log Space SHALL cho thêm file của máy này với Follow bật, như mọi Live Log Space của máy này. Dòng của các file đó và các Run của Log Terminal SHALL nằm trên cùng một timeline, theo Row Order của Log Space. Mỗi Terminal Log Space SHALL có đúng một Log Terminal. "Terminal…" SHALL luôn tạo một Log Space mới, và SHALL NOT thêm Log Terminal vào một Live Log Space đã có.
+
+#### Scenario: Thêm file log của app
+- **WHEN** Log Terminal đang chạy `npm run dev`, và người dùng thêm `~/app/logs/worker.log` bằng "Add source…"
+- **THEN** dòng của `worker.log` và dòng của `npm run dev` hiện trên cùng một timeline, và Sources liệt kê cả hai

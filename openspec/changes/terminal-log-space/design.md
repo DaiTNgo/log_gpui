@@ -86,18 +86,18 @@ A filter between the pty and the source, in `log_core`:
 
 ### D9. Where the lines live
 
-Lines are written to a cache file in the app's data folder, as a Remote Command's lines are written to its Remote Cache, so a chatty `docker logs -f` does not grow memory. The Live Window setting caps them per Terminal Log Space; when the cap is passed, the oldest Runs go first, whole. The cache is kept across restarts with the Log Space: reopened, its old Runs are there and the strip says "Stopped when the app quit". *Alternative:* empty on restart as the Remote Cache is; rejected because the point of not clearing on ⌃C is to keep what was seen, and these lines cannot be read again from anywhere. Clear and removing the Log Space delete the cache.
+Lines are written to a cache file in the app's data folder, as a Remote Command's lines are written to its Remote Cache, so a chatty `docker logs -f` does not grow memory. The Live Window setting caps them per Terminal Log Space; when the cap is passed, the oldest Runs go first, whole. The cache lasts for this run of the app only (decided by the user, 2026-12-19): quitting deletes it, and the app deletes any left after a crash when it starts, so a reopened Terminal Log Space is empty. Not clearing on ⌃C keeps what was seen while the app runs; a restart is a clean start. Clear and removing the Log Space delete it too. *Alternative rejected by the user:* keep it across restarts.
 
 ### D10. History and saved commands
 
-Typed command lines (idle mode only) are kept per Terminal Log Space, 100 newest, across restarts, in the app's data folder; ↑↓ recall them, and a history list (clock icon) lets a line be removed. A line can be **pinned** as a chip on the strip; a click types it and presses Enter. These are not Terminal Commands: Terminal Commands run on Devices and may come from a Project's shared file, which must never run on this computer. *Alternative:* Terminal Commands with a "This Computer" target; rejected for that reason (no trust model needed in this change).
+Typed command lines (idle mode only) are kept per Terminal Log Space, 100 newest, for this run of the app only and never written to a file, as the Terminal's lines are; ↑↓ recall them. A line can be **pinned** (pins are kept with the Log Space across restarts, since the user saved them on purpose) as a chip on the strip; a click types it and presses Enter. These are not Terminal Commands: Terminal Commands run on Devices and may come from a Project's shared file, which must never run on this computer. *Alternative:* Terminal Commands with a "This Computer" target; rejected for that reason (no trust model needed in this change).
 
 ### D11. Lifecycle
 
 - **Nothing starts by itself.** Making a Terminal Log Space starts its shell (the user asked for it). Reopening the app or the Log Space does not: the strip says "Shell stopped · Enter to start" and the first Enter starts the shell and runs the line typed. ADR-0027's rule, kept.
 - **While a command runs** the Terminal Log Space reads while any of its tabs is open and is never Warm or Dormant, as a Remote Command (ADR-0026's exception), showing the Watch sign with a tooltip.
 - **Idle shell:** the tab follows rule 44; going Dormant ends the shell, keeping its folder for the next start.
-- **Closing the last tab** of a Terminal Log Space with a running command asks "Stop npm run dev?" (Stop / Cancel); with an idle shell it ends the shell silently. **Quitting** the app with a running command asks as Terminal.app and Windows Terminal do (Per-OS conventions kept). Stopping uses the process group (Unix) or a Job Object with kill-on-close (Windows). After a crash on macOS children can be left running **[Checked in the research: no kill-on-parent-death on macOS]**; on the next start the strip says which command was running and its process id, if it still runs.
+- **Closing the last tab** of a Terminal Log Space and **quitting** the app stop the shell and any running command at once, without asking (decided by the user, 2026-12-19). Stopping uses the process group (Unix) or a Job Object with kill-on-close (Windows). After a crash on macOS children can be left running **[Checked in the research: no kill-on-parent-death on macOS]**; on the next start the strip says which command was running and its process id, if it still runs.
 
 ### D12. Agents and the MCP server
 
@@ -120,7 +120,8 @@ ConPTY needs Windows 10 1809 or later **[From the research note, not stated on t
 - [Shell integration breaks on unusual rc files (prompt frameworks that overwrite `PROMPT_COMMAND`, Powerlevel10k instant prompt)] → fall back to D5's "each line on its own" with the note; spike tests oh-my-zsh, Powerlevel10k, Starship.
 - [Environment differs from the user's terminal: a different folder means no direnv] → start in the chosen folder through a login interactive shell; "works in my terminal, not here" is still possible and is shown by the rc output line in the strip.
 - [A chatty command floods the cache] → Live Window cap, oldest Runs dropped whole, as Remote Commands.
-- [Secrets in output end up in a file on disk] → the cache lives in the app's data folder like the Remote Cache; Clear and removing the Log Space delete it; raw-mode keys are never stored.
+- [Secrets in output end up in a file on disk] → the cache lives in the app's data folder only while the app runs; quitting, Clear and removing the Log Space delete it; command history is never written; raw-mode keys are never stored.
+- [A dev server is stopped by closing a tab or quitting without a question] → accepted by the user; the program can be run outside the app with "Follow output of a program…" when it must outlive it.
 - [macOS crash leaves children running] → shown at next start; documented.
 - [`portable-pty` Windows backend not named on its docs page] → spike task 1.3 confirms ConPTY or picks another crate.
 - [Users try full-screen programs] → refused with a clear note; their own terminal remains one ⌘Tab away.
@@ -130,9 +131,13 @@ ConPTY needs Windows 10 1809 or later **[From the research note, not stated on t
 
 New feature; nothing to migrate. ADR-0032 is marked superseded for the Log Terminal only; its "Follow output of a program…" and Arrival Time parts stay. `CONTEXT.md` is updated when the change is archived (tasks 7.x).
 
-## Open Questions
+## Decided Questions (user, 2026-12-19)
 
-1. **Keep lines across restarts (D9)?** Proposed yes. The alternative is empty on restart, like the Remote Cache.
-2. **Quit confirmation (D11):** ask when a command runs (proposed, per-OS habit), or stop silently?
-3. **May a Terminal Log Space also follow Local Live Files** added with "Add source…"? Proposed yes (it is a Live Log Space of This Computer), but one Log Terminal per Log Space.
-4. **Default folder:** home, or the folder of the Project when one is open?
+1. **Lines across restarts:** not kept; a restart empties every Terminal Log Space (D9).
+2. **Quit and closing the last tab:** stop at once, no question (D11).
+3. **Local Live Files in a Terminal Log Space:** allowed with "Add source…"; one Log Terminal per Log Space (D16).
+4. **Default folder:** the user's home folder (D5).
+
+### D16. A Terminal Log Space may also follow Local Live Files
+
+"Add source…" on a Terminal Log Space offers this computer's files, Follow on, as for any Live Log Space of This Computer. The files and the Log Terminal's Runs share one timeline, in the Log Space's Row Order. A Terminal Log Space has exactly one Log Terminal; "Terminal…" always makes a new Log Space, and no Log Terminal is added to an existing Live Log Space.

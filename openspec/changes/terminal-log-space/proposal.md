@@ -11,13 +11,14 @@ To read a program's output today the user runs it in their own terminal with `2>
 - **Output only.** Shell integration (OSC 133 prompt marks) tells the prompt and the typed line apart from the output, so only the output reaches the log. ANSI codes are removed, a line rewritten with `\r` keeps its last form, and a full-screen program (alternate screen: `vim`, `htop`) is not logged: the strip says to use a terminal of the user's own.
 - **Two terminals, two jobs.** The Terminal of the Bottom View stays what it is: a shell for working with a Device, whose output is not log. The Log Terminal is a source of the Log Space. They look different and are opened differently.
 - **Device stays the full way in.** The Log Terminal is the general entry; SSH, ADB and Docker Devices keep history, Load more, reconnect, several files merged by time and Clock Offset. Running `ssh` in the Log Terminal offers "Save prod-2 as an SSH Device".
+- **Nothing is kept across restarts.** Lines and command history last for this run of the app; closing the last tab or quitting stops the command at once, without asking. A Terminal Log Space may also follow Local Live Files.
 - **Agents cannot type into it.** The MCP server reads the lines of a Terminal Log Space but cannot start, type into, restart or stop its commands. Nothing runs by itself when the app opens.
 - **BREAKING (domain):** ADR-0032's "the app runs no command on this computer" is replaced by a new ADR (0039, draft): the app runs on this computer only the commands the user types into a Log Terminal. This Computer is still not a Device. "Follow output of a program…" stays, for programs run outside the app.
 
 ## Capabilities
 
 ### New Capabilities
-- `terminal-log-space`: making a Terminal Log Space from the Open picker; the Log Terminal (strip, prompt, history, state, pending line, focus and keys); one shell per Terminal Log Space through a pty with shell integration; output only (OSC 133, ANSI, `\r`, alternate screen, shells without integration); Runs, Breaks, Arrival Time, Clear; lifecycle (never starts by itself, closing, quitting, Dormant); agents; the "Save as SSH Device" hint.
+- `terminal-log-space`: making a Terminal Log Space from the Open picker; the Log Terminal (strip, prompt, history, state, pending line, focus and keys); one shell per Terminal Log Space through a pty with shell integration; output only (OSC 133, ANSI, `\r`, alternate screen, shells without integration); Runs, Breaks, Arrival Time, Clear; lifecycle (never starts by itself, closing and quitting stop at once, Dormant, nothing kept across restarts); Local Live Files beside the Log Terminal; agents; the "Save as SSH Device" hint.
 
 ### Modified Capabilities
 - None in `openspec/specs/`. The `this-computer` capability (still in the unarchived `this-computer` change) says the app runs no command on This Computer; its "Follow output of a program" requirement is kept as it is, and the sentence about running no command is replaced when this change is archived (task 7.2).
