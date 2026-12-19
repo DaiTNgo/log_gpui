@@ -1,7 +1,7 @@
 ## 1. Prerequisites
 
 - [ ] 1.1 Check whether `main-view-scope` is in main; if not, build without the `[scope]` part (not written on copy, "not supported in this version" on paste) behind one switch to turn on later
-- [ ] 1.2 Settle Open Question 6 (is the Filter kept across restarts?) with the user and note the answer in design.md Context
+- [x] 1.2 Settle Open Question 6: the Filter is kept across restarts (ADR-0040); CONTEXT.md updated on this branch
 
 ## 2. Model and text (log_core::view_settings)
 
