@@ -53,6 +53,7 @@ fn live_file_asks_for_the_password_in_a_dialog() {
     let mut servers = ServerStore::default();
     servers.save(Server::new("pw-box", "pw.example", "deploy", AuthMethod::Password)).unwrap();
     servers.save(Server::new("pw-recent", "pw.recent", "deploy", AuthMethod::Password)).unwrap();
+    servers.save(Server::new("pw-closed", "pw.closed", "deploy", AuthMethod::Password)).unwrap();
     std::fs::create_dir_all(root.join("cfg")).unwrap();
     servers.save_to(&root.join("cfg/servers.json")).unwrap();
     let mut store = Store::load();
@@ -62,7 +63,10 @@ fn live_file_asks_for_the_password_in_a_dialog() {
 
     // Followed before: one click in Recent follows it again, without listing first.
     let again = Recent { name: "pw-recent".into(), paths: vec!["/var/log/api/app.log".into()], device: Some("pw-recent".into()), verb: Verb::Follow, ..Default::default() };
-    log_nsh::picker::remember(&mut Vec::new(), again);
+    let shut = Recent { name: "pw-closed".into(), paths: vec!["/var/log/api/app.log".into()], device: Some("pw-closed".into()), verb: Verb::Follow, ..Default::default() };
+    let mut recents = Vec::new();
+    log_nsh::picker::remember(&mut recents, shut);
+    log_nsh::picker::remember(&mut recents, again);
     let fake = FakeRemote::new();
     fake.put("/var/log/api/app.log", "2026-12-08 10:00:01.000 INFO api line 1\n");
     device::set_remote(fake.clone() as Arc<dyn device::Remote>);
@@ -87,6 +91,15 @@ fn live_file_asks_for_the_password_in_a_dialog() {
     app.submit("id:dev-answer").unwrap();
     until(&mut app, "reads", |a| has(a, "api line 1"));
     assert!(!shows(&app, "id:live-sign-in"), "the dialog closes once connected");
+
+    // The dialog is open for a Live Log Space, and its tab is closed: the question is
+    // cancelled with it, the dialog does not stay over the window.
+    app.press_key("mod+o").unwrap();
+    settle(&mut app, 150);
+    app.press("id:recent-1").unwrap();
+    until(&mut app, "dialog of the one to close", |a| shows(a, "id:live-sign-in") && has(a, "Connect to pw-closed"));
+    app.press_key("mod+w").unwrap();
+    until(&mut app, "dialog gone with its tab", |a| !shows(a, "id:live-sign-in"));
 
     // Picked in the Open picker: it asks in place of the folder; then it lists.
     app.press_key("mod+o").unwrap();

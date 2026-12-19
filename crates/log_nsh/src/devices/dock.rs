@@ -242,7 +242,7 @@ fn row(w: Ws, d: Device) -> View {
             .bg(rgb(if on { pal::ACCENT_ROW.get() } else { pal::DOCK.get() }))
             .border_l(px(sp::XXS))
             .border_color(rgb(if on { pal::ACCENT.get() } else { pal::DOCK.get() }))
-            .hover_bg()
+            .hover_row(on, pal::ACCENT_ROW.get())
             .label(format!("{tip}\nClick: Settings · Double-click: connect"))
             .child(
                 view()

@@ -748,6 +748,13 @@ impl Ws {
         if !add.is_empty() {
             items.push(MenuItem::submenu("Add to Bookmark", add));
         }
+        // A Live Log Space with a file waiting to reconnect: try at once.
+        if let Some((id, _, info)) = crate::live::shown(self) {
+            if crate::live::waits_to_reconnect(&info) {
+                items.push(MenuItem::separator());
+                items.push(MenuItem::new("Reconnect").on_select(move || crate::live::retry_space(self, id)));
+            }
+        }
         let _ = popup_menu_at(items, at);
     }
 
