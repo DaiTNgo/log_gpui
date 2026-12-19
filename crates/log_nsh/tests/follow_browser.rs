@@ -107,7 +107,7 @@ fn follow_a_browser_from_the_picker() {
     // ---- The entry is in the this-computer section of the picker, and opens the card.
     app.press_key("mod+o").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:pk-follow-browser") && shows(&app, "id:pk-follow-program"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:pk-follow-browser") && !shows(&app, "id:pk-follow-program") && !shows(&app, "id:pk-home"), "{:?}", texts(&app));
     press(&mut app, "pk-follow-browser");
     assert!(shows(&app, "id:fb-dialog") && !shows(&app, "id:picker"), "{:?}", texts(&app));
     assert!(shows(&app, "id:fb-url") && shows(&app, "id:fb-pattern") && shows(&app, "id:fb-into-new"));

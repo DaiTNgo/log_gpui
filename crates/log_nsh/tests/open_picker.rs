@@ -233,7 +233,8 @@ fn the_pickers_choices() {
     assert!(has(&app, "Browse this Mac…") && !shows(&app, "id:pk-back"), "back to the start: {:?}", texts(&app));
 
     // ---- On this Mac too: .. goes up a folder (⌘↑ as well), Back back again.
-    press(&mut app, "pk-home");
+    app.type_text("id:pk-input", "~/").unwrap();
+    settle(&mut app, 200);
     assert!(shows(&app, "id:pk-back") && !shows(&app, "id:pk-up"), "no .. at ~/: {:?}", texts(&app));
     app.clear("id:pk-input").unwrap();
     app.type_text("id:pk-input", &format!("{}/", root.display())).unwrap();

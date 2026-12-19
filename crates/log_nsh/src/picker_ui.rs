@@ -1146,7 +1146,7 @@ fn start_list(w: Ws) -> View {
     let o = w.pk.opt;
     let mut v = view().py(px(sp::XS));
     // This computer's section: the Open / Follow switch (which "Browse this Mac…" obeys
-    // too), the home folder, "Follow output of a program…" and the system's open dialog.
+    // too), the Terminal, "Follow a browser…" and the system's open dialog.
     let this_part = move || -> View {
         let follow = o.follow_local.get();
         let switch = seg(vec![
@@ -1156,12 +1156,10 @@ fn start_list(w: Ws) -> View {
         view()
             .child(head(crate::os_words::this_computer_here().into()))
             .child(view().px(px(sp::XL2)).py(px(sp::XS)).child(switch))
-            .child(row(ic::FOLDER, pal::HINT.get(), "~/".into(), "your home folder: tick files in it, or type a path above".into(), String::new()).test_id("pk-home").on_press(move || nav(w, "~/")))
             .child(row(ic::TERMINAL, pal::HINT.get(), "Terminal…".into(), "a shell in a new Log Space: what its commands print is the log".into(), String::new()).test_id("pk-terminal").on_press(move || {
                 w.close_picker();
                 crate::live::terminal::make(w);
             }))
-            .child(row(crate::devices::dock::kic::TELNET, pal::HINT.get(), "Follow output of a program…".into(), "write its output to a file, then follow the file".into(), String::new()).test_id("pk-follow-program").on_press(move || crate::this_computer::open_dialog(w)))
             .child(row(crate::devices::dock::kic::BROWSER, pal::HINT.get(), "Follow a browser…".into(), "the console of a web app in Chrome or Edge".into(), String::new()).test_id("pk-follow-browser").on_press(move || crate::follow_browser::open_dialog(w)))
             .child(row(ic::COMPUTER, pal::HINT.get(), crate::os_words::browse_label_here(), "the system's open dialog".into(), String::new()).test_id("pk-browse").on_press(move || w.browse_mac()))
     };

@@ -368,8 +368,6 @@ pub struct Devs {
     pub form_error: Signal<Option<FormError>>,
     /// The Device just added: its row in the dock shows an accent for a moment.
     pub just_added: Signal<Option<String>>,
-    /// The "Follow output of a program…" card of This Computer's row (`this_computer`).
-    pub prog: crate::this_computer::Prog,
     /// The "Follow a browser…" card (`follow_browser`).
     pub fb: crate::follow_browser::Fb,
     /// The Device whose Files list was the last thing pressed: its keys act.
@@ -392,7 +390,6 @@ impl Devs {
             adding: signal(None),
             form_error: signal(None),
             just_added: signal(None),
-            prog: crate::this_computer::Prog::new(),
             fb: crate::follow_browser::Fb::new(),
             list_on: signal(None),
         }

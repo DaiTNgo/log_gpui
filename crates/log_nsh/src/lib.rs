@@ -73,7 +73,7 @@ mod plugins_ui;
 pub mod prefs;
 #[doc(hidden)]
 pub mod probe;
-/// "Follow output of a program…": the default path, the sample command per platform, the waiting words.
+/// The waiting words of a tab whose file is not there yet.
 pub mod program_log;
 /// Changing the Row Order of a Log Space and the direction of a Rotation Chain's numbers (openspec `row-order`).
 pub mod row_order;
@@ -111,7 +111,6 @@ mod left_dock;
 mod live;
 mod marks;
 mod os_words;
-mod this_computer;
 pub mod follow_browser;
 mod more_cmds;
 mod log_format_ui;
@@ -362,7 +361,6 @@ pub fn App() -> impl IntoElement {
             .child(picker_ui::picker_overlay(w))
             .child(compare::picker::overlay(w))
             .child(devices::add_dialog::overlay(w))
-            .child(this_computer::overlay(w))
             .child(follow_browser::overlay(w))
             .child(space_ask::overlay(w))
             .child(live::edit::overlay(w))

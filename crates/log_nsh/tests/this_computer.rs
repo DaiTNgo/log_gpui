@@ -1,15 +1,10 @@
-//! Following local files from the Open picker and "Follow output of a
-//! program…" (change `this-computer`, headless `nsh-testing`): the
-//! this-computer section with its Open/Follow switch, Follow of a picked
-//! file, the card (path, sample command, Copy, hint), and Follow of a file
-//! that is not there yet ("Waiting for <path>", then its lines). The Devices
-//! dock has no row for this computer. Its own test binary: the config folder
-//! and the fake are per process.
+//! Following local files from the Open picker (change `this-computer`, headless
+//! `nsh-testing`): the this-computer section with its Open/Follow switch and
+//! Follow of a picked file. The Devices dock has no row for this computer. Its
+//! own test binary: the config folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
 use log_nsh::device::{self, FakeRemote};
-use log_nsh::picker::Platform;
-use log_nsh::program_log;
 use nsh_core::element::Root;
 use nsh_core::geometry::{Points, Size};
 use nsh_core::platform::{Environment, Idiom, Os};
@@ -85,7 +80,7 @@ fn follow_local_files_from_the_picker() {
     // ---- The picker's this-computer section: Follow as they grow, a folder's file.
     app.press_key("mod+o").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:picker") && shows(&app, "id:pk-follow-program") && shows(&app, "id:pk-browse"), "{:?}", texts(&app));
+    assert!(shows(&app, "id:picker") && shows(&app, "id:pk-terminal") && !shows(&app, "id:pk-follow-program") && shows(&app, "id:pk-browse"), "{:?}", texts(&app));
     press(&mut app, "pk-start-follow");
     app.type_text("id:pk-input", &format!("{}/", dir.display())).unwrap();
     settle(&mut app, 250);
@@ -94,59 +89,6 @@ fn follow_local_files_from_the_picker() {
     press(&mut app, "pk-open");
     until(&mut app, "followed", |a| has(a, "mac one"));
     assert!(!shows(&app, "id:picker"));
-
-    // ---- The entry in the picker closes it and opens the card.
-    app.press_key("mod+o").unwrap();
-    settle(&mut app, 200);
-    press(&mut app, "pk-follow-program");
-    assert!(shows(&app, "id:prog-dialog") && !shows(&app, "id:picker"), "{:?}", texts(&app));
-
-    // ---- The card: the path, the sample command with Copy, and the hint about pipes.
-    assert!(shows(&app, "id:prog-dialog") && shows(&app, "id:prog-path") && shows(&app, "id:prog-copy"), "{:?}", texts(&app));
-    let default = program_log::default_path(program_log::project_root(None, std::env::current_dir().ok().as_deref()).as_deref());
-    let command = program_log::sample_command(Platform::current(), &default);
-    assert!(has(&app, &command), "the sample command for the default path {default}: {:?}", texts(&app));
-    #[cfg(unix)]
-    assert!(command.starts_with("<your command> 2>&1 | tee -a "), "{command}");
-    assert!(has(&app, program_log::BUFFER_HINT), "{:?}", texts(&app));
-    // It follows the path as it is typed.
-    let file = root.join("prog/out.log");
-    app.clear("id:prog-path").unwrap();
-    app.type_text("id:prog-path", &file.display().to_string()).unwrap();
-    settle(&mut app, 150);
-    let command = program_log::sample_command(Platform::current(), &file.display().to_string());
-    assert!(has(&app, &command), "{:?}", texts(&app));
-    press(&mut app, "prog-copy");
-    assert_eq!(app.screen().clipboard().unwrap_or_default().to_string(), command);
-    assert!(has(&app, "Copied the command"), "{:?}", texts(&app));
-
-    // ---- Cancel closes it and follows nothing.
-    press(&mut app, "prog-cancel");
-    assert!(!shows(&app, "id:prog-dialog"));
-    assert!(!file.exists() && !root.join("prog").exists(), "the app writes and runs nothing");
-
-    // ---- Again from the picker, for a path that is not a full path.
-    app.press_key("mod+o").unwrap();
-    settle(&mut app, 200);
-    press(&mut app, "pk-follow-program");
-    assert!(shows(&app, "id:prog-dialog") && !shows(&app, "id:picker"), "{:?}", texts(&app));
-    // A path that is not a full path follows nothing.
-    app.clear("id:prog-path").unwrap();
-    app.type_text("id:prog-path", "out.log").unwrap();
-    press(&mut app, "prog-follow");
-    assert!(shows(&app, "id:prog-dialog") && has(&app, "Type the full path of the file, such as ~/logs/program.log"), "{:?}", texts(&app));
-
-    // ---- Follow a file that is not there yet: the tab waits for it, then shows its lines.
-    app.clear("id:prog-path").unwrap();
-    app.type_text("id:prog-path", &file.display().to_string()).unwrap();
-    press(&mut app, "prog-follow");
-    assert!(!shows(&app, "id:prog-dialog"));
-    let waiting = format!("Waiting for {}", file.display());
-    until(&mut app, "waiting for the file", |a| has(a, &waiting));
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "2026-12-08 10:00:02.000 INFO flutter line one\n").unwrap();
-    until(&mut app, "its lines", |a| has(a, "flutter line one"));
-    assert!(!has(&app, &waiting), "{:?}", texts(&app));
 
     let _ = std::fs::remove_dir_all(&root);
 }
