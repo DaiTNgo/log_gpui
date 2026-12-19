@@ -1,128 +1,122 @@
 ## Context
 
 Today (CONTEXT.md, ADR-0008, ADR-0021):
-- The **Main View** (the Parsed View, the Unified Canvas) shows every line of the files. The **Filter** narrows only the **Bottom View**: every Focus Tab lists the lines passing Filter and Search.
-- The **Filter** lives in the Filter section of the right dock; it is not kept across restarts (Filter definition; ADR-0030 era); its model is `log_core::filter::FilterState` (Value State per value, ADR-0024; Custom Value "contains"; Time Range kept outside it in `TabView.time_from/to`).
-- **Sources** (Live Log Space) ticks: unticked, a source's lines leave "the Main View and the Bottom View". As built (`log_nsh/src/live/sources.rs`), a tick is a Filter Hide on the SOURCE column; the grid itself draws every row (`grid.rs` uses the Filter only for the ruler and counts), so in practice the tick narrows the Bottom View. Task 1.1 confirms this.
-- `log_core::filter` already accepts a Custom Value on `message` (tests in `filter.rs`), and `openspec/specs/log-filter` already has a "Thẻ Message" requirement, but the native shell's Filter section offers no Message card (`right_dock.rs` lists MESSAGE as "always shown" only).
-- The Overview Ruler, its Lens and the status bar's error/warn counts follow the Filter (`ruler-density-and-lens`, in main).
-- Row sets are Roaring bitmaps (`row_set::RowSet`, `roaring-match-sets`); a Log Space's rows are packed `(file, line)` in `index::view_rows::ViewRows`, read through the Line Index (`line-offset-index`).
-- `quick-hide-and-saved-filters` (0/20 tasks done) proposes "Hide/Show from a cell" writing the Filter and "Saved Filters" per Log Format, with "Main View still has every line".
+- The **Main View** shows every line of the files; the **Filter** narrows only the **Bottom View** (every Focus Tab lists the lines passing Filter and Search).
+- The **Filter** (`log_core::filter::FilterState`: Value State per value, ADR-0024; Custom Value "contains"; Time Range kept apart in `TabView.time_from/to`) is not kept across restarts (Filter definition, ADR-0030), though the `log-filter` spec still says it is restored ("Filter và Marker theo view").
+- **Sources** ticks: unticked, a source's lines leave "the Main View and the Bottom View" but it is still read. As built (`log_nsh/src/live/sources.rs`) a tick is a Filter Hide on SOURCE; the grid draws every row (`grid.rs` uses the Filter only for the ruler and counts). Task 1.1 confirms.
+- `log_core::filter` already accepts a Custom Value on `message` (tests in `filter.rs`); the native shell's Filter section offers no Message card.
+- Lines are read through the Line Index (`line-offset-index`); remote lines go to the Remote Cache (`remote-local-cache`); Live sources keep a Live Window; row sets are Roaring (`row_set::RowSet`); columns and distinct values are detected at load (`filter_index`).
+- `quick-hide-and-saved-filters` (0/20 tasks) proposes Hide/Show from a cell writing the Filter, and Saved Filters.
 
-The user's decision (2026-12-19): the Main View is the overview of **what I care about**; the Focus is for **one situation**. "Every line" means every line in the Scope.
+The user's decisions (2026-12-19):
+1. The Main View is the overview of **what I care about**; the Focus is for **one situation**.
+2. **raw → Scope**: a line that meets the Scope is kept and processed; a line that does not is **not kept anywhere**.
+3. Widening the Scope reads re-readable sources again; one-way streams only get new lines.
+4. Narrowing drops held lines, with a one-line warning first when they cannot be read again.
+5. Gutter keeps a file's own line numbers; one-way streams are numbered over kept lines.
+6. A bookmarked line outside the Scope is not shown (it is not kept).
+7. Each Log Space keeps its Filter across restarts (reverses ADR-0030); Search is not kept (Search History is app-wide).
+8. MESSAGE takes Custom Values in both Scope and Filter.
+9. The default Saved Scope (★) applies to new Log Spaces of its format.
+10. The Filter's value lists come only from kept lines.
+11. Saved Filter for the Focus is another change.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- A clear two-layer model the user can say in one sentence: **Scope narrows the Main View; Filter and Search narrow the Focus, inside the Scope.**
-- Remove noise from the overview in two clicks, from the cell, with Undo, and keep it across restarts.
-- Always see that the Main View is narrowed, and see everything again in one click.
-- Reuse the Filter's matching rules and the existing row sets and indexes; no second matching engine.
+- One sentence model: **the Scope decides which lines are kept; the Filter and Search decide which kept lines the Focus lists.**
+- Noise never costs memory, disk or attention: it is dropped at ingest.
+- Always see that a Scope is on and how much it dropped; never lose a line that cannot be read again without being told first.
+- Reuse the parser, `filter_index` value detection and the Filter's matching rules; no second matching engine.
 
 **Non-Goals:**
-- A Scope on time. The Time Range stays in the Filter (it is situational: "the five minutes around the crash").
-- Regex in Scope or Filter (ADR-0005 stands).
-- Copy view settings (sharing) — direction in D14, its own change.
-- Follow ID / "Search for this" — its own change; it opens a Focus Tab, so it fits the Focus layer.
-- Changing how files are read, indexed or cached.
+- A Scope on time (the Time Range stays in the Filter).
+- Regex in Scope or Filter (ADR-0005).
+- Keeping dropped lines anywhere "just in case" (that would undo decision 2).
+- Saved Filters (another change), Copy view settings (another change, D13), Follow ID.
 
 ## Decisions
 
 ### D1. Two names, two sections, one rule each
-- **Scope**: which lines the **Main View** shows. Rarely changed. Kept across restarts.
-- **Filter**: which lines of the Scope the **Focus (Bottom View)** lists. Changed often. Not kept across restarts (unchanged).
-- The context sidebar's sections become **Scope, Filter, Highlights, Columns**. Scope and Filter look alike (columns with value checkboxes) but each has its own header, its own columns and its own chip; the Scope's header reads "Scope — what the Main View shows", the Filter's "Filter — what the Focus lists".
-- Internally both are `FilterState`-shaped (same `ColumnFilter`, same `passes`), held separately (`TabView.scope`, `TabView.filter`). Sharing the type keeps one set of matching rules (ADR-0024, rule 18, Unicode folding); the user never sees one as a mode of the other.
-- *Alternatives:* a "pin to Main View" switch on each Filter condition (rejected: one condition with two meanings, exactly what the user asked to avoid); a Scope with its own query syntax (rejected: a second matching engine).
+- **Scope** — which lines are **kept** (and so what the Main View shows). Rarely changed. Kept across restarts.
+- **Filter** — which kept lines the **Focus** lists. Changed often. Kept per Log Space across restarts with its Time Range (reverses ADR-0030); its pause is not kept. **Search** is not kept: Search History, app-wide, brings it back.
+- Sidebar sections: **Scope, Filter, Highlights, Columns**. Headers: "Scope — which lines are kept", "Filter — what the Focus lists". Verbs: **Hide** (Scope) and **Focus on** (Filter).
+- Internally both use `ColumnFilter` and the same pass rule (ADR-0024, rule 18, Unicode folding), held apart (`TabView.scope`, `TabView.filter`). The user never sees one as a mode of the other.
+- *Alternatives:* a "pin to Main View" switch on Filter conditions (rejected: one condition with two meanings); a Scope that only hides from the Main View and keeps the lines (rejected by the user: noise must not be kept).
 
-### D2. What a Scope condition can say
-- Per **Filterable Column** (≤1000 values, ADR-0005): each Filter Value or Custom Value Off / Show / Hide, with ADR-0024's pass rule. "Keep only app A and B" is Show; "drop `chatty`" is Hide.
-- **MESSAGE**: typed texts only ("contains", case-folded, no regex), each Show or Hide. A Continuation Line follows its Parent Line (rule 19): the Parent's message is what is tested, so a hidden heartbeat takes its stack lines with it, and a stack line is never cut from its parent.
-- **SOURCE**: the Sources ticks (D5).
-- **No Time Range** (Non-Goals).
-- Lines before the first timestamp (no Parent Line) are always in the Scope, as rule 19 keeps them in the Filter.
+### D2. Where the Scope is tested: at ingest, per Parent Line
+- A Scope is compiled to a `ScopeTest` (value conditions as folded strings per column key, MESSAGE texts as folded needles) and run where a line is parsed into its columns, before it is written anywhere:
+  - static files and archives: in the load pass that builds the Line Index and detects columns — kept lines' offsets only go into the index;
+  - Local Live File / Remote File / Remote Command / Logcat / Browser Console / Terminal Log Space: in the batch worker, before the Live Window and the Remote Cache writer.
+- A Continuation Line is decided with its Parent Line (rule 19): the parser already groups them; the group is kept or dropped whole. Lines before the first timestamp are kept.
+- Value conditions read the parsed column; MESSAGE texts read the Parent Line's message with the Search scanner's Unicode fold.
+- The column set a Scope can name is the Filterable Columns (≤1000 values) plus MESSAGE and SOURCE.
 
-### D3. The Scope chip and "Show all lines"
-- Whenever the Scope hides at least one line, the Main View's view bar shows a chip: **"Scope · 3 hidden · 12% of lines"** (conditions counted per value; share of lines outside the Scope, rounded, "<1%" when tiny). Pressing it opens the Scope section. No chip while the Scope hides nothing.
-- **Show all lines** (in the chip's menu, the section header, and the Command Palette "Scope: Show All Lines"): pauses the Scope; the Main View and the Focus see every line; lines outside the Scope are drawn **muted** with a faint gutter mark, so the user sees what the Scope hides; the chip reads "Scope paused". Pausing is not remembered over a restart (as the Filter's pause), and any Scope change applies it again.
-- *Alternative:* put the chip in the status bar like the Filter's (rejected: the Scope changes what the Main View is, so it belongs on the Main View; the status bar keeps the Filter's chip for the Focus).
+### D3. Re-readable sources vs one-way streams
+- **Re-readable**: local file, Local Live File (its file stays on disk), a file unpacked from an archive, Remote File (as far as the remote still has it; rotated-away history is gone).
+- **One-way**: Logcat, Remote Command, Terminal Log Space, Browser Console (and any future stream such as Docker containers or a receiver).
+- **Widening** (a Hide removed, a Show added, conditions cleared, Scope off, Undo of a narrowing): re-readable sources are read again in the background with the new Scope (progressive, like a first open; the current line is kept); one-way streams only keep new lines from then on.
+- **Narrowing**: held lines now outside the Scope are dropped from memory, the Line Index, the Live Window and the Remote Cache. If any of them come from a one-way stream, a one-line bar under the Scope section asks first: "Hiding tag “chatty” drops 1 204 lines that can't be read again · Drop · Cancel". Otherwise it applies at once. This is the one confirmation in the flow, because Undo cannot bring those lines back (the app otherwise prefers Undo to confirm).
+- *Alternative:* keep a hidden copy of dropped lines for Undo (rejected: decision 2).
 
-### D4. Hide from a cell: one verb per layer
-The Line Menu on a cell of a Filterable Column (not a Continuation Line's `_`, not empty) gets two items:
-- **`Hide tag “chatty”`** → Scope, Hide. (`Stop hiding …` when already hidden.)
-- **`Focus on tag “chatty”`** → Filter, Show (opens the Bottom View if hidden, as a first Filter condition does). (`Stop focusing on …` when already shown.)
-- On a MESSAGE cell with selected text, the Selection Menu gets `Hide lines containing “…”` (Scope, MESSAGE Hide) and `Focus on lines containing “…”` (Filter, MESSAGE Show).
-- Each is one Undo step with a toast ("Hidden from the Main View: tag “chatty”"). The sidebar is not opened (as in quick-hide D3).
-- No "Hide in Focus" item: hiding noise is a Scope job; a situational hide stays available in the Filter section.
-- *Alternative:* quick-hide's Show/Hide writing the Filter (rejected by the user: noise must leave the overview).
+### D4. The Scope chip and Show all lines
+- Whenever the Scope has conditions, the Main View's view bar shows **"Scope · 3 hidden · 18 204 lines dropped"** (D = lines dropped since the view was loaded). Pressing it opens the Scope section.
+- **Show all lines** turns the Scope **off** (conditions kept): every new line is kept, re-readable sources are read again; dropped stream lines do not come back. The chip reads "Scope off". Turning it on again is a narrowing (D3). Any condition change turns it on. "Off" is not kept across restarts.
+- *Alternative:* draw dropped lines muted while off (impossible: they are not kept).
 
-### D5. Sources ticks are the Scope's SOURCE condition
-Unticking a source writes Hide on its SOURCE value in the **Scope** (moved from the Filter). The Sources list and the Scope section show the same state; "2 of 3" stays on the Sources button; the Scope chip counts it. A Log Space that had a SOURCE Hide in its Filter (session state) loads it into the Scope once. *Alternative:* keep ticks separate (rejected: two places that hide lines from the Main View would need two indicators and two pauses).
+### D5. Hide from a cell, Focus on from a cell
+The Line Menu on a cell of a Filterable Column (not a Continuation Line's `_`) offers **`Hide tag “chatty”`** (Scope, Hide → D3 narrowing) and **`Focus on tag “chatty”`** (Filter, Show; opens the Bottom View). On text selected in a MESSAGE cell, the Selection Menu offers `Hide lines containing “…”` and `Focus on lines containing “…”`. Toast: "Not kept from now: tag “chatty”". The sidebar is not opened.
 
-### D6. Kept across restarts; Saved Scopes; default
-- A Log Space keeps its Scope with its state (like its columns, ADR-0021), across restarts; a File View keeps its own (rule 20 pattern). A Source File Shown Alone uses the Log Space's Scope (as it uses its Log Format, ADR-0029).
-- **Saved Scope**: a named copy of the Scope's conditions, per Log Format (`FormatKey` as Highlight Templates), in `saved_scopes.json`. Save, apply (replace + Undo), overwrite, rename, delete (Undo) from the Scope section header. SOURCE conditions are not saved (sources are per Log Space). Columns not in the view are dropped on apply, with a toast count; values not seen yet are kept and listed (quick-hide D5).
-- One Saved Scope per format may be **default (★)**: a new Log Space reading with that format starts with it; the chip shows it at once, so nothing is hidden silently.
-- **No Saved Filter** for the Focus in this change: the Focus is situational; revisit after use (Open Question 2).
+### D6. Sources ticks are the Scope's SOURCE condition
+Unticking a source writes Hide on its SOURCE value in the Scope, so its lines stop being kept (D3: a Remote File is read again when ticked back; a Remote Command or Logcat only resumes from new lines). This changes the old "still read" behaviour: the connection may stay open, but nothing of it is kept. The Sources list and the Scope's Sources card show one state; "2 of 3" stays. A session's Filter SOURCE Hide moves into the Scope on load.
 
-### D7. Bookmarked lines in the Focus
-A line in a Bookmark is listed in every Focus Tab even when Filter or Search leave it out, with a muted row and a Bookmark mark in its Gutter bar ("kept by Bookmark 2" on hover). It does not count in the Find bar's "N lines" (shown as "+3 bookmarked"). A Find Filter still narrows them (it is a find inside the tab). A bookmarked line **outside the Scope**: proposed to show it too, in both views, muted (Open Question 1).
+### D7. Kept across restarts; Saved Scopes; default
+- A Log Space (and a File View) keeps its Scope and its Filter (with Time Range) in its state. On reopen the Scope is applied **before** the first line is read. A Source File Shown Alone uses the Log Space's Scope.
+- **Saved Scope**: a named copy of the Scope's column and MESSAGE conditions (not SOURCE), per Log Format (`FormatKey` as Highlight Templates) in `saved_scopes.json`; save, apply (replace + D3), overwrite, rename, delete (Undo); columns missing from the view are dropped on apply with a count.
+- **Default (★)**: at most one per format; a new Log Space of that format starts with it, from the first line; the chip shows from the first frame. Existing Log Spaces are not changed.
+- Agents may change the Scope through Commands (they may do what the user can, ADR-0025) — including the D3 drop bar, which an agent cannot answer, so an agent's narrowing that would drop one-way lines is refused with the reason; agents never touch Saved Scopes.
 
-### D8. Positions, line numbers and navigation
-- The Main View lists the rows in the Scope in Row Order; a position is an index into the Scope set (`RowSet::get(i)`, `rank` for the reverse). Line numbers in the Gutter stay the stored line numbers, so gaps are visible in the numbers; where hidden lines sit between two shown rows of the same file, the Gutter draws a small notch (tooltip "41 lines outside the Scope").
-- **Go to line N** on a line outside the Scope goes to the next row in the Scope and says "Line N is outside the Scope · Show all lines". **Go to time** goes to the first row in the Scope at or after the time (Late Line rule unchanged).
-- Next/Previous Error, Warning, Break, Bookmark, Marker move among rows in the Scope.
-- Selection and the current line: a change of Scope keeps the current line if still in the Scope, else the nearest row in the Scope after it.
+### D8. Line numbers and navigation
+- File-backed rows keep the file's own line numbers (gaps where lines were dropped; matches `grep -n` and stack traces); a notch between two rows of one file with a gap ("41 lines not kept (outside the Scope)").
+- One-way streams have no file line number: rows are numbered 1, 2, 3… over kept lines (per Generation as today).
+- Go to line N not kept → next kept row + "Line N is outside the Scope". Go to time → first kept row at or after. Next/Previous Error, Warning, Break, Bookmark, Marker over kept rows. A Scope change keeps the current line if kept, else the nearest kept row after it.
 
-### D9. Counts and pictures follow Scope, then Filter
-- **Overview Ruler** and **Ruler Lens**: the vertical axis is the Main View's rows (the Scope). Lanes keep their rule "follow the Filter" from `ruler-density-and-lens`, now within the Scope (rows in Scope ∩ Filter).
-- **Status bar errors/warnings**: Scope ∩ Filter.
-- **Time histogram / time gap / Time Delta**: over the Main View's rows (the Scope).
-- **Search**: Matches are found, marked and counted on rows in the Scope; the Focus lists Scope ∩ Filter ∩ Search (ADR-0012 "the whole view" = the whole Scope).
-- **Filter value lists** are listed from the rows in the Scope (a value the Scope hides is not offered), so the Filter never offers a value that can show nothing. The Scope's own value lists come from every row.
+### D9. Everything sees only kept lines
+Search, Matches and their count; the Overview Ruler and Ruler Lens (their lanes still follow the Filter, over kept rows); status bar error/warn counts; time histogram, Time Gap, Time Delta; Filter value lists; Bookmarks and Markers (a dropped line shows "no longer held", as a line out of the Live Window does); Compare; Copy as one file (writes kept lines, opens with the same Scope); MCP tools (no `scope: "all"` — there is nothing else). `get_state` reports the Scope and the dropped count.
 
-### D10. Compare, Copy as one file, copy and export
-- **Compare**: each side is the Run's lines in its Log Space's Scope ∩ Filter (it was "pass the Filter"), so noise hidden from the overview does not show as a difference.
-- **Copy as one file** writes every held line (Scope and Filter do not count, as today) and the new Static Log Space starts with the same Scope, so nothing is lost and the view looks the same.
-- Copy from a Main View Line Selection copies the selected rows shown (in the Scope), with their Continuation Lines. Export lines from a Focus Tab: unchanged.
+### D10. Filter value lists and the Scope's own lists
+- The Filter lists values from kept lines only (decision 10).
+- The Scope lists values from kept lines **plus** every value that has a condition in the Scope (a hidden value has no kept line, yet must stay visible to be unhidden). A value never seen yet can be typed as a Custom Value.
 
-### D11. Live Log Spaces
-- Every line is still read and held (Live Window, Remote Cache) whatever the Scope: the Scope only decides what is drawn.
-- New lines are tested against the Scope as they arrive (per batch, on the worker that builds the batch); Follow keeps the newest row **in the Scope** in sight; the "New lines" count and Watch count only lines in the Scope.
-- Changing the Scope re-tests the held lines (D13).
+### D11. Bookmarked lines in the Focus
+A kept line in a Bookmark is listed in every Focus Tab even when Filter or Search leave it out (muted, "Kept by Bookmark N", "+M bookmarked" in the Find bar; a Find Filter still narrows it). A line outside the Scope is not kept, so it never shows (decision 6).
 
-### D12. Undo and agents
-- Each Scope change (a value, a text, a tick, apply a Saved Scope, Clear all, pause) is one ⌘Z step with a toast; Saved Scope edits are undone as quick-hide D6 did for Saved Filters.
-- **MCP (ADR-0025):** `get_state` reports the Scope (conditions, paused, rows in Scope / all rows); `read_rows` numbers rows as the Main View does (in the Scope) and takes `scope: "all"` to read every row; `search_rows` searches the Scope unless `scope: "all"`. The agent may change the Scope through Commands like the Filter (it may do what the user can), never Saved Scopes (as Highlight Templates, ADR-0030).
+### D12. Performance
+- Ingest cost: one Scope test per Parent Line on columns the parser already produces; MESSAGE needles add a folded `contains` per line (same as one Search Phrase). Static loads already parse every line for column detection (`filter_index`), so the Scope rides that pass; task 1.3 measures 10M lines with and without MESSAGE texts.
+- Savings: dropped lines cost no index entry, no Live Window slot, no Remote Cache bytes — the Live Window holds more useful lines.
+- Narrowing: one pass over kept rows (`RowSet` difference), then compaction of the index and cache in the background.
+- Widening: a re-read in the background, progressive, the old rows drawn until the new ones are ready.
+- The Focus is `filter ∧ search ∨ bookmarks` over kept rows, as today.
 
-### D13. Performance
-- Evaluating the Scope reuses the Filter's path: value conditions read the per-row value ids of `filter_index` (one pass, no text read); MESSAGE texts use the Search scanner (Unicode fold, off the UI thread, progressive like Search, ADR-0014). The result is a `RowSet` (≈2 bytes/row worst case).
-- The Focus is `scope ∧ filter ∧ search ∨ bookmarks` with Roaring AND/OR — no extra scan.
-- A Scope change is built in the background; the Main View keeps the old Scope until the new set is ready (no blank flash), then swaps keeping the current line (D8). Value-only changes on a 10M-row file should be a single bitmap pass (task 1.3 measures).
-- Offset index, Line Index and Remote Cache are untouched: the Scope never changes what is read.
-
-### D14. Direction: Copy view settings (separate change)
-"Copy view settings" writes the Scope, Filter, Search (with its Regex Switch) and the Highlight Rules as one short text (TOML, with a header line naming the app and the Log Format) for a chat; "Paste view settings" (or pasting that text into the window) applies it to the current view with one Undo step, reporting columns it does not have ("Skipped: column `pid` not in this log"). No log lines are in the text. Built later on the same `ColumnFilter` serde as Saved Scopes.
+### D13. Direction: Copy view settings (another change)
+Copy the Scope, Filter, Search (with Regex Switch) and Highlight Rules as one short text; pasting applies it with Undo (the Scope part following D3), reporting columns not present. No log lines in it.
 
 ## Risks / Trade-offs
 
-- [A user forgets a Scope and thinks lines are missing] → the chip is always on the Main View while anything is hidden; Go to line says when a line is outside; a default Saved Scope shows its chip from the first frame.
-- [Two look-alike sections confuse] → different headers with their target ("what the Main View shows" / "what the Focus lists"), the verbs Hide (Scope) and Focus on (Filter) everywhere, and the Scope above the Filter as the outer layer.
-- [Counts change meaning (Matches, errors)] → documented as BREAKING; the chip makes the cause visible.
-- [MESSAGE text conditions on huge files are a full scan] → off the UI thread, progressive, reused when only value conditions change.
-- [Compare differences shift when the Scope changes] → Compare reads its sides when opened or updated, as now; the Scope is shown in its header.
-- [Agents see fewer rows] → `scope: "all"` and the Scope in `get_state`.
+- [A line that mattered is dropped and cannot be read again] → the drop bar before dropping held one-way lines; the chip's dropped count; for new Log Spaces from a default Saved Scope the chip shows from the first frame.
+- [A user forgets the Scope and thinks the log is short] → the chip is always on the Main View while the Scope has conditions; Go to line says "outside the Scope"; Gutter gaps and notches.
+- [Unticking a source now stops keeping it] → stated in the Sources list's tooltip ("Unticked: its lines are not kept"); Remote Files come back by re-reading.
+- [Re-reading a large file on every widening] → background and progressive; value-only toggles reuse the detected columns; a quick on/off is coalesced.
+- [Counts change meaning] → documented as BREAKING; the chip shows why.
+- [Agents narrow and drop data] → refused when it would drop one-way lines (D7).
 
 ## Migration Plan
 
-- Session state: a Filter SOURCE Hide moves to the Scope (D5); everything else of the Filter stays (and is still dropped on restart).
-- `quick-hide-and-saved-filters`: trim to its Search History completion (task 7.1); its log-filter/selection-menu/saved-filter deltas are superseded by this change.
-- Rollback: an empty Scope behaves exactly as today's Main View.
+- Session state: Scope empty by default (every line kept, as today); a Filter SOURCE Hide moves into the Scope; the Filter is saved from now on (old sessions had none saved).
+- `quick-hide-and-saved-filters`: trimmed to its Search History completion (task 7.1).
+- Rollback: an empty Scope behaves exactly as today.
 
 ## Open Questions
 
-1. **Bookmarked lines outside the Scope**: show them anyway (muted, in both views) — proposed — or hide them with the Scope?
-2. **Saved Filter for the Focus**: none in this change (proposed); add later if users keep rebuilding the same situational Filter?
-3. **Default Saved Scope (★)** applied to new Log Spaces of its format: proposed yes; or never apply by itself?
-4. **Show all lines** draws hidden lines muted (proposed) or simply shows them as normal rows?
-5. **Filter value lists** taken from the Scope's rows (proposed) or from all rows?
+1. **Unticking a source** now drops its lines (it was "still read"). Keep that (consistent with "outside the Scope is not kept"), or keep sources as a pause outside the Scope?
+2. **The drop bar** for one-way lines: a bar with Drop / Cancel (proposed), or apply at once with only a toast?

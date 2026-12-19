@@ -30,10 +30,33 @@ Hệ thống SHALL NOT có panel "View", danh sách module cố định, "Saved 
 - **WHEN** người dùng mở Settings › Log view
 - **THEN** có lựa chọn Density, và thanh Search không có nút Quick Settings
 
+### Requirement: Filter và Marker theo view
+Hệ thống SHALL giữ một Filter chung cho mỗi Log Space và một Filter riêng cho mỗi File View, gồm cả Time Range, tự động lưu và khôi phục khi mở lại tab hoặc khởi động lại ứng dụng (đảo quyết định "Filter không được giữ qua khởi động lại" của ADR-0030; xem ADR-0040). Việc tạm dừng Filter SHALL NOT được giữ. Filter SHALL tách khỏi Scope: mỗi thứ được lưu riêng. Marker SHALL gắn với một dòng của một file, và SHALL hiện ở mọi view có dòng đó. Hệ thống SHALL NOT lưu Search Expression, vì Search History dùng chung toàn app đã giữ các lần Search trước. Hệ thống SHALL NOT có preset Filter theo Project.
+
+#### Scenario: Filter chung của Log Space
+- **WHEN** người dùng đặt Filter `level` = `ERROR` trong Log Space "Payment" có `api.log` và `worker.log`
+- **THEN** Focus Tab chỉ liệt kê dòng `ERROR` của cả `api.log` lẫn `worker.log`, còn Main View không đổi
+
+#### Scenario: File View có Filter riêng
+- **WHEN** Log Space "Payment" đang lọc `level` = `ERROR` và người dùng mở File View `api.log`
+- **THEN** File View `api.log` không có Filter nào, và đặt Filter trong File View không làm đổi Filter của "Payment"
+
+#### Scenario: Marker dùng chung giữa các view
+- **WHEN** người dùng đặt Marker trên dòng 42 của `api.log` trong File View
+- **THEN** dòng đó cũng có Marker trong Log Space "Payment"
+
+#### Scenario: Khôi phục sau khởi động lại
+- **WHEN** Log Space "Payment" có Filter `level` = `ERROR`, Time Range 10:00–10:05 và Marker, rồi người dùng thoát và mở lại app
+- **THEN** Filter, Time Range và Marker được khôi phục, ô Search trống, và Search History vẫn có các lần Search trước
+
+#### Scenario: Tạm dừng không được giữ
+- **WHEN** Filter của "Payment" đang tạm dừng khi người dùng thoát app
+- **THEN** sau khi mở lại, Filter của "Payment" được áp dụng
+
 ## ADDED Requirements
 
-### Requirement: Filter chỉ thu hẹp Focus, bên trong Scope
-Filter SHALL chỉ quyết định dòng nào của Scope được Bottom View liệt kê. Filter SHALL NOT bao giờ ẩn dòng khỏi Main View, kể cả khi điều kiện được đặt từ Main View. Một dòng ngoài Scope SHALL NOT được Bottom View liệt kê dù nó qua Filter. Danh sách giá trị của một cột trong Filter SHALL lấy từ các dòng trong Scope.
+### Requirement: Filter chỉ thu hẹp Focus, trên các dòng đã giữ
+Filter SHALL chỉ quyết định dòng nào trong các dòng đã giữ (trong Scope) được Bottom View liệt kê. Filter SHALL NOT bao giờ ẩn dòng khỏi Main View, kể cả khi điều kiện được đặt từ Main View. Dòng ngoài Scope không được giữ nên SHALL NOT bao giờ được Bottom View liệt kê. Danh sách giá trị của một cột trong Filter SHALL chỉ lấy từ các dòng đã giữ.
 
 #### Scenario: Đặt Filter từ Main View
 - **WHEN** người dùng chọn "Focus on module “DB”" trên một ô của Main View
