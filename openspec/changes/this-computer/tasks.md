@@ -20,8 +20,8 @@
 
 - [x] 4.1 ~~Dock Devices: dòng This Computer~~ — bỏ 2026-12-16: dock Devices không có dòng cho máy này (Open Files đã đủ)
 - [x] 4.2 ~~Menu chuột phải của This Computer~~ — bỏ cùng 4.1
-- [ ] 4.3 Hộp "Follow output of a program…": ô đường dẫn (mặc định `<Project>/logs/program.log` hoặc `~/logs/program.log`), lệnh mẫu theo hệ điều hành có nút Copy, câu gợi ý về output bị giữ, nút Follow gọi thẳng Follow local kể cả khi file chưa có; thử lệnh mẫu Windows trên PowerShell 5.1 và 7 (in ra console, ghi UTF-8) rồi chốt chữ _(đã làm xong phần còn lại; lệnh Windows trong `program_log::sample_command` CHƯA thử trên Windows)_
-- [x] 4.4 Mục "Follow output of a program…" trong phần máy này của bộ chọn (là nơi duy nhất mở hộp)
+- [x] 4.3 ~~Hộp "Follow output of a program…": ô đường dẫn (mặc định `<Project>/logs/program.log` hoặc `~/logs/program.log`), lệnh mẫu theo hệ điều hành có nút Copy, câu gợi ý về output bị giữ, nút Follow gọi thẳng Follow local kể cả khi file chưa có; thử lệnh mẫu Windows trên PowerShell 5.1 và 7 (in ra console, ghi UTF-8) rồi chốt chữ~~ — bỏ 2026-12-19 cùng 4.4: trùng với Terminal…; `program_log` chỉ còn chữ "Waiting for …"
+- [x] 4.4 ~~Mục "Follow output of a program…" trong phần máy này của bộ chọn~~ — bỏ 2026-12-19, cùng dòng `~/` (code, card và test đã xoá)
 - [x] 4.5 "Browse this Mac…" theo công tắc Open/Follow: Follow thì Follow local các file đã chọn vào đích đang chọn hoặc Live Log Space mới
 - [x] 4.6 Tab ghi "Waiting for <đường dẫn>" khi file chưa có
 - [x] 4.7 Ô TIMESTAMP hiện Arrival Time bằng chữ nghiêng (muted); cờ "Arrival time" trên sidebar có tooltip nói độ chính xác
@@ -30,7 +30,7 @@
 ## 5. Kiểm tra
 
 - [x] 5.1 Chạy test của các module đã đổi (`live`, `index`, `parser`, `devices`, `picker`) bằng `cargo test --test <name>`, không `cargo build`
-- [ ] 5.2 GUI smoke: double click This Mac → Follow `flutter.log` chưa có → chạy lệnh mẫu trong Terminal → dòng hiện với Arrival Time, xen với một file có giờ
+- [ ] 5.2 GUI smoke: Follow `flutter.log` chưa có (gõ đường dẫn, công tắc Follow) → ghi file từ một terminal → dòng hiện với Arrival Time, xen với một file có giờ
 
 ## 6. Follow a browser (log_nsh)
 

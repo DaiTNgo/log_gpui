@@ -80,7 +80,7 @@ A Log Space that follows files as they are written, on one timeline: Remote File
 _Avoid_: Remote Log Space, remote space, tail space, SSH space, server space, remote tab.
 
 **Local Live File**:
-A local file in a Live Log Space, followed on This Computer: picked with the Open dialog of the system with Follow on, or named in "Follow output of a program…", where it may not exist yet (the tab waits for it). It has Generations and a Live Window like a Remote File, but no Clear: following starts at about its last Live Window lines, which are held in memory, and the oldest leave once the window is full. One with no recognised timestamp gets an Arrival Time. A file that starts with a UTF-16 byte order mark is not read: the app says "This file is UTF-16" and how to write it again as UTF-8.
+A local file in a Live Log Space, followed on This Computer: picked with the Open dialog of the system with Follow on, or typed as a path in the picker, where it may not exist yet (the tab waits for it). It has Generations and a Live Window like a Remote File, but no Clear: following starts at about its last Live Window lines, which are held in memory, and the oldest leave once the window is full. One with no recognised timestamp gets an Arrival Time. A file that starts with a UTF-16 byte order mark is not read: the app says "This file is UTF-16" and how to write it again as UTF-8.
 _Avoid_: Tailed file, local remote.
 
 **This Computer**:

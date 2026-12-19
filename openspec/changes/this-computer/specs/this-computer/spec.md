@@ -22,20 +22,20 @@ Mục "Browse this Mac…" (hoặc "Browse this PC…") trong bộ chọn SHALL 
 - **WHEN** công tắc ở Open, người dùng bấm "Browse this Mac…" và chọn `~/app/old.log`
 - **THEN** `old.log` mở thành một Static Log Space
 
-### Requirement: Follow output of a program
-Mục "Follow output of a program…" SHALL có ở phần máy này của bộ chọn Open. Nó SHALL mở một hộp có: ô đường dẫn file log (mặc định `<thư mục Project>/logs/program.log`, hoặc `~/logs/program.log` khi không có Project), một lệnh mẫu theo hệ điều hành ghi output của chương trình vào file đó với nút Copy, và nút Follow. Lệnh mẫu SHALL gồm cả stdout và stderr, SHALL vẫn in output ra terminal của người dùng, và trên Windows SHALL ghi file bằng UTF-8. Follow SHALL theo dõi file đó như Local Live File kể cả khi file chưa có; khi file chưa có, tab SHALL ghi "Waiting for <đường dẫn>" và dòng SHALL hiện khi file xuất hiện. App SHALL NOT chạy lệnh mẫu.
+### Requirement: Nguồn file local chờ file chưa có
+Nguồn của một Local Live File SHALL chờ khi file chưa có: tab SHALL ghi "Waiting for <đường dẫn>" và dòng SHALL hiện khi file xuất hiện; khi file bị ghi lại từ đầu, view SHALL có Break "truncated". Bộ chọn Open chỉ nhận file đã có, và SHALL NOT có mục riêng cho "Follow output of a program…" (bỏ 2026-12-19: Terminal… đã chạy chương trình và lấy output làm log). App SHALL NOT chạy lệnh nào trên máy này ngoài những gì người dùng gõ vào Log Terminal.
 
-#### Scenario: Lệnh mẫu trên macOS
-- **WHEN** người dùng mở "Follow output of a program…" trên macOS với đường dẫn `~/app/logs/flutter.log`
-- **THEN** hộp hiện lệnh `<your command> 2>&1 | tee -a ~/app/logs/flutter.log` và nút Copy
-
-#### Scenario: Follow trước khi chạy chương trình
-- **WHEN** `~/app/logs/flutter.log` chưa có, người dùng bấm Follow, rồi chạy `flutter run 2>&1 | tee -a ~/app/logs/flutter.log` trong terminal của họ
-- **THEN** tab ghi "Waiting for ~/app/logs/flutter.log" tới khi file xuất hiện, rồi hiện các dòng của `flutter run` khi chúng được ghi
+#### Scenario: File biến mất rồi xuất hiện lại
+- **WHEN** một Local Live File đang Follow bị xoá, rồi được tạo lại
+- **THEN** tab ghi "Waiting for <đường dẫn>" tới khi file xuất hiện, rồi hiện các dòng khi chúng được ghi
 
 #### Scenario: Chạy lại chương trình
-- **WHEN** người dùng dừng `flutter run` rồi chạy lại với `tee` không có `-a`, làm file bị ghi lại từ đầu
+- **WHEN** chương trình ghi file bị dừng rồi chạy lại làm file bị ghi lại từ đầu
 - **THEN** view có Break "truncated" rồi các dòng của lần chạy mới
+
+#### Scenario: Không có mục riêng cho chương trình
+- **WHEN** người dùng mở phần "This Mac" của bộ chọn Open
+- **THEN** phần đó có Terminal…, Follow a browser… và "Browse this Mac…", không có dòng `~/` và không có "Follow output of a program…"
 
 ### Requirement: File UTF-16 và BOM UTF-8
 Khi một file local bắt đầu bằng BOM UTF-16 (`FF FE` hoặc `FE FF`), hệ thống SHALL NOT hiện nội dung đã giải mã sai; file SHALL hiện thông báo "This file is UTF-16" kèm cách ghi lại file bằng UTF-8, và SHALL NOT có dòng nào trong view. Khi một file bắt đầu bằng BOM UTF-8 (`EF BB BF`), BOM SHALL NOT xuất hiện trong text của dòng đầu.
