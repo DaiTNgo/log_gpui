@@ -90,11 +90,6 @@ pub fn reader_plugin(f: &LogFormat) -> Option<&str> {
     }
 }
 
-/// Whether `f` reads telemetry at all (a plugin, or OTLP).
-pub fn has_reader(f: &LogFormat) -> bool {
-    f.telemetry.is_some()
-}
-
 /// `f` reading with the plugin `name`, with its settings' defaults.
 pub fn with_reader(mut f: LogFormat, name: &str) -> LogFormat {
     f.telemetry = Some(TelemetrySpec::Plugin(PluginRef { name: name.to_string(), settings: Default::default() }));
@@ -517,7 +512,6 @@ mod tests {
         assert_eq!(reader_plugin(&f), None);
         let f = with_reader(f, "logcat-otel");
         assert_eq!(reader_plugin(&f), Some("logcat-otel"));
-        assert!(has_reader(&f));
         let lib = vec![f, format("x", "Mine")];
         assert_eq!(formats_using(&lib, "logcat-otel"), ["Logcat (threadtime)"]);
         assert_eq!(used_text(&formats_using(&lib, "nope")), "no Log Format yet");
