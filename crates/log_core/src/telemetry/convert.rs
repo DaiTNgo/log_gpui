@@ -29,6 +29,8 @@ pub enum Reason {
     NumberNotString,
     /// A Span End with no Span Start for it (yet).
     NoStart,
+    /// A reason as a Reader Plugin wrote it.
+    Said(String),
 }
 
 impl fmt::Display for Reason {
@@ -49,6 +51,7 @@ impl fmt::Display for Reason {
             Reason::Base64Id => f.write_str("written in base64"),
             Reason::NumberNotString => f.write_str("64-bit integer written as a number"),
             Reason::NoStart => f.write_str("Span End without a Span Start"),
+            Reason::Said(r) => f.write_str(r),
         }
     }
 }

@@ -176,11 +176,10 @@ impl LineInput<'_> {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct MapOut {
-    pub records: Vec<Record>,
-    pub hits: Vec<DiagHit>,
-}
+/// What a line maps to: full records. The mapping goes in group 12 of
+/// change `reader-plugins`; until then its records reach the Assembler as a
+/// `ReadOut` like every reader's (`ReadOutBuilder::push_full`).
+pub type MapOut = FullOut;
 
 /// What kind of record the line is.
 pub fn classify(spec: &ColumnsSpec, line: &LineInput) -> RecordKind {
