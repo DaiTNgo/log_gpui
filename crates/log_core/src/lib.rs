@@ -33,6 +33,7 @@ pub mod model;
 pub mod palette;
 pub mod par;
 pub mod parser;
+pub mod plugin;
 pub mod remote;
 pub mod row_set;
 pub mod rotation_name;

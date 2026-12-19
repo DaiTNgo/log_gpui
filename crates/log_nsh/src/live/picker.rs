@@ -736,7 +736,7 @@ pub fn body(w: Ws) -> View {
         v = v.child(if archive || glob {
             row
         } else {
-            row.cursor_pointer().hover_bg().on_press(move || {
+            row.cursor_pointer().hover_row(on, pal::SELECTED.get()).on_press(move || {
                 let mut t = pk.ticks.get();
                 match t.iter().position(|x| *x == f2) {
                     Some(i) => {

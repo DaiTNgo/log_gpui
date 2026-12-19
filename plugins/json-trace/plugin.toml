@@ -1,0 +1,14 @@
+name    = "json-trace"
+kind    = "reader"
+version = "0.1.0"
+api     = "logapp:telemetry@0.1.0"
+wasm    = "json_trace.wasm"
+description = "JSON Lines (trace id): spans and logs from JSON lines with trace_id, traceId, trace.id or dd.trace_id."
+# No built-in Log Format reads JSON Lines: suggest none, choose it in your own.
+
+[config]
+trace_key   = { type = "string", default = "", label = "Trace id key (empty: the usual ones)" }
+span_key    = { type = "string", default = "", label = "Span id key (empty: the usual ones)" }
+parent_key  = { type = "string", default = "", label = "Parent span id key (empty: the usual ones)" }
+name_key    = { type = "string", default = "", label = "Span name key (empty: the usual ones)" }
+service     = { type = "string", default = "", label = "Service when a line names none" }

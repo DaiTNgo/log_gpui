@@ -66,8 +66,20 @@ tempfile = "3.27.0"
 portable-pty = "0.9.0"
 vte = { version = "0.15.0", default-features = false }
 
+# Reader Plugins (`plugin`): WebAssembly components run with Cranelift, always
+# in the app (ADR-0037, change `reader-plugins` design decision 1). No `wat`:
+# plugins are binary components; no WASI: plugins get no files, network or
+# commands.
+wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "parallel-compilation"] }
+# A plugin's `plugin.toml`, its `[config]` in the manifest's order.
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde", "preserve_order"] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
+# `tests/reader_plugin.rs`: makes the test plugin a component, and writes a
+# component that imports WASI as text.
+wit-component = "0.264"
+wat = "1.264"
 
 [target.'cfg(unix)'.dependencies]
 # `getrlimit`: how many files the process may hold open; `statvfs`: free

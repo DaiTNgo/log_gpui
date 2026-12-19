@@ -2,3 +2,8 @@
 /.cargo/config.toml
 # Big log files the probes keep for opening in the app (LOG_PROBE_KEEP=logs/big-5m.log)
 /logs/big-*
+# Reader Plugins built by plugins/build.sh
+/plugins/target
+/plugins/dist
+/plugins/*/target
+/crates/log_core/tests/plugin_fixture/target

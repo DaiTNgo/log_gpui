@@ -1,0 +1,13 @@
+[package]
+name = "logapp-plugin-sdk"
+version = "0.1.0"
+edition = "2024"
+description = "Write a Reader Plugin for the log viewer: bindings of logapp:telemetry@0.1.0, lines, string table, Chunks and parsing helpers."
+publish = false
+
+# A workspace of its own: plugins stay out of the app's.
+[workspace]
+
+[dependencies]
+wit-bindgen = "0.64"
+serde_json = "1"

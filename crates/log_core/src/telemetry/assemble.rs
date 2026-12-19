@@ -2,14 +2,24 @@
 //! It joins Span Start and Span End, gathers spans into traces, builds the
 //! span tree (a stand-in root when the root is missing, a group for spans
 //! whose parent is not there, a mark for clock skew) and puts log records on
-//! their spans. Records come in any order and a few at a time, as a Live
-//! Log Space reads them. Only the light part of a span is kept: attributes
-//! and events are read again from the span's line when it is chosen.
+//! their spans. Records come in any order and a batch at a time
+//! ([`Assembler::push_batch`], a reader's `ReadOut`), as a Live Log Space
+//! reads them. Only the light part of a record is kept: attributes and
+//! events are read again from the record's lines when it is chosen.
+//!
+//! A record may take several lines (a Chunked Record, a Parent Line and its
+//! Continuation Lines): each keeps its first line and its line count, and any
+//! of its lines finds it again (design decision 6). What the viewer needs is
+//! kept so it can be handed to another thread cheaply (design decision 9):
+//! the summaries of the traces, refreshed only for the traces a batch changed
+//! ([`Assembler::refresh`], [`Assembler::summary_table`]), and the lines of
+//! the records ([`Assembler::src_lookup`]).
 
 use super::convert::Reason;
-use super::diag::{DiagGroup, Diagnostics, Level};
+use super::diag::{DiagGroup, DiagHit, Diagnostics, Level};
 use super::model::*;
-use std::collections::{HashMap, HashSet};
+use super::pvec::{LineRange, LineRanges, PVec};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// The light part of a span, kept for every span.
@@ -27,8 +37,12 @@ pub struct SpanCore {
     pub end_ns: Option<u64>,
     /// The line the span is read from: its Span Start when it has two.
     pub src: Src,
+    /// How many lines from `src` the span (or its Span Start) takes.
+    pub src_count: u32,
     /// The line of its Span End, when it has two.
     pub end_src: Option<Src>,
+    /// How many lines from `end_src` its Span End takes.
+    pub end_count: u32,
 }
 
 /// A log record put on a trace or a span.
@@ -38,6 +52,8 @@ pub struct LogRef {
     pub span_id: Option<SpanId>,
     pub severity: Severity,
     pub src: Src,
+    /// How many lines from `src` the record takes.
+    pub count: u32,
 }
 
 /// What a line of the trace list shows.
@@ -112,8 +128,10 @@ pub struct SpanKey {
 // numbers into the interner) in one store grown a chunk at a time, so it is
 // never copied to grow; a trace keeps only the store numbers of its spans,
 // with an index by span id only once it is big; and a line is found again
-// through a per-file list sorted by line. `SpanCore` is made from a `Span`
-// only for what is asked: a summary, the tree of one trace.
+// through a per-file list sorted by line, one entry per record with its line
+// count. `SpanCore` is made from a `Span` only for what is asked: a summary,
+// the tree of one trace. The line counts are `u16` (a record of more lines
+// is cut at 65 535, far past `CONT_MAX`), so `Span` stays 72 bytes.
 
 const HAS_PARENT: u8 = 1;
 const HAS_START: u8 = 2;
@@ -134,9 +152,17 @@ struct Span {
     /// Numbers into `Assembler::names`.
     name: u32,
     service: u32,
+    /// Lines of the span (or its Span Start) from `src_line`, and of its Span End from `end_line`.
+    src_count: u16,
+    end_count: u16,
     kind: SpanKind,
     status: StatusCode,
     flags: u8,
+}
+
+/// A line count as `Span` keeps it.
+fn count16(n: u32) -> u16 {
+    n.clamp(1, u16::MAX as u32) as u16
 }
 
 impl Span {
@@ -174,18 +200,24 @@ impl Span {
     fn src(&self) -> Src {
         Src { file: self.src_file, line: self.src_line }
     }
-    fn set_src(&mut self, s: Src) {
+    fn set_src(&mut self, s: Src, count: u32) {
         self.src_file = s.file;
         self.src_line = s.line;
+        self.src_count = count16(count);
     }
     fn end_src(&self) -> Option<Src> {
         self.has(HAS_END_SRC).then_some(Src { file: self.end_file, line: self.end_line })
     }
-    fn set_end_src(&mut self, s: Option<Src>) {
+    fn set_end_src(&mut self, s: Option<Src>, count: u32) {
         self.set(HAS_END_SRC, s.is_some());
         let s = s.unwrap_or_default();
         self.end_file = s.file;
         self.end_line = s.line;
+        self.end_count = if self.has(HAS_END_SRC) { count16(count) } else { 0 };
+    }
+    /// Where the diagnostic of a span with no start is: its Span End.
+    fn no_start_at(&self) -> Src {
+        self.end_src().unwrap_or(self.src())
     }
 }
 
@@ -215,9 +247,6 @@ impl Store {
     fn get_mut(&mut self, i: u32) -> &mut Span {
         &mut self.chunks[i as usize / CHUNK][i as usize % CHUNK]
     }
-    fn iter(&self) -> impl Iterator<Item = &Span> {
-        self.chunks.iter().flatten()
-    }
 }
 
 /// Past this many spans, a trace finds a span by an index rather than by looking through them.
@@ -231,6 +260,8 @@ struct TraceBuild {
     index: Option<Box<HashMap<SpanId, u32>>>,
     logs: Vec<LogRef>,
     version: u64,
+    /// Changed since its summary was last made (it is in `Assembler::dirty`).
+    dirty: bool,
 }
 
 impl TraceBuild {
@@ -250,35 +281,64 @@ impl TraceBuild {
     }
 }
 
-/// Set in a line's item when it is a log record (the rest is its place in the trace's logs).
+/// Set in a line's item when it is a log record (the rest is the log record's number).
 const LOG_ITEM: u32 = 1 << 31;
 
-/// Per Source File, its lines read into a trace, sorted by line: (line, trace number, item).
-/// The item is a span's store number, or `LOG_ITEM` and a log record's place.
-#[derive(Default)]
-struct SrcIndex {
-    files: HashMap<u32, Vec<(u64, u32, u32)>>,
+/// The lines records were read from, for going from a line to its trace and
+/// span: per Source File, one entry per record with its line count. A copy
+/// is cheap (its lists are shared by chunks), so a snapshot carries one.
+#[derive(Debug, Clone, Default)]
+pub struct SrcLookup {
+    files: HashMap<u32, LineRanges>,
+    /// By trace number.
+    trace_ids: PVec<TraceId>,
+    /// By store number.
+    span_ids: PVec<SpanId>,
+    /// The span of each log record, by its number.
+    log_spans: PVec<Option<SpanId>>,
 }
 
-impl SrcIndex {
-    fn insert(&mut self, src: Src, trace: u32, item: u32) {
-        let v = self.files.entry(src.file).or_default();
-        let e = (src.line, trace, item);
-        // Lines mostly come in order: add at the end then.
-        if v.last().is_none_or(|l| l.0 < src.line) {
-            v.push(e);
-            return;
-        }
-        match v.binary_search_by_key(&src.line, |l| l.0) {
-            Ok(i) => v[i] = e,
-            Err(i) => v.insert(i, e),
-        }
+impl SrcLookup {
+    fn insert(&mut self, src: Src, count: u32, trace: u32, item: u32) {
+        self.files.entry(src.file).or_default().insert(LineRange { line: src.line, count: count.max(1), trace, item });
     }
-    fn get(&self, src: Src) -> Option<(u32, u32)> {
-        let v = self.files.get(&src.file)?;
-        let i = v.binary_search_by_key(&src.line, |l| l.0).ok()?;
-        Some((v[i].1, v[i].2))
+
+    /// The trace (and span) the record holding line `src` was read into.
+    pub fn lookup(&self, src: Src) -> Option<SpanKey> {
+        let r = self.files.get(&src.file)?.find(src.line)?;
+        let trace_id = *self.trace_ids.get(r.trace as usize)?;
+        let span_id = if r.item & LOG_ITEM != 0 { *self.log_spans.get((r.item & !LOG_ITEM) as usize)? } else { Some(*self.span_ids.get(r.item as usize)?) };
+        Some(SpanKey { trace_id, span_id })
     }
+
+    /// The lines of the record holding line `src`: its first line and count.
+    pub fn lines_of(&self, src: Src) -> Option<Lines> {
+        let r = self.files.get(&src.file)?.find(src.line)?;
+        Some(Lines { first: r.line, count: r.count })
+    }
+}
+
+/// The summary of each trace by its number; `None` for a trace with no span
+/// (only log records). A copy is cheap, so a snapshot carries one.
+pub type Summaries = PVec<Option<TraceSummary>>;
+
+/// A span as it is pushed, from whichever record it came.
+struct PutSpan {
+    trace_id: TraceId,
+    span_id: SpanId,
+    parent: Option<SpanId>,
+    /// Numbers into `Assembler::names`, and whether the record left them out.
+    name: u32,
+    no_name: bool,
+    service: u32,
+    no_service: bool,
+    kind: SpanKind,
+    status: StatusCode,
+    start_ns: Option<u64>,
+    end_ns: Option<u64>,
+    src: Src,
+    count: u32,
+    part: SpanPart,
 }
 
 #[derive(Default)]
@@ -288,11 +348,20 @@ pub struct Assembler {
     store: Store,
     names: Vec<Arc<str>>,
     name_ix: HashMap<Arc<str>, u32>,
-    by_src: SrcIndex,
+    by_src: SrcLookup,
     diag: Diagnostics,
+    /// Spans with no start yet, where their diagnostic is: (line, store number).
+    no_start: BTreeSet<(Src, u32)>,
     /// The newest time seen in any record: where open spans end.
     newest_ns: u64,
     cache: HashMap<TraceId, (u64, Arc<TraceTree>)>,
+    /// Trace numbers changed since the last `refresh`.
+    dirty: Vec<u32>,
+    summaries: Summaries,
+    /// Traces with an open span (or one with no start): their summary moves with `newest_ns`.
+    open: HashSet<u32>,
+    /// `newest_ns` at the last `refresh`.
+    refreshed_ns: u64,
 }
 
 impl Assembler {
@@ -316,9 +385,20 @@ impl Assembler {
             return n;
         }
         let n = self.traces.len() as u32;
-        self.traces.push(TraceBuild { trace_id, spans: Vec::new(), index: None, logs: Vec::new(), version: 0 });
+        self.traces.push(TraceBuild { trace_id, spans: Vec::new(), index: None, logs: Vec::new(), version: 0, dirty: false });
         self.trace_ix.insert(trace_id, n);
+        self.by_src.trace_ids.push(trace_id);
         n
+    }
+
+    /// Trace `ti` changed: its tree is made again, its summary at the next `refresh`.
+    fn touch(&mut self, ti: u32) {
+        let t = &mut self.traces[ti as usize];
+        t.version += 1;
+        if !t.dirty {
+            t.dirty = true;
+            self.dirty.push(ti);
+        }
     }
 
     fn build_of(&self, id: TraceId) -> Option<&TraceBuild> {
@@ -336,43 +416,129 @@ impl Assembler {
             start_ns: s.start_ns(),
             end_ns: s.end_ns(),
             src: s.src(),
+            src_count: s.src_count as u32,
             end_src: s.end_src(),
+            end_count: s.end_count as u32,
         }
     }
 
     /// Takes the diagnostics of the lines read (the Assembler adds its own).
-    pub fn note(&mut self, hits: impl IntoIterator<Item = super::diag::DiagHit>) {
+    pub fn note(&mut self, hits: impl IntoIterator<Item = DiagHit>) {
         self.diag.extend(hits);
     }
 
+    /// Takes a full record read from one line.
     pub fn push(&mut self, rec: Record) {
-        match rec {
-            Record::Span(s) => self.push_span(s, true, true),
-            Record::SpanStart(s) => self.push_span(s, true, false),
-            Record::SpanEnd(s) => self.push_span(s, false, true),
-            Record::Log(l) => self.push_log(l),
+        let (s, part) = match rec {
+            Record::Span(s) => (s, SpanPart::Whole),
+            Record::SpanStart(s) => (s, SpanPart::Start),
+            Record::SpanEnd(s) => (s, SpanPart::End),
+            Record::Log(l) => {
+                self.put_log(l.src, 1, l.time_ns, l.severity, l.trace_id, l.span_id);
+                return;
+            }
+        };
+        let (Some(trace_id), Some(span_id)) = (s.trace_id, s.span_id) else { return };
+        let name = self.intern(&s.name);
+        let service = self.intern(&s.service);
+        self.put_span(PutSpan {
+            trace_id,
+            span_id,
+            parent: s.parent,
+            name,
+            no_name: s.name.is_empty(),
+            service,
+            no_service: s.service == UNKNOWN_SERVICE,
+            kind: s.kind,
+            status: s.status,
+            start_ns: s.start_ns,
+            end_ns: s.end_ns,
+            src: s.src,
+            count: 1,
+            part,
+        });
+    }
+
+    /// Takes what a reader gave for a batch of lines of Source File `file`
+    /// (task 5.1): records missing a required field are dropped and counted
+    /// (`ReadOut::check`), names are interned from the batch's string table
+    /// (each once per batch), and the light records pushed with their lines.
+    pub fn push_batch(&mut self, file: u32, mut out: ReadOut) {
+        out.check();
+        for d in &out.diags {
+            self.diag.add(d.hit(file));
+        }
+        // Batch string number → interned number.
+        let mut names: Vec<u32> = vec![u32::MAX; out.strings.len()];
+        let unknown = self.intern(UNKNOWN_SERVICE);
+        let mut name_of = |asm: &mut Self, i: u32| -> (u32, bool) {
+            let text = out.strings.get(i as usize).map_or("", String::as_str);
+            if text.trim().is_empty() {
+                return (asm.intern(""), true);
+            }
+            let n = match names.get(i as usize) {
+                Some(&n) if n != u32::MAX => n,
+                _ => {
+                    let n = asm.intern(text);
+                    if let Some(slot) = names.get_mut(i as usize) {
+                        *slot = n;
+                    }
+                    n
+                }
+            };
+            (n, false)
+        };
+        for s in &out.spans {
+            let (name, no_name) = name_of(self, s.name);
+            let (service, no_service) = match name_of(self, s.service) {
+                (_, true) => (unknown, true),
+                (n, false) => (n, self.names[n as usize].as_ref() == UNKNOWN_SERVICE),
+            };
+            self.put_span(PutSpan {
+                trace_id: s.trace_id,
+                span_id: s.span_id,
+                parent: s.parent,
+                name,
+                no_name,
+                service,
+                no_service,
+                kind: s.kind,
+                status: s.status,
+                start_ns: s.start_ns,
+                end_ns: s.end_ns,
+                src: Src { file, line: s.lines.first },
+                count: s.lines.len(),
+                part: s.part,
+            });
+        }
+        for l in &out.logs {
+            self.put_log(Src { file, line: l.lines.first }, l.lines.len(), l.time_ns, l.severity, l.trace_id, l.span_id);
         }
     }
 
-    fn push_span(&mut self, s: SpanRec, is_start: bool, is_end: bool) {
-        let (Some(trace_id), Some(span_id)) = (s.trace_id, s.span_id) else { return };
+    fn put_span(&mut self, s: PutSpan) {
         for t in [s.start_ns, s.end_ns].into_iter().flatten() {
             self.newest_ns = self.newest_ns.max(t);
         }
-        let name = self.intern(&s.name);
-        let service = self.intern(&s.service);
-        let ti = self.trace_of(trace_id);
-        let t = &mut self.traces[ti as usize];
-        t.version += 1;
-        let found = t.find(&self.store, span_id);
+        let is_start = s.part != SpanPart::End;
+        let is_end = s.part != SpanPart::Start;
+        let ti = self.trace_of(s.trace_id);
+        self.touch(ti);
+        let found = self.traces[ti as usize].find(&self.store, s.span_id);
+        if let Some(g) = found {
+            let have = self.store.get(g);
+            if !have.has(HAS_START) {
+                self.no_start.remove(&(have.no_start_at(), g));
+            }
+        }
         let g = match (is_start, is_end, found) {
             // The other part came first: join them, the end's fields winning.
             (true, false, Some(g)) => {
                 let have = self.store.get_mut(g);
                 have.set_start(s.start_ns);
-                have.set_src(s.src);
+                have.set_src(s.src, s.count);
                 if self.names[have.name as usize].is_empty() {
-                    have.name = name;
+                    have.name = s.name;
                 }
                 if !have.has(HAS_PARENT) {
                     have.set_parent(s.parent);
@@ -382,9 +548,9 @@ impl Assembler {
             (false, true, Some(g)) => {
                 let have = self.store.get_mut(g);
                 have.set_end(s.end_ns.or(have.end_ns()));
-                have.set_end_src(Some(s.src));
-                if !s.name.is_empty() {
-                    have.name = name;
+                have.set_end_src(Some(s.src), s.count);
+                if !s.no_name {
+                    have.name = s.name;
                 }
                 if s.parent.is_some() {
                     have.set_parent(s.parent);
@@ -395,15 +561,15 @@ impl Assembler {
                 if s.kind != SpanKind::Internal {
                     have.kind = s.kind;
                 }
-                if &*s.service != UNKNOWN_SERVICE {
-                    have.service = service;
+                if !s.no_service {
+                    have.service = s.service;
                 }
                 g
             }
             (_, _, found) => {
                 let whole = is_start && is_end;
                 let mut span = Span {
-                    span_id,
+                    span_id: s.span_id,
                     parent: SpanId([0; 8]),
                     start_ns: 0,
                     end_ns: 0,
@@ -411,8 +577,10 @@ impl Assembler {
                     end_line: 0,
                     src_file: 0,
                     end_file: 0,
-                    name,
-                    service,
+                    name: s.name,
+                    service: s.service,
+                    src_count: 1,
+                    end_count: 0,
                     kind: s.kind,
                     status: s.status,
                     flags: 0,
@@ -421,8 +589,8 @@ impl Assembler {
                 // A Span End may carry its start (start + duration); a Span Start has no end yet.
                 span.set_start(s.start_ns);
                 span.set_end(if is_end { s.end_ns } else { None });
-                span.set_src(s.src);
-                span.set_end_src(if is_end && !whole { Some(s.src) } else { None });
+                span.set_src(s.src, s.count);
+                span.set_end_src(if is_end && !whole { Some(s.src) } else { None }, s.count);
                 match found {
                     Some(g) => {
                         *self.store.get_mut(g) = span;
@@ -430,57 +598,113 @@ impl Assembler {
                     }
                     None => {
                         let g = self.store.push(span);
+                        self.by_src.span_ids.push(s.span_id);
                         self.traces[ti as usize].add(&self.store, g);
                         g
                     }
                 }
             }
         };
-        self.by_src.insert(s.src, ti, g);
+        let now = self.store.get(g);
+        if !now.has(HAS_START) {
+            self.no_start.insert((now.no_start_at(), g));
+        }
+        self.by_src.insert(s.src, s.count, ti, g);
     }
 
-    fn push_log(&mut self, l: LogRec) {
-        self.newest_ns = self.newest_ns.max(l.time_ns);
-        let Some(trace_id) = l.trace_id else { return };
+    fn put_log(&mut self, src: Src, count: u32, time_ns: u64, severity: Severity, trace_id: Option<TraceId>, span_id: Option<SpanId>) {
+        self.newest_ns = self.newest_ns.max(time_ns);
+        let Some(trace_id) = trace_id else { return };
         let ti = self.trace_of(trace_id);
-        let t = &mut self.traces[ti as usize];
-        t.version += 1;
-        let n = t.logs.len() as u32;
-        t.logs.push(LogRef { time_ns: l.time_ns, span_id: l.span_id, severity: l.severity, src: l.src });
-        self.by_src.insert(l.src, ti, LOG_ITEM | n);
+        self.touch(ti);
+        self.traces[ti as usize].logs.push(LogRef { time_ns, span_id, severity, src, count: count.max(1) });
+        let n = self.by_src.log_spans.len() as u32;
+        self.by_src.log_spans.push(span_id);
+        self.by_src.insert(src, count, ti, LOG_ITEM | n);
     }
 
-    /// The trace (and span) a line was read into.
+    /// The trace (and span) the record holding line `src` was read into:
+    /// any line of a record of several lines finds it.
     pub fn lookup(&self, src: Src) -> Option<SpanKey> {
-        let (ti, item) = self.by_src.get(src)?;
-        let t = &self.traces[ti as usize];
-        let span_id = if item & LOG_ITEM != 0 {
-            t.logs[(item & !LOG_ITEM) as usize].span_id
-        } else {
-            Some(self.store.get(item).span_id)
-        };
-        Some(SpanKey { trace_id: t.trace_id, span_id })
+        self.by_src.lookup(src)
+    }
+
+    /// The lines of every record, for looking a line up on another thread.
+    pub fn src_lookup(&self) -> SrcLookup {
+        self.by_src.clone()
     }
 
     pub fn span_count(&self) -> usize {
         self.store.len()
     }
 
-    /// Every trace with at least one span, in no set order.
-    pub fn summaries(&self) -> Vec<TraceSummary> {
-        self.traces.iter().filter(|t| !t.spans.is_empty()).map(|t| self.summary(t)).collect()
+    /// The number of trace `id`, for [`Assembler::summary_table`].
+    pub fn trace_number(&self, id: TraceId) -> Option<u32> {
+        self.trace_ix.get(&id).copied()
     }
 
-    fn summary(&self, t: &TraceBuild) -> TraceSummary {
+    /// Every trace with at least one span, in no set order. Walks every span:
+    /// a viewer keeps [`Assembler::summary_table`] instead.
+    pub fn summaries(&self) -> Vec<TraceSummary> {
+        self.traces.iter().filter(|t| !t.spans.is_empty()).map(|t| self.summary(t).0).collect()
+    }
+
+    /// Makes again the summaries of the traces changed since the last call
+    /// (and of the traces with an open span when a newer time came, since an
+    /// open span ends at the newest time): only those, not every trace (task
+    /// 6.1). True when any summary may have changed.
+    pub fn refresh(&mut self) -> bool {
+        if self.newest_ns != self.refreshed_ns {
+            self.refreshed_ns = self.newest_ns;
+            let open: Vec<u32> = self.open.iter().copied().collect();
+            for ti in open {
+                self.touch(ti);
+            }
+        }
+        let dirty = std::mem::take(&mut self.dirty);
+        if dirty.is_empty() {
+            return false;
+        }
+        for ti in dirty {
+            let t = &self.traces[ti as usize];
+            let (sum, open) = if t.spans.is_empty() {
+                (None, false)
+            } else {
+                let (s, o) = self.summary(t);
+                (Some(s), o)
+            };
+            while self.summaries.len() <= ti as usize {
+                self.summaries.push(None);
+            }
+            self.summaries.set(ti as usize, sum);
+            if open {
+                self.open.insert(ti);
+            } else {
+                self.open.remove(&ti);
+            }
+            self.traces[ti as usize].dirty = false;
+        }
+        true
+    }
+
+    /// The summary of each trace by its number, as of the last [`Assembler::refresh`].
+    pub fn summary_table(&self) -> Summaries {
+        self.summaries.clone()
+    }
+
+    /// The summary of a trace, and whether it has an open span (or one with no start).
+    fn summary(&self, t: &TraceBuild) -> (TraceSummary, bool) {
         let mut start = u64::MAX;
         let mut end = 0;
         let mut errors = 0;
+        let mut open = false;
         let mut root: Option<&Span> = None;
         let mut earliest: Option<&Span> = None;
         for s in t.spans.iter().map(|&g| self.store.get(g)) {
             let (s0, s1) = self.times(s);
             start = start.min(s0);
             end = end.max(s1);
+            open |= !s.has(HAS_END) || !s.has(HAS_START);
             if s.status == StatusCode::Error {
                 errors += 1;
             }
@@ -492,7 +716,7 @@ impl Assembler {
             }
         }
         let shown = root.or(earliest).expect("a trace with spans");
-        TraceSummary {
+        let sum = TraceSummary {
             trace_id: t.trace_id,
             root_name: self.names[shown.name as usize].clone(),
             root_service: self.names[shown.service as usize].clone(),
@@ -501,7 +725,8 @@ impl Assembler {
             end_ns: end.max(start),
             span_count: t.spans.len(),
             error_count: errors,
-        }
+        };
+        (sum, open)
     }
 
     /// A span's start and end as drawn: an open span ends at the newest time
@@ -608,7 +833,9 @@ impl Assembler {
                 start_ns: Some(start),
                 end_ns: Some(end),
                 src: Src::default(),
+                src_count: 0,
                 end_src: None,
+                end_count: 0,
             },
             start_ns: start,
             end_ns: end,
@@ -640,16 +867,17 @@ impl Assembler {
     }
 
     /// The diagnostics of the lines read, and the Assembler's own: Span Ends
-    /// whose Span Start has not come.
+    /// whose Span Start has not come. Does not walk the spans.
     pub fn diagnostics(&self) -> Vec<DiagGroup> {
         let mut d = self.diag.clone();
-        for s in self.store.iter().filter(|s| !s.has(HAS_START)) {
-            d.add(super::diag::DiagHit { field: "start", reason: Reason::NoStart, level: Level::Error, src: s.end_src().unwrap_or(s.src()) });
+        if let Some(&(first, _)) = self.no_start.first() {
+            d.add_count(DiagHit { field: "start", reason: Reason::NoStart, level: Level::Error, src: first }, self.no_start.len() as u64);
         }
         d.groups()
     }
 
     pub fn diagnostic_count(&self, level: Level) -> u64 {
-        self.diagnostics().iter().filter(|g| g.level == level).map(|g| g.count).sum()
+        let own = if level == Level::Error { self.no_start.len() as u64 } else { 0 };
+        self.diag.count(level) + own
     }
 }

@@ -93,6 +93,22 @@ pub(crate) mod pal {
         nsh_core::color::rgba(0)
     }
 
+    /// `color` at `alpha` laid over whatever ground is behind it. Unlike a solid HOVER, it differs from every
+    /// ground (BG, DOCK, CHROME, WELL, a selected row) by the same step, so a hover never vanishes into one.
+    pub fn overlay(color: u32, alpha: f32) -> nsh_core::color::Rgba {
+        nsh_core::color::rgba((color << 8) | (alpha * 255.0).round() as u32)
+    }
+
+    /// The ground under the pointer on anything that can be pressed (`HoverBg`).
+    pub fn hover_overlay() -> nsh_core::color::Rgba {
+        overlay(FG.get(), super::alpha::HOVER_OVERLAY)
+    }
+
+    /// The softer one, for the rows of a dense list (`HoverSoft`).
+    pub fn soft_hover_overlay() -> nsh_core::color::Rgba {
+        overlay(FG.get(), super::alpha::SOFT_HOVER_OVERLAY)
+    }
+
     /// A row's ground under the pointer: its own ground a little darker
     /// (lighter on a dark Theme), so a chosen or painted row keeps its color.
     pub fn hovered(ground: u32) -> u32 {
@@ -437,6 +453,10 @@ pub(crate) use font::weight;
 pub(crate) mod alpha {
     /// Blend ratio of `FG` over a row's own ground under the pointer (`pal::hovered`).
     pub const ROW_HOVER_BLEND: f32 = 0.045;
+    /// `FG` laid over the ground under the pointer (`pal::hover_overlay`): about what the solid HOVER was on BG.
+    pub const HOVER_OVERLAY: f32 = 0.11;
+    /// The same for a dense list's rows (`pal::soft_hover_overlay`).
+    pub const SOFT_HOVER_OVERLAY: f32 = 0.055;
     /// Stronger hover blend over colored tabs or chips.
     pub const HOVER_STRONG: f32 = 0.12;
     /// Highlight Rule row tint on a dark Theme.
@@ -548,7 +568,7 @@ pub(crate) fn icon_btn(path: &'static str, label: &'static str, id: &'static str
         .justify_center()
         .cursor_pointer()
         .bg(move || soft_ground(on_bg()))
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
+        .hover_bg()
         .label(label)
         .test_id(id)
         .on_press(press)
@@ -565,7 +585,7 @@ pub(crate) fn bar_btn(path: &'static str, label: impl IntoReactive<SharedString>
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(pal::HOVER.get())))
+        .hover_bg()
         .label(label)
         .test_id(id)
         .on_press(press)
@@ -749,11 +769,36 @@ pub(crate) fn plural<N: std::fmt::Display + PartialEq + From<u8>>(n: N, word: &s
 /// The HOVER ground under the pointer, on anything that can be pressed.
 pub(crate) trait HoverBg: Interactive {
     fn hover_bg(self) -> Self {
-        self.hover(|s| s.bg(rgb(pal::HOVER.get())))
+        self.hover(|s| s.bg(pal::hover_overlay()))
     }
 }
 
 impl<T: Interactive> HoverBg for T {}
+
+/// The softer ground under the pointer, for the rows of a dense list.
+pub(crate) trait HoverSoft: Interactive {
+    fn hover_soft(self) -> Self {
+        self.hover(|s| s.bg(pal::soft_hover_overlay()))
+    }
+}
+
+impl<T: Interactive> HoverSoft for T {}
+
+/// A row that may be selected, under the pointer: the selected ground one step
+/// darker when it is (a selection keeps its tint), else HOVER.
+pub(crate) fn row_hover_ground(selected: bool, selected_ground: u32) -> u32 {
+    if selected { pal::hovered(selected_ground) } else { pal::HOVER.get() }
+}
+
+/// The hover ground of a row that may be `on` (selected, painted `selected_ground`):
+/// use it in place of `hover_bg()` on such a row, or the pointer turns the selection gray.
+pub(crate) trait HoverRow: Interactive {
+    fn hover_row(self, on: bool, selected_ground: u32) -> Self {
+        self.hover(move |s| s.bg(rgb(row_hover_ground(on, selected_ground))))
+    }
+}
+
+impl<T: Interactive> HoverRow for T {}
 
 /// The stronger ground under the pointer, for a button inside a row or tab
 /// that already shows HOVER (`pal::hover_in_hover`).

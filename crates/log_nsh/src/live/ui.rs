@@ -570,7 +570,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             sep: false,
             run: Box::new(move || super::follow_other_in(w, id)),
         });
-        if info.files.iter().any(|f| f.lost.is_some()) {
+        if super::waits_to_reconnect(&info) {
             out.push(Item {
                 sub: None,
                 label: "Reconnect",
@@ -900,13 +900,13 @@ pub fn sign_in_overlay(w: Ws) -> impl IntoElement {
     let signin = w.live.signin;
     let asking = move || {
         signin.get().is_some_and(|n| {
-            let rt = devs.rt_of(&n);
+            let rt = devs.rt_of(&n.device);
             rt.conn == crate::devices::Conn::Connecting
                 && (rt.ask.is_some() || rt.host_key.is_some())
         })
     };
     when(asking, move || {
-        let Some(name) = signin.get_untracked() else {
+        let Some(name) = signin.get_untracked().map(|s| s.device) else {
             return view();
         };
         let always = KeyOptions {

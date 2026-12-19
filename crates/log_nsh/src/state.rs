@@ -981,6 +981,9 @@ pub struct Ws {
     pub hscroll: ElementRef,
     /// How wide the Main View's sideways scroll view is (its viewport).
     pub hscroll_w: Signal<f32>,
+    /// Counts each time the user shows a tab (a Log Space or its file, an
+    /// Agent Tab): the tab strip brings the shown tab into sight then.
+    pub tab_reveal: Signal<u64>,
     /// The open pages (tabs that are not Log Spaces), and the one shown: while
     /// one shows, the center is that page instead of the Log Space in `file`.
     pub pages: Signal<Vec<Page>>,
@@ -1080,6 +1083,7 @@ impl Ws {
             list: element_ref(),
             hscroll: element_ref(),
             hscroll_w: signal(0.0),
+            tab_reveal: signal(0),
             pages: signal(Vec::new()),
             cmp: crate::compare::Compares::new(),
             page,
@@ -1385,6 +1389,7 @@ impl Ws {
     /// of its Log Space now shows it. From an Agent Tab, the user's view was
     /// kept when that tab showed (`show_view`): it is only put back.
     pub fn activate(self, sp: Option<SharedSpace>) {
+        self.note_tab_shown();
         let Ws { file, stats, shown_name, selected, list, .. } = self;
         let scroll_to_top = batch(|| {
             let from_agent = !self.shown.get_untracked().is_user();
@@ -1516,6 +1521,11 @@ impl Ws {
 
     /// Shows tab `i`: its Log Space or File View, read first if it is not;
     /// an Agent Tab, its View.
+    /// The user showed a tab: the tab strip brings the shown tab into sight.
+    pub fn note_tab_shown(self) {
+        self.tab_reveal.update(|n| *n += 1);
+    }
+
     pub fn activate_tab(self, i: usize) {
         let Some(t) = self.tabs.with_untracked(|v| v.get(i).copied()) else { return };
         crate::activity::record("switch-tab", format!("tab {} of {}", i + 1, self.tabs.with_untracked(|v| v.len())));
@@ -1627,6 +1637,7 @@ impl Ws {
         if id.is_user() {
             return;
         }
+        self.note_tab_shown();
         let Some(v) = self.view(id) else { return };
         let now = self.shown.get_untracked();
         if now == id {

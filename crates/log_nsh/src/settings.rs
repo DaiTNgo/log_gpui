@@ -393,7 +393,7 @@ fn row(w: Ws, d: &'static Def, place: &'static str) -> View {
             let step_btn = move |up: bool| {
                 box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
                     .opacity(move || if at_limit(up) { alpha::DISABLED } else { 1.0 })
-                    .hover(|s| s.bg(rgb(pal::HOVER.get())))
+                    .hover_bg()
                     .label(if up { "Increase" } else { "Decrease" })
                     .test_id(&format!("set-{key}-{}", if up { "plus" } else { "minus" }))
                     .on_press(move || bump(up))
@@ -869,8 +869,8 @@ fn keymap_page(w: Ws) -> View {
                         .py(px(sp::SM))
                         .border_b(px(1.0))
                         .border_color(rgb(pal::LINE_FAINT.get()))
-                        .bg(move || rgb(if editing() { pal::SELECTED.get() } else { pal::BG.get() }))
-                        .hover(|st| st.bg(rgb(pal::ROW_HOVER.get())))
+                        .bg(move || rgb(if editing() { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
+                        .hover(move |st| st.bg(move || if editing() { rgb(pal::hovered(pal::ACCENT_ROW.get())) } else { pal::soft_hover_overlay() }))
                         .cursor_pointer()
                         .test_id(&format!("key-{}", c.id()))
                         .on_press(move || {

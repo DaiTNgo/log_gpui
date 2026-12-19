@@ -714,7 +714,8 @@ fn comp_list(w: Ws, v: Vec<String>) -> View {
                 .px(px(sp::MD))
                 .py(px(sp::TINY))
                 .rounded(px(radius::MD))
-                .bg(rgb(if i == sel { pal::SELECTED.get() } else { pal::BG.get() }))
+                .bg(rgb(if i == sel { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
+                .hover_row(i == sel, pal::ACCENT_ROW.get())
                 .test_id(&format!("term-comp-{i}"))
                 .on_press(move || {
                     take_name(w, &name);
@@ -1379,7 +1380,8 @@ fn slash_list(w: Ws, v: Vec<TermCmd>) -> View {
                 .px(px(sp::MD))
                 .py(px(sp::SM))
                 .rounded(px(radius::MD))
-                .bg(rgb(if on { pal::SELECTED.get() } else { pal::BG.get() }))
+                .bg(rgb(if on { pal::ACCENT_ROW.get() } else { pal::BG.get() }))
+                .hover_row(on, pal::ACCENT_ROW.get())
                 .opacity(if why.is_some() { alpha::DISABLED } else { 1.0 });
             if let Some(why) = why {
                 item = item.label(why.clone()).tooltip(crate::start::tip(why));

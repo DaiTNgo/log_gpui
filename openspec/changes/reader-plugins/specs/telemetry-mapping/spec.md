@@ -1,5 +1,20 @@
 ## MODIFIED Requirements
 
+### Requirement: Bộ đọc OTLP JSON Lines dựng sẵn
+App SHALL đọc được file OTLP JSON Lines (mỗi dòng có một khoá gốc `resourceSpans`, `resourceLogs` hoặc `resourceMetrics`, theo đặc tả OTLP/JSON) mà không cần mapping người dùng viết. Một dòng SHALL sinh ra mọi Span và Log Record bên trong nó, giữ nguyên resource attributes, scope, events và links. Bộ đọc SHALL được dùng khi Log Format của file chỉ định OTLP JSON Lines (kể cả Log Format dựng sẵn "OTLP JSON Lines"), hoặc khi Log Format của file không chỉ định bộ đọc nào và dòng không rỗng đầu tiên của file bắt đầu bằng `{"resourceSpans"`, `{"resourceLogs"` hay `{"resourceMetrics"`. Khi Log Format của file chỉ định một Reader Plugin, plugin đó SHALL đọc file, dù dòng đầu là OTLP. Dòng `resourceMetrics` SHALL được bỏ qua trong change này và SHALL NOT bị đếm là lỗi. Bộ đọc SHALL chấp nhận id base64 (đổi sang hex), `parentSpanId` toàn số 0 (coi là rỗng) và số nguyên 64-bit ghi dạng number thay vì chuỗi; mỗi lần gặp những trường hợp này SHALL được ghi vào chẩn đoán ở dạng cảnh báo.
+
+#### Scenario: File OTLP không cần chọn format
+- **WHEN** người dùng mở `telemetry.jsonl` có dòng đầu `{"resourceSpans":[…]}` chứa ba span
+- **THEN** Telemetry Model có ba Span đó, mỗi Span ghi Source File và số dòng là dòng 1
+
+#### Scenario: Id base64
+- **WHEN** một span OTLP có `traceId` là `W47/95gDgQPSabYzgT/GDA==`
+- **THEN** trace id của Span là `5b8eff…` ở dạng hex, và chẩn đoán có một cảnh báo "trace id dạng base64"
+
+#### Scenario: Plugin của Log Format thắng dòng đầu OTLP
+- **WHEN** file `mixed.jsonl` có dòng đầu `{"resourceSpans":[…]}` và Log Format của nó chỉ định Reader Plugin `json-trace`
+- **THEN** `json-trace` đọc file đó, không phải bộ đọc OTLP
+
 ### Requirement: Field bắt buộc và field thiếu
 Span SHALL cần trace id, span id, name, và start hoặc end. Log Record SHALL cần time và body. Bản ghi từ bất kỳ bộ đọc nào (OTLP JSON Lines hay Reader Plugin) thiếu field bắt buộc SHALL bị bỏ và đếm vào chẩn đoán. Field không bắt buộc bị thiếu SHALL lấy giá trị mặc định: không có parent (root), kind INTERNAL, status UNSET, service name "unknown", không có attribute.
 

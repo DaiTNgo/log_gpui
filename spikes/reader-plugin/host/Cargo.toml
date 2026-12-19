@@ -1,0 +1,17 @@
+[package]
+name = "reader_plugin_host"
+version = "0.1.0"
+edition = "2024"
+
+# A workspace of its own: the spike stays out of the app's.
+[workspace]
+
+[dependencies]
+wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "parallel-compilation", "pooling-allocator", "wat"] }
+wit-component = "0.264"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+
+[profile.release]
+opt-level = 3

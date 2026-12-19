@@ -1,4 +1,7 @@
-//! The Assembler: joining span parts, trees, orphans, clock skew, logs on spans (spec `telemetry-mapping`).
+//! The Assembler: joining span parts, trees, orphans, clock skew, logs on
+//! spans (spec `telemetry-mapping`); batches of light records with their
+//! lines, records of several lines, required fields (change `reader-plugins`,
+//! tasks 2.4 and 5.4).
 
 use log_core::telemetry::assemble::*;
 use log_core::telemetry::convert::Reason;
@@ -173,6 +176,158 @@ fn diagnostics_group_by_field_and_reason() {
     let d = a.diagnostics();
     assert_eq!((d[0].to_string(), d[0].count, d[0].first), ("trace id: not hex/uuid/base64".to_string(), 3, src(7)));
     assert_eq!(a.diagnostic_count(Level::Warning), 1);
+}
+
+/// A batch of one file's light records, as any reader gives it.
+fn light(lines: Lines, part: SpanPart, id: u8, parent: Option<u8>, name: u32, start: Option<u64>, end: Option<u64>) -> LightSpan {
+    LightSpan { lines, part, trace_id: T, span_id: sid(id), parent: parent.map(sid), name, service: 1, kind: SpanKind::Server, status: StatusCode::Unset, start_ns: start, end_ns: end }
+}
+
+fn strings() -> Vec<String> {
+    vec!["POST /orders".into(), "checkout".into(), "".into()]
+}
+
+fn key(id: u8) -> Option<SpanKey> {
+    Some(SpanKey { trace_id: T, span_id: Some(sid(id)) })
+}
+
+#[test]
+fn a_chunked_record_of_three_lines_is_found_from_each() {
+    let mut a = Assembler::new();
+    let out = ReadOut { spans: vec![light(Lines { first: 10, count: 3 }, SpanPart::Whole, 1, None, 0, Some(100), Some(400))], strings: strings(), ..Default::default() };
+    a.push_batch(0, out);
+    for line in [10, 11, 12] {
+        assert_eq!(a.lookup(src(line)), key(1), "line {line}");
+    }
+    assert_eq!(a.lookup(src(9)), None);
+    assert_eq!(a.lookup(src(13)), None);
+    assert_eq!(a.lookup(Src { file: 1, line: 11 }), None, "another file");
+    // The lookup handed to another thread finds it too.
+    let shared = a.src_lookup();
+    assert_eq!(shared.lookup(src(12)), key(1));
+    assert_eq!(shared.lines_of(src(11)), Some(Lines { first: 10, count: 3 }));
+    let tree = a.trace(T).unwrap();
+    let r = &tree.rows[0];
+    assert_eq!((&*r.span.name, &*r.span.service, r.span.src, r.span.src_count, r.span.end_src), ("POST /orders", "checkout", src(10), 3, None));
+}
+
+#[test]
+fn span_start_and_span_end_on_two_ranges_join() {
+    let mut a = Assembler::new();
+    // The end comes first (another batch), as a Live file may give it.
+    let end = ReadOut { spans: vec![light(Lines { first: 40, count: 3 }, SpanPart::End, 1, None, 2, None, Some(412))], strings: strings(), ..Default::default() };
+    a.push_batch(0, end);
+    assert_eq!(a.diagnostic_count(Level::Error), 1, "a Span End with no Span Start yet");
+    let start = ReadOut { spans: vec![light(Lines { first: 20, count: 2 }, SpanPart::Start, 1, None, 0, Some(100), None)], strings: strings(), ..Default::default() };
+    a.push_batch(0, start);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let tree = a.trace(T).unwrap();
+    assert_eq!(tree.rows.len(), 1);
+    let r = &tree.rows[0];
+    assert_eq!((r.start_ns, r.end_ns, &*r.span.name), (100, 412, "POST /orders"));
+    assert_eq!((r.span.src, r.span.src_count, r.span.end_src, r.span.end_count), (src(20), 2, Some(src(40)), 3));
+    for line in [20, 21, 40, 41, 42] {
+        assert_eq!(a.lookup(src(line)), key(1), "line {line}");
+    }
+    for line in [19, 22, 39, 43] {
+        assert_eq!(a.lookup(src(line)), None, "line {line}");
+    }
+}
+
+#[test]
+fn a_log_record_of_several_lines_goes_on_its_span() {
+    let mut a = Assembler::new();
+    let out = ReadOut {
+        spans: vec![light(Lines::one(0), SpanPart::Whole, 1, None, 0, Some(100), Some(400))],
+        logs: vec![LightLog { lines: Lines { first: 1, count: 4 }, time_ns: 150, severity: Severity::ERROR, trace_id: Some(T), span_id: Some(sid(1)), service: 1 }],
+        strings: strings(),
+        ..Default::default()
+    };
+    a.push_batch(0, out);
+    assert_eq!(a.lookup(src(3)), key(1), "a Continuation Line of the log record");
+    let tree = a.trace(T).unwrap();
+    assert_eq!((tree.rows[0].logs[0].src, tree.rows[0].logs[0].count), (src(1), 4));
+}
+
+#[test]
+fn a_record_missing_a_required_field_is_dropped_and_counted() {
+    let mut a = Assembler::new();
+    let mut no_span_id = light(Lines::one(7), SpanPart::Whole, 0, None, 0, Some(1), Some(2));
+    no_span_id.span_id = NO_SPAN_ID;
+    let no_name = light(Lines::one(8), SpanPart::Whole, 2, None, 2, Some(1), Some(2));
+    let no_time = light(Lines::one(9), SpanPart::Start, 3, None, 0, None, None);
+    let mut defaults = light(Lines { first: 11, count: 0 }, SpanPart::Whole, 4, None, 0, Some(1), Some(2));
+    defaults.service = 2;
+    defaults.kind = SpanKind::Internal;
+    defaults.parent = Some(NO_SPAN_ID);
+    let no_log_time = LightLog { lines: Lines::one(12), time_ns: 0, severity: Severity::INFO, trace_id: Some(T), span_id: None, service: 1 };
+    let out = ReadOut { spans: vec![no_span_id, no_name, no_time, defaults], logs: vec![no_log_time], strings: strings(), ..Default::default() };
+    a.push_batch(0, out);
+    assert_eq!(a.span_count(), 1, "only the span with every required field");
+    let d = a.diagnostics();
+    let group = |field: &str| d.iter().find(|g| g.field == field).map(|g| (g.count, g.first.line, g.level, g.reason.clone()));
+    assert_eq!(group("span id"), Some((1, 7, Level::Error, Reason::Missing)));
+    assert_eq!(group("name"), Some((1, 8, Level::Error, Reason::Missing)));
+    assert_eq!(group("start"), Some((1, 9, Level::Error, Reason::Missing)));
+    assert_eq!(group("time"), Some((1, 12, Level::Error, Reason::Missing)));
+    // The optional fields left out take their defaults.
+    let tree = a.trace(T).unwrap();
+    let r = &tree.rows[0];
+    assert_eq!((&*r.span.service, r.span.kind, r.span.parent, r.span.src_count), (UNKNOWN_SERVICE, SpanKind::Internal, None, 1));
+}
+
+#[test]
+fn the_otlp_reader_gives_the_same_shape() {
+    let line = r#"{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}}]},"scopeSpans":[{"spans":[{"traceId":"5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b","spanId":"0101010101010101","name":"GET /a","startTimeUnixNano":"100","endTimeUnixNano":"200"},{"traceId":"5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b","spanId":"0202020202020202","parentSpanId":"0101010101010101","name":"GET /a","startTimeUnixNano":"120","endTimeUnixNano":"180"}]}]}]}"#;
+    let out = log_core::telemetry::otlp::read_lines([(0, ""), (1, line)]);
+    assert_eq!(out.spans.len(), 2);
+    assert_eq!(out.strings.iter().filter(|s| *s == "GET /a").count(), 1, "a name once per batch: {:?}", out.strings);
+    assert_eq!(out.spans[0].lines, Lines::one(1));
+    let mut a = Assembler::new();
+    a.push_batch(3, out);
+    assert_eq!(a.lookup(Src { file: 3, line: 1 }).map(|k| k.trace_id), Some(T));
+    assert_eq!(a.summaries()[0].span_count, 2);
+}
+
+#[test]
+fn refresh_makes_again_only_the_summaries_of_changed_traces() {
+    let mut a = Assembler::new();
+    let other = TraceId([7; 16]);
+    a.push(Record::Span(span(1, None, "root", 100, 400, 0)));
+    let mut o = span(9, None, "other", 50, 60, 1);
+    o.trace_id = Some(other);
+    a.push(Record::Span(o));
+    assert!(a.refresh());
+    let before = a.summary_table();
+    assert!(!a.refresh(), "nothing changed");
+    a.push(Record::Span(span(2, Some(1), "child", 150, 500, 2)));
+    assert!(a.refresh());
+    let after = a.summary_table();
+    let n = a.trace_number(T).unwrap() as usize;
+    let m = a.trace_number(other).unwrap() as usize;
+    assert_eq!(after.get(n).cloned().flatten().map(|s| (s.span_count, s.end_ns)), Some((2, 500)));
+    assert_eq!(before.get(n).cloned().flatten().map(|s| s.span_count), Some(1), "a snapshot keeps what it had");
+    assert_eq!(after.get(m), before.get(m));
+    let mut table: Vec<TraceSummary> = after.iter().flatten().cloned().collect();
+    let mut all = a.summaries();
+    table.sort_by_key(|s| s.trace_id);
+    all.sort_by_key(|s| s.trace_id);
+    assert_eq!(table, all);
+}
+
+#[test]
+fn an_open_span_ends_at_the_newest_time_in_its_summary() {
+    let mut a = Assembler::new();
+    let mut start = span(1, None, "job", 100, 0, 0);
+    start.end_ns = None;
+    a.push(Record::SpanStart(start));
+    a.refresh();
+    let n = a.trace_number(T).unwrap() as usize;
+    assert_eq!(a.summary_table().get(n).cloned().flatten().map(|s| s.end_ns), Some(100));
+    // A record of another trace brings a newer time: the open trace's summary moves.
+    a.push(Record::Log(LogRec { time_ns: 900, trace_id: Some(TraceId([9; 16])), src: src(1), ..Default::default() }));
+    assert!(a.refresh());
+    assert_eq!(a.summary_table().get(n).cloned().flatten().map(|s| s.end_ns), Some(900));
 }
 
 /// 1 million spans: run by hand (`cargo test --test telemetry_assemble -- --ignored --nocapture`).
