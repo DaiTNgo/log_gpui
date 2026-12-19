@@ -85,6 +85,10 @@ impl Pins {
         &self.0
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn contains(&self, line: &str) -> bool {
         self.0.iter().any(|l| l == line)
     }

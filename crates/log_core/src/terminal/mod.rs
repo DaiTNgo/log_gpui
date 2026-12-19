@@ -5,6 +5,7 @@
 pub mod filter;
 pub mod history;
 pub mod integration;
+pub mod keys;
 pub mod pty;
 pub mod session;
 pub mod source;

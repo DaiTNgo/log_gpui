@@ -115,6 +115,11 @@ pub struct TerminalState {
     /// Lines of the running (or last) command.
     pub run_lines: usize,
     pub process_id: Option<u32>,
+    /// The last thing the panel is told ("The command did not stop: it was
+    /// killed"); empty when a command starts.
+    pub note: String,
+    /// What the rc file printed before the first prompt.
+    pub greeting: String,
 }
 
 /// The app's end of a Log Terminal.
@@ -124,6 +129,7 @@ pub struct Terminal {
     state: Arc<Mutex<TerminalState>>,
     thread: Option<std::thread::JoinHandle<()>>,
     shutdown: Sender<()>,
+    done: Receiver<()>,
 }
 
 impl Terminal {
@@ -140,16 +146,21 @@ impl Terminal {
             no_marks: false,
             run_lines: 0,
             process_id: None,
+            note: String::new(),
+            greeting: String::new(),
         }));
         let actor = Actor::new(config, event_tx, state.clone());
+        // Dropped when the actor's thread ends: the link tells by it.
+        let (done_tx, done) = async_channel::bounded::<()>(1);
         let thread = std::thread::Builder::new()
             .name("log-terminal".into())
             .spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().expect("terminal runtime");
                 rt.block_on(actor.run(control_rx, shutdown_rx));
+                drop(done_tx);
             })
             .expect("spawn log terminal");
-        Terminal { events, control, state, thread: Some(thread), shutdown }
+        Terminal { events, control, state, thread: Some(thread), shutdown, done }
     }
 
     pub fn send(&self, control: Control) {
@@ -159,7 +170,7 @@ impl Terminal {
     /// A handle to type into this terminal and read its state, that outlives
     /// nothing: it stops working when the terminal is dropped.
     pub fn link(&self) -> super::source::TerminalLink {
-        super::source::TerminalLink::new(self.control.clone(), self.state.clone())
+        super::source::TerminalLink::new(self.control.clone(), self.state.clone(), self.shutdown.clone(), self.done.clone())
     }
 
     pub fn state(&self) -> TerminalState {
@@ -286,6 +297,13 @@ impl Actor {
     }
 
     async fn emit(&mut self, event: TerminalEvent) {
+        // What the panel says besides the state: kept where it reads it.
+        match &event {
+            TerminalEvent::Note(text) => self.state.lock().unwrap().note = text.clone(),
+            TerminalEvent::Greeting(text) => self.state.lock().unwrap().greeting = text.clone(),
+            TerminalEvent::RunStarted { .. } => self.state.lock().unwrap().note.clear(),
+            _ => {}
+        }
         if self.events.send(event).await.is_err() {
             self.done = true;
         }

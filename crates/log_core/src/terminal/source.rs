@@ -14,11 +14,31 @@ use std::sync::{Arc, Mutex};
 pub struct TerminalLink {
     control: Sender<Control>,
     state: Arc<Mutex<TerminalState>>,
+    shutdown: Sender<()>,
+    done: async_channel::Receiver<()>,
 }
 
 impl TerminalLink {
-    pub(super) fn new(control: Sender<Control>, state: Arc<Mutex<TerminalState>>) -> Self {
-        Self { control, state }
+    pub(super) fn new(control: Sender<Control>, state: Arc<Mutex<TerminalState>>, shutdown: Sender<()>, done: async_channel::Receiver<()>) -> Self {
+        Self { control, state, shutdown, done }
+    }
+
+    /// End the shell and what it runs, now, and wait (at most `wait`) until
+    /// they are gone: what quitting the app does, which cannot wait for the
+    /// source's thread to be told. Whether they are gone.
+    pub fn stop_now(&self, wait: std::time::Duration) -> bool {
+        let _ = self.shutdown.try_send(());
+        let until = std::time::Instant::now() + wait;
+        loop {
+            // The actor's thread dropped its end: it is done.
+            if matches!(self.done.try_recv(), Err(async_channel::TryRecvError::Closed)) {
+                return true;
+            }
+            if std::time::Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     pub fn send(&self, control: Control) {
