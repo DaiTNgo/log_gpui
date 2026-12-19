@@ -411,3 +411,23 @@ fn a_key_wakes_the_screen_at_once() {
 fn async_io_block<T>(f: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(f)
 }
+
+#[test]
+fn a_full_screen_program_is_ended_at_once_with_a_note() {
+    // The screen of the panel cannot draw it, and ⌃C does not make vim leave:
+    // the app ends it when the alternate screen turns on, and says so.
+    let mut s = session("/bin/zsh", true);
+    s.wait("the first prompt", |e| *e == TerminalEvent::Ready);
+    s.term.send(Control::Submit("less /etc/hosts".into()));
+    s.wait("the run", |e| matches!(e, TerminalEvent::RunStarted { .. }));
+    s.wait("the alternate screen", |e| *e == TerminalEvent::FullScreen(true));
+    let note = s.wait("the note", |e| matches!(e, TerminalEvent::Note(_)));
+    assert!(matches!(&note, TerminalEvent::Note(n) if n.starts_with("less is a full-screen program: it was ended")), "{note:?}");
+    let ended = s.wait("the end", |e| matches!(e, TerminalEvent::RunEnded { .. }));
+    assert!(matches!(ended, TerminalEvent::RunEnded { stopped: true, .. }), "{ended:?}");
+    // The shell is still ours.
+    std::thread::sleep(Duration::from_millis(500));
+    s.term.send(Control::Submit("echo after-full-screen".into()));
+    let lines = s.wait("its line", |e| matches!(e, TerminalEvent::Lines { lines, .. } if lines.iter().any(|l| l == "after-full-screen")));
+    assert!(matches!(lines, TerminalEvent::Lines { .. }));
+}
