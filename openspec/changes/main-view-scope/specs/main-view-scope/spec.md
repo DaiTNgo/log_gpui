@@ -64,15 +64,29 @@ Khi Scope được nới (bỏ một Hide, thêm một Show, xoá điều kiện
 - **THEN** chỉ các dòng `chatty` tới sau đó được giữ, và các dòng `chatty` trước đó không quay lại
 
 ### Requirement: Thu hẹp Scope bỏ dòng đang giữ
-Khi Scope được thu hẹp, các dòng đang giữ nay nằm ngoài Scope SHALL bị bỏ khỏi bộ nhớ, index, Live Window và Remote Cache. Khi trong đó có dòng của một luồng chỉ chảy một lần, trước khi bỏ app SHALL hiện một dòng báo ngay dưới mục Scope, ví dụ "Hiding tag “chatty” drops 1 204 lines that can't be read again · Drop · Cancel"; Cancel SHALL giữ Scope như cũ. Khi mọi dòng bị bỏ đều thuộc nguồn đọc lại được, thay đổi SHALL áp dụng ngay không hỏi.
+Khi Scope được thu hẹp, các dòng đang giữ nay nằm ngoài Scope SHALL bị bỏ ngay khỏi bộ nhớ, index, Live Window và Remote Cache, không hỏi xác nhận, với mọi loại nguồn. Thông báo ngắn của thay đổi SHALL ghi số dòng đã bỏ.
 
 #### Scenario: Thu hẹp trên Logcat
 - **WHEN** Live Log Space Logcat đang giữ 1 204 dòng `chatty` và người dùng chọn "Hide tag “chatty”"
-- **THEN** app báo "Hiding tag “chatty” drops 1 204 lines that can't be read again · Drop · Cancel", và chỉ khi chọn Drop thì 1 204 dòng bị bỏ
+- **THEN** 1 204 dòng bị bỏ ngay, không có hộp hỏi, và thông báo ghi "Not kept from now: tag “chatty” · 1 204 lines dropped"
 
 #### Scenario: Thu hẹp trên file tĩnh
 - **WHEN** một file `.log` local đang hiện dòng `chatty` và người dùng chọn "Hide tag “chatty”"
-- **THEN** các dòng `chatty` bị bỏ ngay, không có dòng báo
+- **THEN** các dòng `chatty` bị bỏ ngay
+
+### Requirement: Hint riêng của Scope và Filter
+Mục Scope và mục Filter SHALL mỗi mục có một dòng hint riêng, chữ mờ, ngay dưới đầu mục, luôn hiện:
+- Scope: "Lines outside the Scope are not kept. Files are read again when you widen it; Logcat, commands, terminals and browser consoles only get new lines."
+- Filter: "Narrows only the Focus below. The Main View keeps every kept line."
+Hint SHALL NOT là hộp hỏi hay thanh có nút, và SHALL NOT chặn thao tác nào. Hint của Scope SHALL chỉ nhắc tới loại nguồn mà Log Space đang có (ví dụ chỉ "Files are read again when you widen it." khi Log Space chỉ có file).
+
+#### Scenario: Hai hint khác nhau
+- **WHEN** người dùng mở context sidebar trên một Live Log Space Logcat
+- **THEN** mục Scope có hint nói dòng ngoài Scope không được giữ và Logcat chỉ nhận dòng mới, còn mục Filter có hint nói Filter chỉ thu hẹp Focus
+
+#### Scenario: Log Space chỉ có file
+- **WHEN** Log Space chỉ có file `.log` local
+- **THEN** hint của Scope không nhắc tới Logcat hay command
 
 ### Requirement: Chip Scope trên Main View
 Khi Scope có điều kiện, view bar của Main View SHALL hiện chip "Scope · <N> hidden · <D> lines dropped", trong đó N là số giá trị và text đang Show hoặc Hide cộng số nguồn đang bỏ tick, và D là số dòng đã bỏ kể từ khi view được nạp, viết theo dạng số của app. Bấm chip SHALL mở context sidebar ở mục Scope. Khi Scope không có điều kiện, chip SHALL NOT hiện. Chip của Filter ở status bar SHALL giữ nguyên và chỉ nói về Focus.
@@ -93,7 +107,7 @@ Chip Scope, đầu mục Scope và Command Palette ("Scope: Show All Lines") SHA
 - **THEN** chip ghi "Scope off", các dòng `chatty` mới tới được giữ, còn các dòng `chatty` trước đó không có
 
 ### Requirement: Bỏ dòng khỏi Scope từ một ô
-Line Menu trên một ô có giá trị của một Filterable Column (không phải ô `_` của Continuation Line) SHALL có "Hide <cột> “<giá trị>”", đặt giá trị đó ở Hide trong Scope. Selection Menu trên text chọn trong ô MESSAGE SHALL có "Hide lines containing “<text>”", thêm text đó vào thẻ Message của Scope ở Hide. Nhãn SHALL cắt giá trị dài hơn 40 ký tự bằng "…", còn điều kiện dùng giá trị đầy đủ. Thao tác SHALL NOT mở context sidebar khi nó đang đóng, SHALL theo requirement "Thu hẹp Scope bỏ dòng đang giữ", và SHALL báo một thông báo ngắn "Not kept from now: <cột> “<giá trị>”".
+Line Menu trên một ô có giá trị của một Filterable Column (không phải ô `_` của Continuation Line) SHALL có "Hide <cột> “<giá trị>”", đặt giá trị đó ở Hide trong Scope. Selection Menu trên text chọn trong ô MESSAGE SHALL có "Hide lines containing “<text>”", thêm text đó vào thẻ Message của Scope ở Hide. Nhãn SHALL cắt giá trị dài hơn 40 ký tự bằng "…", còn điều kiện dùng giá trị đầy đủ. Thao tác SHALL NOT mở context sidebar khi nó đang đóng, SHALL theo requirement "Thu hẹp Scope bỏ dòng đang giữ", và SHALL báo một thông báo ngắn "Not kept from now: <cột> “<giá trị>”" kèm số dòng đã bỏ khi có.
 
 #### Scenario: Bỏ chatty từ ô của file tĩnh
 - **WHEN** người dùng chuột phải lên ô `tag` = `chatty` của một file `.log` rồi chọn "Hide tag “chatty”"
@@ -126,7 +140,7 @@ Mỗi thay đổi Scope (một giá trị, một text, một tick nguồn, áp d
 - **THEN** Scope không còn điều kiện `chatty`, và app đọc lại file nên các dòng `chatty` quay lại
 
 #### Scenario: Undo trên Logcat
-- **WHEN** người dùng vừa ẩn `chatty` trong một Logcat, chọn Drop, rồi nhấn ⌘Z
+- **WHEN** người dùng vừa ẩn `chatty` trong một Logcat rồi nhấn ⌘Z
 - **THEN** Scope không còn điều kiện `chatty`, các dòng `chatty` mới tới được giữ, còn các dòng đã bỏ không quay lại
 
 ### Requirement: Scope được giữ qua khởi động lại

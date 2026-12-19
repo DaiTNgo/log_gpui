@@ -12,7 +12,7 @@ Two layers, two names, two sections, never mixed:
 New:
 - A **Scope** section above Filter: values of Filterable Columns shown or hidden (ADR-0024 rules) and **MESSAGE Custom Values** (typed texts, "contains", Show/Hide). Continuation Lines go with their Parent Line.
 - **Widening** the Scope reads **re-readable sources** again (local files, Local Live Files, archives, Remote Files); **one-way streams** (Logcat, Remote Command, Terminal Log Space, Browser Console) only keep new lines from then on.
-- **Narrowing** drops held lines now outside the Scope; when any come from a one-way stream, a one-line bar asks first ("… drops 1 204 lines that can't be read again · Drop · Cancel").
+- **Narrowing** drops held lines now outside the Scope at once, with no confirmation; instead the **Scope and Filter sections each carry their own hint** (Scope: lines outside are not kept, files are read again, streams only get new lines; Filter: narrows only the Focus).
 - A **Scope chip** on the Main View ("Scope · 3 hidden · 18 204 lines dropped"); **Show all lines** turns the Scope off from then on.
 - **From a cell**: `Hide tag “chatty”` (Scope) and `Focus on tag “chatty”` (Filter); on selected MESSAGE text, `Hide lines containing …` and `Focus on lines containing …`.
 - **Sources ticks are the Scope's SOURCE condition**: an unticked source's lines are not kept.
@@ -35,7 +35,7 @@ Not in this change: Copy view settings, Saved Filters, Follow ID.
 ## Capabilities
 
 ### New Capabilities
-- `main-view-scope`: the Scope as an ingest filter — its section, conditions (values, MESSAGE texts, sources), widening and narrowing per kind of source, the drop bar, chip and Show all lines, from-a-cell Hide, Saved Scopes and default, persistence, line numbers and navigation, and that everything sees only kept lines.
+- `main-view-scope`: the Scope as an ingest filter — its section, conditions (values, MESSAGE texts, sources), widening and narrowing per kind of source, the Scope and Filter hints, chip and Show all lines, from-a-cell Hide, Saved Scopes and default, persistence, line numbers and navigation, and that everything sees only kept lines.
 
 ### Modified Capabilities
 - `log-filter`: the Filter narrows only the Focus over kept lines; it is kept with its Time Range across restarts; `Focus on …` from a cell; the Message card has Show and Hide; value lists from kept lines.
@@ -46,6 +46,6 @@ Not in this change: Copy view settings, Saved Filters, Follow ID.
 ## Impact
 
 - `log_core`: a Scope model beside `filter::FilterState`; a compiled `ScopeTest` run in the static load pass (`index`, `filter_index`) and in the Live batch worker (`live/`) before the Live Window and the Remote Cache writer; dropping held rows and compacting the index/cache; re-read on widening.
-- `log_nsh`: Scope section (`right_dock.rs`), view bar chip, drop bar, `marks.rs` menus, `live/sources.rs` (ticks write the Scope), Gutter numbering and notch (`grid.rs`), `view_nav.rs`, `focus_pane.rs`, Compare, Copy as one file, MCP tools, view state persistence (Scope and Filter).
+- `log_nsh`: Scope section (`right_dock.rs`), view bar chip, Scope and Filter hints, `marks.rs` menus, `live/sources.rs` (ticks write the Scope), Gutter numbering and notch (`grid.rs`), `view_nav.rs`, `focus_pane.rs`, Compare, Copy as one file, MCP tools, view state persistence (Scope and Filter).
 - Stores: `saved_scopes.json` next to `highlight_templates.json`.
 - Docs: `CONTEXT.md` (Scope, Saved Scope, Scope chip; Main View, Parsed View, Filter, Sources, Focus Tab, Bookmark, Live Window, Remote Cache reworded), ADR-0040, `quick-hide-and-saved-filters` trimmed.

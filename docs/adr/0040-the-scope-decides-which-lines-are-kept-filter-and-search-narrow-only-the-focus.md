@@ -12,7 +12,7 @@ On 2026-12-19 the user set the model: the Main View is the overview of **what I 
 
 **The Scope is applied when a line is read.** Each Log Space and File View has a Scope: values of Filterable Columns shown or hidden (ADR-0024's rules), texts in MESSAGE ("contains", Show or Hide), and the Sources ticks. Every line is tested as it is read, with its Continuation Lines; a line outside the Scope is dropped and stored nowhere: not in the Line Index, the Live Window, the Remote Cache or memory. The Main View shows every kept line. An empty Scope keeps every line, as before.
 
-**Widening reads again what can be read again.** Local files, Local Live Files, archives and Remote Files are read again when the Scope widens; one-way streams (Logcat, Remote Command, Terminal Log Space, Browser Console) only keep new lines from then on. Narrowing drops held lines; when some cannot be read again, a one-line bar asks before dropping them, since Undo restores the condition but not the lines.
+**Widening reads again what can be read again.** Local files, Local Live Files, archives and Remote Files are read again when the Scope widens; one-way streams (Logcat, Remote Command, Terminal Log Space, Browser Console) only keep new lines from then on. Narrowing drops held lines at once, with no confirmation; Undo restores the condition but not lines of one-way streams. Instead of asking, the Scope section and the Filter section each carry their own always-visible hint saying what they do.
 
 **The Filter and Search narrow only the Focus, over kept lines.** They never narrow the Main View. The Filter's value lists come from kept lines.
 
@@ -29,6 +29,7 @@ On 2026-12-19 the user set the model: the Main View is the overview of **what I 
 - **Keep the Main View showing every line (ADR-0008 as is)**: rejected by the user; noise drowns the overview.
 - **A Scope that only hides lines from the Main View and keeps them**: rejected by the user; noise should cost nothing, and "hidden but still there" makes counts and memory hard to reason about.
 - **Keep a hidden copy of dropped lines for Undo**: rejected; it is keeping them.
+- **Ask before dropping lines that cannot be read again**: rejected by the user; a hint in the Scope section is enough.
 - **A "pin to Main View" switch on Filter conditions**: rejected; one condition with two meanings.
 - **Keep Sources ticks apart from the Scope**: rejected; two ways to decide what is kept.
 - **Keep the Filter empty after a restart (ADR-0030)**: reversed by the user.
@@ -36,7 +37,7 @@ On 2026-12-19 the user set the model: the Main View is the overview of **what I 
 
 ## Consequences
 
-- Lines dropped from a one-way stream cannot be recovered; the drop bar and the chip's dropped count make that visible.
+- Lines dropped from a one-way stream cannot be recovered; the Scope's hint says so beforehand, and the toast and the chip's dropped count after.
 - An unticked source is no longer kept (it was "still read"); a Remote File comes back by re-reading.
 - Counts change meaning: Matches, errors, the ruler, Bookmarks, Compare and the MCP tools see only kept lines.
 - A Bookmark line dropped by a narrowing shows "no longer held", as a line out of the Live Window does.

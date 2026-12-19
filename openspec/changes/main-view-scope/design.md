@@ -56,7 +56,9 @@ The user's decisions (2026-12-19):
 - **Re-readable**: local file, Local Live File (its file stays on disk), a file unpacked from an archive, Remote File (as far as the remote still has it; rotated-away history is gone).
 - **One-way**: Logcat, Remote Command, Terminal Log Space, Browser Console (and any future stream such as Docker containers or a receiver).
 - **Widening** (a Hide removed, a Show added, conditions cleared, Scope off, Undo of a narrowing): re-readable sources are read again in the background with the new Scope (progressive, like a first open; the current line is kept); one-way streams only keep new lines from then on.
-- **Narrowing**: held lines now outside the Scope are dropped from memory, the Line Index, the Live Window and the Remote Cache. If any of them come from a one-way stream, a one-line bar under the Scope section asks first: "Hiding tag “chatty” drops 1 204 lines that can't be read again · Drop · Cancel". Otherwise it applies at once. This is the one confirmation in the flow, because Undo cannot bring those lines back (the app otherwise prefers Undo to confirm).
+- **Narrowing**: held lines now outside the Scope are dropped at once from memory, the Line Index, the Live Window and the Remote Cache, for every kind of source, with no confirmation (user, 2026-12-19); the toast says how many were dropped.
+- **Hints instead of a confirmation**: the Scope section and the Filter section each carry their own always-visible muted hint under the header. Scope: "Lines outside the Scope are not kept. Files are read again when you widen it; Logcat, commands, terminals and browser consoles only get new lines." (only the kinds of source the Log Space has). Filter: "Narrows only the Focus below. The Main View keeps every kept line." The hint never blocks anything.
+- *Alternative:* a Drop / Cancel bar before dropping one-way lines (rejected by the user: a hint is enough).
 - *Alternative:* keep a hidden copy of dropped lines for Undo (rejected: decision 2).
 
 ### D4. The Scope chip and Show all lines
@@ -68,13 +70,13 @@ The user's decisions (2026-12-19):
 The Line Menu on a cell of a Filterable Column (not a Continuation Line's `_`) offers **`Hide tag “chatty”`** (Scope, Hide → D3 narrowing) and **`Focus on tag “chatty”`** (Filter, Show; opens the Bottom View). On text selected in a MESSAGE cell, the Selection Menu offers `Hide lines containing “…”` and `Focus on lines containing “…”`. Toast: "Not kept from now: tag “chatty”". The sidebar is not opened.
 
 ### D6. Sources ticks are the Scope's SOURCE condition
-Unticking a source writes Hide on its SOURCE value in the Scope, so its lines stop being kept (D3: a Remote File is read again when ticked back; a Remote Command or Logcat only resumes from new lines). This changes the old "still read" behaviour: the connection may stay open, but nothing of it is kept. The Sources list and the Scope's Sources card show one state; "2 of 3" stays. A session's Filter SOURCE Hide moves into the Scope on load.
+Unticking a source writes Hide on its SOURCE value in the Scope (kept so for consistency, user 2026-12-19), so its lines stop being kept (D3: a Remote File is read again when ticked back; a Remote Command or Logcat only resumes from new lines). This changes the old "still read" behaviour: the connection may stay open, but nothing of it is kept. The Sources list and the Scope's Sources card show one state; "2 of 3" stays. A session's Filter SOURCE Hide moves into the Scope on load.
 
 ### D7. Kept across restarts; Saved Scopes; default
 - A Log Space (and a File View) keeps its Scope and its Filter (with Time Range) in its state. On reopen the Scope is applied **before** the first line is read. A Source File Shown Alone uses the Log Space's Scope.
 - **Saved Scope**: a named copy of the Scope's column and MESSAGE conditions (not SOURCE), per Log Format (`FormatKey` as Highlight Templates) in `saved_scopes.json`; save, apply (replace + D3), overwrite, rename, delete (Undo); columns missing from the view are dropped on apply with a count.
 - **Default (★)**: at most one per format; a new Log Space of that format starts with it, from the first line; the chip shows from the first frame. Existing Log Spaces are not changed.
-- Agents may change the Scope through Commands (they may do what the user can, ADR-0025) — including the D3 drop bar, which an agent cannot answer, so an agent's narrowing that would drop one-way lines is refused with the reason; agents never touch Saved Scopes.
+- Agents may change the Scope through Commands (they may do what the user can, ADR-0025), with the same effect as the user's change; they never touch Saved Scopes.
 
 ### D8. Line numbers and navigation
 - File-backed rows keep the file's own line numbers (gaps where lines were dropped; matches `grep -n` and stack traces); a notch between two rows of one file with a gap ("41 lines not kept (outside the Scope)").
@@ -103,12 +105,12 @@ Copy the Scope, Filter, Search (with Regex Switch) and Highlight Rules as one sh
 
 ## Risks / Trade-offs
 
-- [A line that mattered is dropped and cannot be read again] → the drop bar before dropping held one-way lines; the chip's dropped count; for new Log Spaces from a default Saved Scope the chip shows from the first frame.
+- [A line that mattered is dropped and cannot be read again] → the Scope's hint says so up front; the toast and the chip count dropped lines; for new Log Spaces from a default Saved Scope the chip shows from the first frame. No confirmation, by the user's choice.
+- [An agent narrows the Scope of a stream] → same as the user; the toast and chip show it, and the agent group (ADR-0025) records the change.
 - [A user forgets the Scope and thinks the log is short] → the chip is always on the Main View while the Scope has conditions; Go to line says "outside the Scope"; Gutter gaps and notches.
 - [Unticking a source now stops keeping it] → stated in the Sources list's tooltip ("Unticked: its lines are not kept"); Remote Files come back by re-reading.
 - [Re-reading a large file on every widening] → background and progressive; value-only toggles reuse the detected columns; a quick on/off is coalesced.
 - [Counts change meaning] → documented as BREAKING; the chip shows why.
-- [Agents narrow and drop data] → refused when it would drop one-way lines (D7).
 
 ## Migration Plan
 
@@ -118,5 +120,4 @@ Copy the Scope, Filter, Search (with Regex Switch) and Highlight Rules as one sh
 
 ## Open Questions
 
-1. **Unticking a source** now drops its lines (it was "still read"). Keep that (consistent with "outside the Scope is not kept"), or keep sources as a pause outside the Scope?
-2. **The drop bar** for one-way lines: a bar with Drop / Cancel (proposed), or apply at once with only a toast?
+None left from the user's review of 2026-12-19: unticking a source drops its lines (consistent with the Scope), and narrowing applies at once with a hint in each section instead of a confirmation.

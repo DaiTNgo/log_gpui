@@ -10,7 +10,7 @@
 - [ ] 2.2 Compile a Scope to a `ScopeTest` and run it per Parent Line group in the static load pass, so only kept lines enter the Line Index and the column/value detection
 - [ ] 2.3 Run the `ScopeTest` in the Live batch worker before the Live Window and the Remote Cache writer, for every kind of source; count dropped lines per view
 - [ ] 2.4 Classify sources as re-readable (local file, Local Live File, archive file, Remote File) or one-way (Logcat, Remote Command, Terminal Log Space, Browser Console)
-- [ ] 2.5 Narrowing: drop held rows now outside the Scope (`RowSet` difference), compact the index and the Remote Cache in the background; report how many one-way lines it would drop before doing it
+- [ ] 2.5 Narrowing: drop held rows now outside the Scope at once (`RowSet` difference), compact the index and the Remote Cache in the background; return the dropped count for the toast
 - [ ] 2.6 Widening: re-read re-readable sources in the background with the new Scope, progressive, keeping the current line; one-way streams only keep new lines
 - [ ] 2.7 Unit tests: pass rule, MESSAGE with Continuation Lines, lines before the first timestamp, static load keeps only kept lines, Live batches drop at ingest, narrowing and widening per kind of source, dropped count
 
@@ -21,12 +21,12 @@
 - [ ] 3.3 Go to line (not kept → next kept + "Line N is outside the Scope"), Go to time, Next/Previous Error, Warning, Break, Bookmark, Marker over kept rows
 - [ ] 3.4 Check that the Overview Ruler, Ruler Lens, status bar counts, time histogram, Time Gap, Time Delta and Search read only kept rows (no extra work expected, as dropped rows are never there)
 
-## 4. Scope section, chip, drop bar and menus
+## 4. Scope section, chip, hints and menus
 
 - [ ] 4.1 Context sidebar order Scope, Filter, Highlights, Columns; Scope section with its own columns, Message card (texts, Show/Hide) and Sources card; value lists from kept rows plus values with a condition; headers "which lines are kept" / "what the Focus lists"
 - [ ] 4.2 Filter's Message card in the native shell (texts, Show/Hide); Filter value lists from kept rows
 - [ ] 4.3 Scope chip on the Main View's view bar ("Scope · N hidden · D lines dropped", "Scope off"); opens the section; Show all lines in chip, header and Command Palette
-- [ ] 4.4 Drop bar under the Scope section when a narrowing would drop one-way lines ("… drops N lines that can't be read again · Drop · Cancel"); applies at once otherwise
+- [ ] 4.4 Hints under the Scope and Filter headers (Scope: not kept / files re-read / streams only new lines, naming only the Log Space's kinds of source; Filter: narrows only the Focus); toasts with the dropped count
 - [ ] 4.5 Line Menu on a cell: "Hide …" (Scope) and "Focus on …" (Filter, opens the Bottom View), with Stop… labels and toasts; cells report their column on right click
 - [ ] 4.6 Selection Menu on text in a MESSAGE cell: "Hide lines containing …" and "Focus on lines containing …"
 - [ ] 4.7 Sources ticks write the Scope's SOURCE condition (unticked: not kept; ticked back: re-read a Remote File); tooltip "Unticked: its lines are not kept"; move a session's Filter SOURCE Hide into the Scope on load
@@ -38,7 +38,7 @@
 - [ ] 5.2 Save the Filter and its Time Range with each Log Space's and File View's state (reverses ADR-0030); its pause and the Search Expression not saved; test a restart restores them
 - [ ] 5.3 `saved_scope_store.rs` and `saved_scopes.json` keyed by `FormatKey`; save, apply (replace, keep SOURCE, drop missing columns with a count), overwrite, rename, delete, all undoable
 - [ ] 5.4 Default Saved Scope (★) per format applied to a new Log Space of that format from its first line; chip from the first frame
-- [ ] 5.5 Agents: may change the Scope through Commands, refused when it would drop one-way lines; may not change Saved Scopes (Command registration test)
+- [ ] 5.5 Agents: may change the Scope through Commands as the user does; may not change Saved Scopes (Command registration test)
 
 ## 6. Focus, Bookmarks and other users of the rows
 
