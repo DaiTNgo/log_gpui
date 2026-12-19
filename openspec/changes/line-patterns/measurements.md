@@ -59,3 +59,46 @@ Option B became the **masking step** for Patterns only, followed by **Drain** (d
 2. Do **not** blank quoted strings: they hold names as often as values.
 3. Keep **words with digits** as Compare does, for both. If wanted, offer it later as a Patterns-only switch ("Merge words with digits"), never in Compare.
 4. Keep the 10 000 cap; re-check on a multi-million-line real log once Patterns exists (task 3.4).
+
+# Drain on the same samples (task 2.3)
+
+Measured 2026-12-19 with a throwaway Drain in a temporary test (not kept): masking = Compare's normalizer + `name=` values + URLs/paths (option B), tokens split on whitespace, routing by token count then the first 1 or 2 tokens (a token holding `∅` or a digit goes to a shared branch; ≤ 100 children), similarity = equal tokens ÷ token count, join at ≥ threshold, differing positions become wildcards, cap 10 000. Two ways to count a wildcard in the similarity: **wild=eq** (a wildcard counts as equal) and **wild=not** (it does not; Drain3's way).
+
+## Patterns per log
+
+| Log | Lines | Masked only | eq p1 0.5 | not p1 0.4 | **not p1 0.5** | not p1 0.6 | not p2 0.5 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| big-1m (synthetic) | 1 000 000 | 1 | 1 | – | – | – | – |
+| otel-demo | 82 | 16 | 10 | 10 | **10** | 10 | 10 |
+| macOS install.log | 15 493 | 833 | 562 | 564 | **573** | 585 | 602 |
+| macOS wifi.log | 4 348 | 53 | 41 | 38 | **43** | 46 | 43 |
+| Claude app main logs | 171 261 | 6 186 | 810 | 847 | **940** | 1 143 | 968 |
+| claude.ai web console | 12 826 | 95 | 49 | 50 | **50** | 52 | 50 |
+
+(– not run for that config.)
+
+## Over-general templates (≥ 60% of tokens are wildcards): templates / lines in them
+
+| Log | eq p1 0.5 | not p1 0.4 | **not p1 0.5** | not p1 0.6 |
+|---|---|---|---|---|
+| install | 7 / 561 | 7 / 379 | **1 / 8** | 1 / 8 |
+| wifi | 1 / 66 | 1 / 60 | **0** | 0 |
+| Claude app | 24 / 24 568 | 9 / 1 734 | **2 / 4** | 0 |
+| web | 2 / 124 | 1 / 39 | **1 / 39** | 0 |
+
+With wild=eq a template that has grown general matches almost anything of its length and snowballs (`[airport]/∅ @[∅] ∅ ∅ ∅ ∅ ∅ ∅ ∅ ∅`). wild=not stops it.
+
+## What Drain merges (wild=not, p1, 0.5)
+
+- Good: `placing order ∅ for ∅` (bob, alice, chen, dana), `Not authorized to ∅ preference ∅` (write, clear), `Descriptor has changed since previous ∅` (download, apply).
+- Words with meaning merged: `BackgroundActivity: ∅ Background Check Activity` (Starting, Finished); in the app log, two different function names before the same `sessionId=∅`; `socket closed: ∅ Error …` (establishment, handshake). These are why the values list (design D11) is needed.
+
+## Speed (one thread, release build, this Mac)
+
+- Masking: 5 000 000 messages of `big-5m.log` in 6.3 s, about **0.79 M lines/s** per thread. It runs in the Scan's parallel blocks.
+- Drain, one consumer: **4.1 M lines/s** on `big-5m.log` (one template), **2.2 M lines/s** on the app log (≈ 940 templates).
+- So one Drain tree in file order keeps up with masking on 3 or more threads; one tree per block is not needed (design Open Question 10).
+
+## Chosen
+
+**wild=not, routing by the first token, threshold 0.5.** Patterns on the real logs fall 1.2× to 6.6× below masking alone (app log 6 186 → 940), over-general templates almost vanish, and p1 keeps `user bob logged in` / `user alice logged in` together, which p2 would split.
