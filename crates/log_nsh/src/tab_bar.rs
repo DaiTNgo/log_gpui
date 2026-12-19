@@ -445,6 +445,12 @@ fn tab_menu(w: Ws, i: usize) {
         items.push(MenuItem::new("Watch").checked(t.watch).on_select(move || crate::live::toggle_watch(w, i)));
         items.push(MenuItem::separator());
     }
+    // A Live Log Space with a file waiting to reconnect: try at once.
+    if crate::live::can_reconnect(w, t.space) {
+        let id = t.space;
+        items.push(MenuItem::new("Reconnect").on_select(move || crate::live::retry_space(w, id)));
+        items.push(MenuItem::separator());
+    }
     items.push(MenuItem::new("Close Tab").on_select(move || w.close_tab(i)));
     if t.is_user() {
         items.push(MenuItem::new("Compare…").on_select(move || crate::compare::picker::open(w, Some(t.space))));
