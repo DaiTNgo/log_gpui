@@ -1,0 +1,18 @@
+[package]
+name = "reader-plugin-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The plugin `tests/reader_plugin.rs` builds and runs: a small reader whose setting
+# `mode` makes it misbehave. A workspace of its own, out of the app's.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+logapp-plugin-sdk = { path = "../../../../plugins/sdk" }
+
+[profile.release]
+opt-level = 1
