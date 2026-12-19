@@ -368,6 +368,14 @@ _Avoid_: Syntax highlighting, token colors, Highlight Rule.
 A stored line with no timestamp of its own that comes after a line with one, such as a stack trace line. It is its own row; its cells other than the message show a muted `_`, while Filter and Highlight Rules use the values of its Parent Line.
 _Avoid_: Sub line, child line, stack line.
 
+**Chunk**:
+A Parent Line that holds only a piece of one record, because the program that wrote it limits how long a line may be. It repeats the line's header (timestamp, level, span id) and carries the next piece of the record's text. The Chunks of one record always come one right after another, with no other line between them.
+_Avoid_: Continuation Line (that has no timestamp of its own), part, fragment, split line.
+
+**Chunked Record**:
+One record put back together from its Chunks, in order, by the Reader Plugin that reads the file (ADR-0037), so a text cut in the middle (a JSON object, `k=v` pairs) is read whole. Its line is that of its first Chunk; a Chunk missing or out of order is counted, not hidden.
+_Avoid_: Merged line, joined span (a Span Start and its Span End are two records, joined by the Assembler after each is read).
+
 **Parent Line**:
 The nearest line above a Continuation Line that has its own timestamp.
 _Avoid_: Head line, main line.
@@ -511,15 +519,19 @@ The share of Parent Lines that have a value in a column, over the lines the view
 _Avoid_: Fill rate, match rate.
 
 **Log Format**:
-A named template describing a whole line with Format Tokens, shared by the whole app. It is chosen as a Log Space's Log Format, a Source File's Log Format or a File's Own Log Format, or applies on its own by a file name glob. Its columns are the columns of the Parsed View.
+A named template describing a whole line with Format Tokens, shared by the whole app. It is chosen as a Log Space's Log Format, a Source File's Log Format or a File's Own Log Format, or applies on its own by a file name glob. Its columns are the columns of the Parsed View. It may name a Reader Plugin that reads its lines as telemetry.
 _Avoid_: Grok, parser, profile, schema.
 
-**Telemetry Mapping**:
-What a Log Format says to read its lines as OpenTelemetry records (ADR-0035): rules that say which lines are a span, a span's start or end, a log record, or nothing, and for each OTel field a source (a column, a path into a JSON column, a constant, the Source File's name) and a converter from a closed list (id, time, duration, enum, `k=v`, JSON, text, number). It is data kept with the Log Format in `log_formats.json` and edited in the Log Format editor, whose Preview counts what it reads; there is no script. "OTLP JSON Lines" is a built-in Log Format read by a built-in reader instead, and has no mapping to edit.
-_Avoid_: Adapter, parser, converter (that is one step of a mapping), plugin.
+**Telemetry Mapping** (retired):
+The rules a Log Format once held to read its lines as OpenTelemetry records without code (ADR-0035). Retired for Reader Plugins (ADR-0037): a mapping saved by an older version is ignored and dropped on the next save.
+_Avoid_: Using it for a Reader Plugin's settings.
+
+**Reader Plugin**:
+Code the user writes and installs that reads the lines of one log format as telemetry (ADR-0037): given lines with where each comes from, it gives spans, span starts and ends, and log records, each naming every line it was read from, what went wrong (field, reason, line), and the lines it still holds for the next ones. It is chosen through a Log Format, which names it (with its settings) as the reader of its lines, so a file reads with the plugin of whatever Log Format it reads with; a plugin never picks files itself. It runs sandboxed, seeing only the lines the app gives it, and keeps its state while the Telemetry Model lives. The Assembler and the OpenTelemetry group read what it gives as they read any record.
+_Avoid_: Converter, adapter (the code-in-the-app option ADR-0035 rejected), parser (that is a Log Format), extension, script.
 
 **Telemetry Model**:
-The spans and log records of a Log Space read through its Telemetry Mappings (or the OTLP reader), put together: a span's start and end joined, each Trace's tree built, log records attached to their span. Built in the background the first time the OpenTelemetry group shows, and kept up with a Live Log Space; it keeps only what the trace list and the waterfall draw and where each record's line is, and reads a span's attributes again from its line when it is chosen. Lines a rule took but could not read are counted by field and reason, not hidden.
+The spans and log records of a Log Space read by its Reader Plugins (or the OTLP reader), put together: a span's start and end joined, each Trace's tree built, log records attached to their span. Built in the background the first time the OpenTelemetry group shows, and kept up with a Live Log Space; it keeps only what the trace list and the waterfall draw and where each record's line is, and reads a span's attributes again from its line when it is chosen. Lines a reader took but could not read are counted by field and reason, not hidden.
 _Avoid_: Database, index (that is the Line Index), DuckDB.
 
 **Trace**:
@@ -531,7 +543,7 @@ One timed operation of a Trace: its name, service, kind, status, start and end (
 _Avoid_: Event (that is a point in time inside a span), operation, step.
 
 **OpenTelemetry group**:
-The group of the Bottom View that only a Log Space with telemetry has (a file whose Log Format has a Telemetry Mapping or is OTLP), holding one tab, Traces: the trace list (filter by trace id, root span name or service, "Errors only"; sort by start, duration or errors), the waterfall of the chosen trace, and the chosen span's details. Choosing a span or a log dot moves the Main View to its line; choosing a line of a span or of one of its log records in the Main View shows that span. Three splitters (between the list and the waterfall, on the details' left edge, between the span names and their bars) set the parts' widths once let go, as a Column Resize Handle does, kept for the whole app; the waterfall always keeps 240, so in a narrow column the details lie over its right edge. Like every group it sits in a column or a window of its own; on a Log Space with no telemetry it is not drawn, and "OpenTelemetry: Show Traces" says why.
+The group of the Bottom View that only a Log Space with telemetry has (a file whose Log Format names a Reader Plugin, or that is OTLP), holding one tab, Traces: the trace list (filter by trace id, root span name or service, "Errors only"; sort by start, duration or errors), the waterfall of the chosen trace, and the chosen span's details. Choosing a span or a log dot moves the Main View to its line; choosing a line of a span or of one of its log records in the Main View shows that span. Three splitters (between the list and the waterfall, on the details' left edge, between the span names and their bars) set the parts' widths once let go, as a Column Resize Handle does, kept for the whole app; the waterfall always keeps 240, so in a narrow column the details lie over its right edge. Like every group it sits in a column or a window of its own; on a Log Space with no telemetry it is not drawn, and "OpenTelemetry: Show Traces" says why.
 _Avoid_: OTel View, trace viewer, APM.
 
 **Log Space's Log Format**:
