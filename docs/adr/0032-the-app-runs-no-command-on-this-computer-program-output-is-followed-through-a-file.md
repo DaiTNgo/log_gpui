@@ -2,6 +2,8 @@
 
 _Supersedes ADR-0027 for this computer: there is no Local Command. Remote Commands on an SSH Device are unchanged._
 
+> **Superseded in part by [ADR-0039](0039-the-app-runs-on-this-computer-only-what-the-user-types-into-a-log-terminal.md)** (2026-12-19): the app now runs on this computer the commands the user types into a Log Terminal. "Follow output of a program…" and the Arrival Time of its lines stay as decided here.
+
 ## Context
 
 While developing, the log is often the output of a program on this computer (`flutter run`, `cargo run`, `npm run dev`), and that output usually has no timestamp. ADR-0027 let the app run such a program as a Local Command and read its stdout and stderr in a Live Log Space, the way a Remote Command is read on an SSH Device.

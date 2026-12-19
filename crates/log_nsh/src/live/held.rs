@@ -828,16 +828,31 @@ impl LiveFile {
         }
         // A new Generation decides again whether its lines take Arrival
         // Time, and its lines go to a new Generation of the Remote Cache.
-        if let SourceEvent::Break { kind } = &ev {
-            if kind.starts_generation() {
-                self.arrival.new_generation();
-                if let Err(e) = self.text.begin_generation() {
-                    self.cache_failed(&e);
-                    return false;
-                }
+        let starts_generation = match &ev {
+            SourceEvent::Break { kind } => kind.starts_generation(),
+            // A command of a Log Terminal starts a Run.
+            SourceEvent::Marker { starts_generation, .. } => *starts_generation,
+            _ => false,
+        };
+        if starts_generation {
+            self.arrival.new_generation();
+            if let Err(e) = self.text.begin_generation() {
+                self.cache_failed(&e);
+                return false;
             }
         }
         match ev {
+            // A Break in its own words: where a command of a Log Terminal starts or ends.
+            SourceEvent::Marker { text, .. } => {
+                self.breaks
+                    .entry(self.held())
+                    .and_modify(|t| {
+                        t.push_str(" · ");
+                        t.push_str(&text);
+                    })
+                    .or_insert(text);
+                false
+            }
             SourceEvent::Tail { lines, bytes, .. } => {
                 self.since_checkpoint += lines.len();
                 self.push(&lines, &bytes)
@@ -3483,5 +3498,24 @@ mod tests {
         tx.try_send(SourceEvent::CommandChanged { from: "a".into(), to: "b".into() }).unwrap();
         s.pump();
         assert!(s.files[0].breaks.is_empty());
+    }
+
+    #[test]
+    fn a_log_terminals_runs_leave_breaks_in_their_own_words() {
+        let (f, tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("This Mac".into(), Limits::default());
+        s.add(f);
+        let marker = |text: &str, starts_generation| SourceEvent::Marker { text: text.into(), starts_generation };
+        tx.try_send(marker("▶ docker logs -f api · ~/app", true)).unwrap();
+        tx.try_send(SourceEvent::Append { lines: vec!["a1".into(), "a2".into()], bytes: vec![], streams: None, arrival_ms: Some(0) }).unwrap();
+        tx.try_send(marker("stopped · exit 130", false)).unwrap();
+        tx.try_send(marker("▶ docker logs -f worker · ~/app", true)).unwrap();
+        tx.try_send(SourceEvent::Append { lines: vec!["w1".into()], bytes: vec![], streams: None, arrival_ms: Some(1) }).unwrap();
+        s.pump();
+        let breaks = &s.files[0].breaks;
+        assert_eq!(breaks.get(&0).map(String::as_str), Some("▶ docker logs -f api · ~/app"), "{breaks:?}");
+        // The end of one Run and the start of the next sit on one Break, above the new lines.
+        assert_eq!(breaks.get(&2).map(String::as_str), Some("stopped · exit 130 · ▶ docker logs -f worker · ~/app"), "{breaks:?}");
+        assert_eq!(s.files[0].held(), 3);
     }
 }
