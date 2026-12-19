@@ -96,6 +96,7 @@ impl Ws {
     /// rows are there, then it switches to the file and the rows come in as
     /// they are read, scroll kept; the Log Space keeps them for next time.
     pub fn show_file(self, id: u64, i: usize) {
+        self.note_tab_shown();
         let Some(sp) = self.space_of(id) else { return };
         if sp.space.files.len() < 2 {
             self.activate(Some(sp));

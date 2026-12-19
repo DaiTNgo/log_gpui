@@ -25,6 +25,9 @@ use crate::start::tip;
 use crate::state::*;
 use nsh_core::element::desktop::{MenuItem, popup_menu};
 use nsh_core::prelude::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
 
 /// The widest a tab's name gets before it is cut: a long name truncates
 /// instead of widening its tab. One of a kind (only tabs have it).
@@ -62,6 +65,23 @@ pub fn tab_bar(w: Ws) -> View {
             })
         })
     });
+    // The shown tab, kept in sight of the strip each time the user shows a
+    // tab (`tab_reveal`); a rebuild of the tabs alone does not move the
+    // strip, so a scroll the user made by hand stays until then.
+    let reveal_slot: Rc<RefCell<Option<nsh_core::element::ElementRef>>> = Default::default();
+    effect({
+        let reveal_slot = reveal_slot.clone();
+        move || {
+            w.tab_reveal.get();
+            let reveal_slot = reveal_slot.clone();
+            // Next tick, once the tabs are drawn again with the new shown tab.
+            set_timeout(Duration::from_millis(16), move || {
+                if let Some(r) = reveal_slot.borrow().as_ref() {
+                    r.reveal(nsh_core::RevealOptions::default().horizontal(nsh_core::ScrollAlignment::Nearest).vertical(nsh_core::ScrollAlignment::Nearest).animated(false));
+                }
+            });
+        }
+    });
     view()
         .relative()
         .h(px(size::TAB_BAR_H))
@@ -72,7 +92,7 @@ pub fn tab_bar(w: Ws) -> View {
         .border_b(px(1.0))
         .border_color(rgb(pal::LINE.get()))
         .test_id("tabbar")
-        .child(dynamic(move || tabs_row(w, names)))
+        .child(dynamic(move || tabs_row(w, names, reveal_slot.clone())))
         .child(dynamic(move || {
             let Some(pct) = w.load_pct.get() else {
                 return view().absolute().pointer_events(PointerEvents::None);
@@ -100,7 +120,7 @@ pub fn tab_bar(w: Ws) -> View {
 
 /// The tabs, the chips, the pages' tabs and the status note, then (an
 /// Agent Tab showing) "Apply to my view" at the end. Tracked.
-fn tabs_row(w: Ws, names: Memo<Vec<String>>) -> View {
+fn tabs_row(w: Ws, names: Memo<Vec<String>>, reveal_slot: Rc<RefCell<Option<nsh_core::element::ElementRef>>>) -> View {
     let Ws { tabs, status, .. } = w;
     // A tab is current only while no page shows over it.
     let shown = if w.page.with(|p| p.is_some()) { None } else { w.shown_tab_tracked() };
@@ -109,10 +129,21 @@ fn tabs_row(w: Ws, names: Memo<Vec<String>>) -> View {
     let all: Vec<(usize, TabRef)> = tabs.get().into_iter().enumerate().collect();
     let names = names.get();
     let name_of = |i: usize| names.get(i).cloned().unwrap_or_default();
-    let mut row = view().flex_row().items_stretch().overflow_hidden().min_w(px(0.0)).flex_shrink(1.0);
+    // The reveal target of the shown tab, when it is drawn (none while a page covers it or its chip folds it).
+    *reveal_slot.borrow_mut() = None;
+    let reveal_for = |i: usize| -> Option<nsh_core::element::ElementRef> {
+        if shown != Some(i) {
+            return None;
+        }
+        let r = element_ref();
+        *reveal_slot.borrow_mut() = Some(r.clone());
+        Some(r)
+    };
+    // Sized to its tabs (`flex_none`): the scroll view around it clips and scrolls them.
+    let mut row = view().flex_row().items_stretch().h_full().flex_none();
     // The user's tabs.
     for (i, t) in all.iter().filter(|(_, t)| t.is_user()) {
-        row = row.child(log_tab(w, *i, *t, name_of(*i), shown == Some(*i), None));
+        row = row.child(log_tab(w, *i, *t, name_of(*i), shown == Some(*i), None, reveal_for(*i)));
     }
     // Each Agent Group: its chip, then its Agent Tabs unless folded.
     for g in &groups {
@@ -123,13 +154,13 @@ fn tabs_row(w: Ws, names: Memo<Vec<String>>) -> View {
         row = row.child(group_chip(w, g, mine.len(), color, lit));
         if g.open {
             for (i, t) in mine {
-                row = row.child(log_tab(w, *i, *t, name_of(*i), shown == Some(*i), Some(color)));
+                row = row.child(log_tab(w, *i, *t, name_of(*i), shown == Some(*i), Some(color), reveal_for(*i)));
             }
         }
     }
     // An Agent Tab whose group is not in the table (made without one, as a test does): no chip.
     for (i, t) in all.iter().filter(|(_, t)| t.group.is_some_and(|g| !groups.iter().any(|x| x.id == g))) {
-        row = row.child(log_tab(w, *i, *t, name_of(*i), shown == Some(*i), Some(pal::GHOST.get())));
+        row = row.child(log_tab(w, *i, *t, name_of(*i), shown == Some(*i), Some(pal::GHOST.get()), reveal_for(*i)));
     }
     // Then one tab per open page (Settings, a Log Format, a Device).
     let current = w.page.get();
@@ -167,7 +198,9 @@ fn tabs_row(w: Ws, names: Memo<Vec<String>>) -> View {
     }
     let msg = status.get();
     let loading = w.load_pct.get();
-    let mut bar = view().flex_1().min_w(px(0.0)).flex_row().items_stretch().child(row);
+    // The tabs scroll sideways when they are wider than the bar; the status and "Apply to my view" stay put.
+    let strip = scroll().horizontal().scrollbar(false).flex_shrink(1.0).min_w(px(0.0)).h_full().test_id("tabbar-scroll").child(row);
+    let mut bar = view().flex_1().min_w(px(0.0)).flex_row().items_stretch().child(strip);
     if (!msg.is_empty() && msg != "No Log Space") || loading.is_some() {
         let mut status_slot = view().flex_none().flex_row().items_center().gap(px(sp::SM)).px(px(sp::XL));
         if loading.is_some() {
@@ -230,7 +263,7 @@ fn close_box(label: &'static str, id: String, press: impl Fn() + 'static) -> Vie
 /// The tab `t` (at `i` in `Ws::tabs`), named `name`, showing (`on`) or
 /// not. `group`: an Agent Tab's group colour (its dot and band; × only
 /// while the pointer is on it, its room kept); None: the user's tab.
-fn log_tab(w: Ws, i: usize, t: TabRef, name: String, on: bool, group: Option<u32>) -> View {
+fn log_tab(w: Ws, i: usize, t: TabRef, name: String, on: bool, group: Option<u32>, reveal: Option<nsh_core::element::ElementRef>) -> View {
     let (id, part) = (t.space, t.part);
     let key = match (t.group, part) {
         (Some(_), _) => format!("v{}", t.view.0),
@@ -267,6 +300,9 @@ fn log_tab(w: Ws, i: usize, t: TabRef, name: String, on: bool, group: Option<u32
             }
         })
         .on_context_menu(move |_: &ContextMenuEvent| tab_menu(w, i));
+    if let Some(r) = &reveal {
+        tab = tab.element_ref(r);
+    }
     // One sign at most, in a slot of one size whatever it shows.
     let sign = computed(move || sign_of(w, &t, on));
     tab = tab.child(sign_slot(sign, part, mark, &key)).child(ui(name.clone()).max_w(px(TAB_NAME_MAX_W)).truncate().text_color(rgb(if on { pal::FG.get() } else { pal::MUTED.get() })));
