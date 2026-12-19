@@ -84,11 +84,12 @@ fn a_command_is_a_run_with_its_lines_and_exit() {
 fn stop_is_ctrl_c_and_keeps_the_lines() {
     let mut s = session("/bin/zsh", true);
     s.wait("the first prompt", |e| *e == TerminalEvent::Ready);
-    s.term.send(Control::Submit("echo before; sleep 30".into()));
+    // The program sets its ⌃C handler before it prints, so what comes after the first line
+    // is always handled: (a bare `echo before; sleep 30` gave another code when ⌃C came
+    // between the two commands.)
+    s.term.send(Control::Submit("sh -c 'trap \"kill \\$!; exit 130\" INT; sleep 30 & echo before; wait'".into()));
     s.wait("the first line", |e| matches!(e, TerminalEvent::Lines { .. }));
     assert_eq!(s.term.state().phase, Phase::Running);
-    // `sleep` has to be running when ⌃C comes (the first line is `echo`'s): sooner, the code is not 130 now and then.
-    std::thread::sleep(Duration::from_millis(400));
     s.term.send(Control::Stop);
     let ended = s.wait("the end", |e| matches!(e, TerminalEvent::RunEnded { .. }));
     assert_eq!(ended, TerminalEvent::RunEnded { code: Some(130), stopped: true });
