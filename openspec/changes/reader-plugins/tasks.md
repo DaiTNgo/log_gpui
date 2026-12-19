@@ -10,9 +10,9 @@
 ## 2. Hợp đồng và model
 
 - [ ] 2.1 Thêm `wit/logapp-telemetry-0.1.0.wit` theo design quyết định 2 (một nguồn dùng chung cho host, plugin mẫu và template)
-- [ ] 2.2 `log_core::telemetry::model`: bản ghi nhẹ của host (`LightSpan`, `LightLog`, khoảng dòng `first + count`, id kích thước cố định) và bản ghi đầy đủ cho đọc lại; OTLP reader trả cùng dạng
-- [ ] 2.3 Kiểu `ReadOut { spans, logs, strings, diags, held_from }` dùng chung cho mọi bộ đọc, thay `MapOut`
-- [ ] 2.4 Kiểm tra field bắt buộc cho bản ghi từ mọi bộ đọc (spec `telemetry-mapping`, "Field bắt buộc và field thiếu"); test
+- [x] 2.2 `log_core::telemetry::model`: bản ghi nhẹ của host (`LightSpan`, `LightLog`, khoảng dòng `first + count`, id kích thước cố định) và bản ghi đầy đủ cho đọc lại; OTLP reader trả cùng dạng
+- [x] 2.3 Kiểu `ReadOut { spans, logs, strings, diags, held_from }` dùng chung cho mọi bộ đọc, thay `MapOut`
+- [ ] 2.4 Kiểm tra field bắt buộc cho bản ghi từ mọi bộ đọc (spec `telemetry-mapping`, "Field bắt buộc và field thiếu"); test (code `ReadOut::check` và test trong `telemetry_assemble.rs` đã viết, chưa chạy)
 
 ## 3. Host plugin trong `log_core`
 
@@ -32,10 +32,10 @@
 
 ## 5. Assembler: bản ghi nhẹ và span nhiều dòng
 
-- [ ] 5.1 `Assembler::push_batch(ReadOut)`: intern từ bảng chuỗi của lô, push bản ghi nhẹ
-- [ ] 5.2 Bản ghi span thêm số dòng cho phần start và phần end; đo lại 1 triệu span (`telemetry_assemble::a_million_spans`), ghi kích thước bản ghi và bộ nhớ đỉnh vào design
-- [ ] 5.3 `by_src` một mục mỗi bản ghi kèm số dòng; tra dòng bằng tìm nhị phân + kiểm khoảng
-- [ ] 5.4 Test trong `telemetry_assemble.rs`: Chunked Record ba dòng, lookup từ cả ba dòng ra cùng span; Span Start và Span End ở hai khoảng khác nhau ghép đúng
+- [x] 5.1 `Assembler::push_batch(ReadOut)`: intern từ bảng chuỗi của lô, push bản ghi nhẹ
+- [ ] 5.2 Bản ghi span thêm số dòng cho phần start và phần end; đo lại 1 triệu span (`telemetry_assemble::a_million_spans`), ghi kích thước bản ghi và bộ nhớ đỉnh vào design (code xong: số dòng `u16` nên `Span` vẫn 72 byte; đo chưa chạy)
+- [x] 5.3 `by_src` một mục mỗi bản ghi kèm số dòng; tra dòng bằng tìm nhị phân + kiểm khoảng
+- [ ] 5.4 Test trong `telemetry_assemble.rs`: Chunked Record ba dòng, lookup từ cả ba dòng ra cùng span; Span Start và Span End ở hai khoảng khác nhau ghép đúng (đã viết, chưa chạy)
 
 ## 6. Thread Assembler và snapshot (cho mọi bộ đọc, kể cả OTLP)
 

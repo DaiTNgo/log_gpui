@@ -79,16 +79,24 @@ pub struct Diagnostics {
 
 impl Diagnostics {
     pub fn add(&mut self, hit: DiagHit) {
+        self.add_count(hit, 1);
+    }
+
+    /// Counts `hit` `n` times.
+    pub fn add_count(&mut self, hit: DiagHit, n: u64) {
+        if n == 0 {
+            return;
+        }
         let key = (hit.field, hit.reason.clone(), hit.level);
         match self.index.get(&key) {
             Some(&i) => {
                 let g = &mut self.groups[i];
-                g.count += 1;
+                g.count += n;
                 g.first = g.first.min(hit.src);
             }
             None => {
                 self.index.insert(key, self.groups.len());
-                self.groups.push(DiagGroup { field: hit.field, reason: hit.reason, level: hit.level, count: 1, first: hit.src });
+                self.groups.push(DiagGroup { field: hit.field, reason: hit.reason, level: hit.level, count: n, first: hit.src });
             }
         }
     }
