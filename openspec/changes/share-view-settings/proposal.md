@@ -10,7 +10,7 @@ Người dùng (2026-12-19) muốn chia sẻ **cách xem** một log với đồ
 - Highlight Template trùng tên: paste không bao giờ tạo hay sửa Template; danh sách thành của Log Space (●), trừ khi trùng hệt Template cùng tên của format thì theo Template đó.
 - Paste không tự tạo Saved Scope; toast sau khi áp có "Save as Saved Scope…".
 - **An toàn**: text dán vào chỉ là dữ liệu, đọc theo schema chặt; không key nào chạy lệnh, mở file, kết nối Device hay cài plugin; giới hạn độ lớn (64 KiB, số cột/giá trị/rule/độ dài chuỗi); regex biên dịch có giới hạn kích thước; ký tự điều khiển / bidi hiện dạng thoát trong sheet.
-- **MCP**: tool đọc `get_view_settings` (mức đọc) và `apply_view_settings` (cần Allow control, có `dry_run`), cùng luật như paste của người dùng; agent không bao giờ đổi Highlight Template hay Saved Scope.
+- **MCP**: tool đọc `get_view_settings` và `apply_view_settings`. Agent được áp thẳng lên Log Space, không chặn gì (không cần Allow control, Highlight Rules vào danh sách của Log Space chứ không vào Agent Tab); vẫn cùng schema, giới hạn, một bước Undo và toast như paste của người dùng; `dry_run` để xem trước.
 
 ## Capabilities
 
@@ -18,7 +18,7 @@ Người dùng (2026-12-19) muốn chia sẻ **cách xem** một log với đồ
 - `share-view-settings`: View Settings Text (nội dung, định dạng, version, giới hạn), Copy toàn bộ / một phần, Paste với nhận diện, xem trước, Thay/Gộp, báo bỏ qua, Undo, xử lý Highlight Template trùng tên và các luật an toàn.
 
 ### Modified Capabilities
-- `mcp-server`: thêm hai tool `get_view_settings` và `apply_view_settings`; `apply_view_settings` thuộc mức Allow control.
+- `mcp-server`: thêm hai tool `get_view_settings` và `apply_view_settings`; cả hai dùng được khi MCP Server bật, `apply_view_settings` là tool thứ hai (sau `run_command`) đổi được view nhưng không cần Allow control.
 
 ## Impact
 

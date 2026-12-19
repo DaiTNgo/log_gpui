@@ -30,8 +30,8 @@
 ## 5. MCP
 
 - [ ] 5.1 `get_view_settings` (read level): text + JSON for `space` and `parts`
-- [ ] 5.2 `apply_view_settings` (Allow control unless `dry_run`): same parse, limits and plan; one Undo step and toast; Highlights to the Agent Tab's list; never Templates or Saved Scopes
-- [ ] 5.3 Tests for both tools: dry run changes nothing, refused without Allow control, Undo restores
+- [ ] 5.2 `apply_view_settings` (no Allow control): same parse, limits and plan; every part onto the Log Space, Highlights into its own list (not the Agent Tab); one Undo step and toast; `dry_run`; never creates or changes Templates or Saved Scopes (as a user's paste)
+- [ ] 5.3 Tests for both tools: dry run changes nothing, apply works with Allow control off, Highlights land in the Log Space's list, Undo restores
 
 ## 6. Docs
 

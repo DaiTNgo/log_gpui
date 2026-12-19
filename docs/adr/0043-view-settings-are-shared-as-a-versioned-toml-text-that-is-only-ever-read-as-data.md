@@ -18,7 +18,7 @@ People debugging together want to hand each other the way they are looking at a 
 
 **The text is data.** It is parsed into a fixed schema; nothing in it is ever run, opened, sent to a Terminal, Device or plugin. Size limits are checked before anything else. Pasted regexes go through the Rust `regex` engine (linear time, no backtracking, so no catastrophic ReDoS) with the same compile size limit as Search. Control and bidi characters are shown escaped.
 
-**Agents** read with `get_view_settings` and apply with `apply_view_settings` (Allow control, `dry_run` for the preview report), under the same rules; their Highlight Rules go to the Agent Tab, and they never touch Templates or Saved Scopes.
+**Agents** read with `get_view_settings` and apply with `apply_view_settings` straight onto the Log Space, with nothing blocking them (decided by the user, 2026-12-19): no Allow control, and Highlight Rules go into the Log Space's own list — an exception to ADR-0030, which sends MCP highlight tools to the Agent Tab, and to ADR-0025's rule that only `run_command` changes what the user sees. The apply is one Undo step with a toast, `dry_run` returns the preview report, and the schema, limits and "no Templates or Saved Scopes created" rule apply as for a user's paste.
 
 ## Considered Options
 
