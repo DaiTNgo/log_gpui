@@ -155,6 +155,7 @@ fn tool(path: &'static str, tip: String, id: &'static str, enabled: bool, on: bo
     box_btn(size::ROW_H, size::BTN, radius::MD)
         .opacity(if enabled { 1.0 } else { alpha::MUTED })
         .bg(rgb(if on { pal::ACCENT_SOFT.get() } else { pal::DOCK.get() }))
+        .tooltip(crate::start::tip(tip.clone()))
         .label(tip)
         .test_id(id)
         .on_press(move || {
@@ -176,6 +177,7 @@ fn tool_text(path: &'static str, text: &'static str, tip: String, id: &'static s
         .flex_none()
         .opacity(if enabled { 1.0 } else { alpha::MUTED })
         .bg(rgb(pal::DOCK.get()))
+        .tooltip(crate::start::tip(tip.clone()))
         .label(tip)
         .test_id(id)
         .on_press(move || {
@@ -1391,7 +1393,7 @@ fn logcat_row(w: Ws, name: &str, rt: &Rt, more: &ElementRef, app: Signal<String>
     let menu_open = rt.menu.as_deref() == Some(super::LOGCAT_KEY);
     let buffers = devs.get(name).map(|d| adb_tab::buffers_text(&d)).unwrap_or_default();
     let (n1, n2, n3, n4) = (name.to_string(), name.to_string(), name.to_string(), name.to_string());
-    let mut dots = view().w(px(size::BTN_SM)).h(px(size::BTN_XS)).rounded(px(radius::MD)).items_center().justify_center();
+    let mut dots = view().cursor_pointer().w(px(size::BTN_SM)).h(px(size::BTN_SM)).rounded(px(radius::MD)).items_center().justify_center();
     if menu_open {
         dots = dots.element_ref(more);
     }
@@ -1401,9 +1403,10 @@ fn logcat_row(w: Ws, name: &str, rt: &Rt, more: &ElementRef, app: Signal<String>
         .pl(px(sp::LG))
         .pr(px(sp::SM))
         .focusable(false)
-        .bg(rgb(if on { pal::ACCENT_WASH.get() } else { pal::DOCK.get() }))
+        .bg(rgb(if on { pal::ACCENT_ROW.get() } else { pal::DOCK.get() }))
+        .hover_row(on, pal::ACCENT_ROW.get())
         .border_l(px(CURSOR_EDGE))
-        .border_color(rgb(if on { pal::ACCENT_WASH.get() } else { pal::DOCK.get() }))
+        .border_color(rgb(if on { pal::ACCENT_ROW.get() } else { pal::DOCK.get() }))
         .label(format!("logcat · reads {buffers} · click selects it, then Follow reads it live"))
         .test_id("dev-logcat")
         .on_press(move |p: &PressEvent| super::logcat_pressed(w, &n1, p))
@@ -1420,8 +1423,9 @@ fn logcat_row(w: Ws, name: &str, rt: &Rt, more: &ElementRef, app: Signal<String>
                 .child(mono(buffers).flex_shrink(1.0).min_w(px(0.0)).truncate().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())).test_id("dev-logcat-buffers")),
         )
         .child(
-            dots.bg(rgb(if menu_open { pal::ACCENT_SOFT.get() } else { pal::DOCK.get() }))
-                .hover_bg()
+            dots.bg(rgb(if menu_open { pal::ACCENT_SOFT.get() } else if on { pal::ACCENT_ROW.get() } else { pal::DOCK.get() }))
+                .hover_in_hover_bg()
+                .tooltip(crate::start::tip("More for logcat"))
                 .label("More for logcat")
                 .test_id("dev-more-logcat")
                 .on_press(move || {
@@ -1431,7 +1435,7 @@ fn logcat_row(w: Ws, name: &str, rt: &Rt, more: &ElementRef, app: Signal<String>
                         super::logcat_context(w, &n2, None);
                     }
                 })
-                .child(ui("⋯").text_color(rgb(pal::MUTED.get()))),
+                .child(ui("⋯").text_size(px(font::TITLE)).text_color(rgb(pal::MUTED.get()))),
         );
     if menu_open {
         let (na, nb) = (name.to_string(), name.to_string());
@@ -1700,9 +1704,11 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
     let (n1, n2, n3) = (name.to_string(), name.to_string(), name.to_string());
     let (k1, k2) = (key.clone(), key.clone());
     let (f2, f3) = (full.clone(), full.clone());
+    // Taller than before, and a hover stronger than the row's own HOVER, or it vanishes into it.
     let mut dots = view()
+        .cursor_pointer()
         .w(px(size::BTN_SM))
-        .h(px(size::BTN_XS))
+        .h(px(size::BTN_SM))
         .rounded(px(radius::MD))
         .items_center()
         .justify_center();
@@ -1722,9 +1728,10 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
         .pl(px(sp::LG))
         .pr(px(sp::SM))
         .focusable(false)
-        .bg(rgb(if on { pal::ACCENT_WASH.get() } else { pal::DOCK.get() }))
+        .bg(rgb(if on { pal::ACCENT_ROW.get() } else { pal::DOCK.get() }))
+        .hover_row(on, pal::ACCENT_ROW.get())
         .border_l(px(CURSOR_EDGE))
-        .border_color(rgb(if cursor { pal::ACCENT.get() } else if on { pal::ACCENT_WASH.get() } else { pal::DOCK.get() }))
+        .border_color(rgb(if cursor { pal::ACCENT.get() } else if on { pal::ACCENT_ROW.get() } else { pal::DOCK.get() }))
         .opacity(if dimmed { alpha::DIM } else { 1.0 })
         .label(label)
         .test_id(&format!("dev-file-{}", e.name))
@@ -1767,8 +1774,9 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
         .child(ui(modified).w(px(META_COL_W)).flex_none().text_right().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())).tooltip(crate::start::tip(modified_full)))
         .child(
             dots
-                .bg(rgb(if menu_open { pal::ACCENT_SOFT.get() } else { pal::DOCK.get() }))
-                .hover_bg()
+                .bg(rgb(if menu_open { pal::ACCENT_SOFT.get() } else if on { pal::ACCENT_ROW.get() } else { pal::DOCK.get() }))
+                .hover_in_hover_bg()
+                .tooltip(crate::start::tip(format!("More for {}", e.name)))
                 .label(format!("More for {}", e.name))
                 .test_id(&format!("dev-more-{}", e.name))
                 .on_press({
@@ -1781,7 +1789,7 @@ fn file_row(w: Ws, name: &str, rt: &Rt, e: &FileEntry, picks: &[String], glob: b
                         }
                     }
                 })
-                .child(ui("⋯").text_color(rgb(pal::MUTED.get()))),
+                .child(ui("⋯").text_size(px(font::TITLE)).text_color(rgb(pal::MUTED.get()))),
         );
     if menu_open {
         // It floats under the ⋯, over the rows below: nothing moves. Beside
