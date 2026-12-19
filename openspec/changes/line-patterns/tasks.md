@@ -42,7 +42,7 @@
 ## 7. New since
 
 - [ ] 7.1 New since field (Go to Time forms, red when unreadable), New badge, Only new; menu: Since this tab was opened (Live), Since the last Break, Since the current line.
-- [ ] 7.2 Count patterns on the sample logs in `logs/` with the current normalizer and note how many come from words Compare does not blank (input for design Open Question 1).
+- [x] 7.2 Count patterns on the sample logs in `logs/` with the current normalizer and note how many come from words Compare does not blank (input for design Open Question 1). Done: `measurements.md`.
 
 ## 8. Docs
 

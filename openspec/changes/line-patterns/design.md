@@ -128,7 +128,7 @@ One row per pattern, virtualized:
 
 ## Open Questions
 
-1. **Blank more than Compare does?** Quoted strings, the value after `key=`, paths, IPv6, e-mail-like words would make far fewer patterns on real logs, but would also make Compare match more. Proposed: not in this change; measure on the sample logs (task 7.2) and decide with numbers.
+1. **Blank more than Compare does?** Measured in `measurements.md`: Compare's normalizer alone already folds most logs (4 348 lines → 57 patterns, 171 261 → 7 088). `key=` values and URLs/paths are the misses with little over-merging; quoted strings and words with digits over-merge names. Proposed: add `key=` values and URLs/paths to the shared normalizer (Compare too, with its tests), keep quoted strings and words with digits as they are. To be decided by the user.
 2. **LEVEL (or MODULE) in the key?** Proposed: no; the row shows the highest level and the modules in the tooltip. Alternative: key by (LEVEL, message) so an INFO and an ERROR of the same text are two rows that can be hidden apart.
 3. **Default counted lines**: Main View (proposed) or Focus? And should the switch be kept across restarts?
 4. **Show the first value instead of `∅`** in the pattern text? `∅` reads as a template; values read as a real line.
