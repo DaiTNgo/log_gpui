@@ -1,0 +1,53 @@
+package logapp:telemetry@0.1.0;
+
+interface types {
+    /// The lines of one record, next to each other: the first (line number in the file) and how many.
+    record lines { first: u64, count: u32 }
+    type trace-id = tuple<u64, u64>;
+    type span-id  = u64;
+    enum span-kind   { unspecified, internal, server, client, producer, consumer }
+    enum status-code { unset, ok, error }
+    enum span-part   { whole, start, end }
+
+    /// The light part: what the Telemetry Model keeps. `name`, `service` index the batch's `strings`.
+    record light-span {
+        lines: lines, part: span-part,
+        trace-id: trace-id, span-id: span-id, parent: option<span-id>,
+        name: u32, service: u32, kind: span-kind, status: status-code,
+        start-ns: option<u64>, end-ns: option<u64>,
+    }
+    record light-log {
+        lines: lines, time-ns: u64, severity: u8,
+        trace-id: option<trace-id>, span-id: option<span-id>, service: u32,
+    }
+    enum level { error, warning }
+    record diag { field: u32, reason: u32, level: level, line: u64 }
+    record batch-out {
+        spans: list<light-span>, logs: list<light-log>,
+        strings: list<string>, diags: list<diag>,
+        held-from: option<u64>,
+    }
+
+    /// The whole record: only when one is read again.
+    record attr { key: string, value: string }
+    record full-span { light: light-span, attrs: list<attr> }
+    record full-out  { spans: list<full-span>, logs: list<light-log>, strings: list<string>, diags: list<diag> }
+
+    /// Lines `first-line ..` of a file, as bytes on disk; `lens[i]` counts line i with its line ending.
+    record batch { first-line: u64, bytes: list<u8>, lens: list<u32> }
+
+    /// Spike only: the same lines as one string each, to compare with `batch`.
+    record line { line: u64, text: string }
+}
+
+interface reader {
+    use types.{batch, batch-out, full-out, line};
+    resource session {
+        constructor(file-name: string, settings: string);
+        feed: func(batch: batch, last: bool) -> batch-out;
+        feed-lines: func(lines: list<line>, last: bool) -> batch-out;
+    }
+    reread: func(batch: batch, settings: string) -> full-out;
+}
+
+world reader-plugin { export reader; }

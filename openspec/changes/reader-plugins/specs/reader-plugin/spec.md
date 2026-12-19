@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Reader Plugin đọc dòng thành bản ghi
-Reader Plugin SHALL là một WebAssembly component người dùng cài vào app, theo hợp đồng `logapp:telemetry` có version. App SHALL đưa cho plugin các dòng của một file theo lô, mỗi dòng kèm Source File và số dòng của nó. Plugin SHALL trả về Span, Span Start, Span End và Log Record, mỗi bản ghi kèm mọi dòng đã tạo ra nó theo thứ tự; dòng đầu là dòng của bản ghi. Plugin SHALL trả thêm chẩn đoán (field, lý do, mức lỗi hay cảnh báo, dòng) và dòng đầu tiên nó còn giữ chờ dòng sau. Bản ghi từ plugin SHALL đi vào Assembler như bản ghi từ mọi bộ đọc khác.
+Reader Plugin SHALL là một WebAssembly component người dùng cài vào app, theo hợp đồng `logapp:telemetry` có version. App SHALL đưa cho plugin các dòng liền nhau của một file theo lô, dưới dạng một khối byte nguyên như trên đĩa kèm độ dài từng dòng và số dòng của dòng đầu. Khi đọc cả file, plugin SHALL trả về phần nhẹ của Span, Span Start, Span End và Log Record (id, tên, service, kind, status, thời gian, severity), mỗi bản ghi kèm khoảng dòng liền nhau đã tạo ra nó (dòng đầu và số dòng); dòng đầu là dòng của bản ghi. Attributes, events, resource và body SHALL NOT có trong lượt đọc cả file. Plugin SHALL trả thêm chẩn đoán (field, lý do, mức lỗi hay cảnh báo, dòng) và dòng đầu tiên nó còn giữ chờ dòng sau. Bản ghi có khoảng dòng nằm ngoài lô SHALL bị bỏ và ghi vào chẩn đoán. Bản ghi từ plugin SHALL đi vào Assembler như bản ghi từ mọi bộ đọc khác.
 
 #### Scenario: Một dòng một span
 - **WHEN** Log Format của `app.log` chọn plugin `json-trace` và dòng 12 là một span đủ field
@@ -37,11 +37,22 @@ Plugin SHALL giữ trạng thái giữa các lô của cùng một file suốt �
 - **THEN** span đó không có, và chẩn đoán có "chunk: file ended before last chunk" ở dòng của Chunk 1/3
 
 ### Requirement: Đọc lại khi chọn span
-Khi người dùng chọn một span, app SHALL đọc lại mọi dòng của span đó và đưa cho plugin đọc lại để lấy attributes, events và resource. Cùng các dòng SHALL cho cùng bản ghi. Khi đọc lại không ra span có cùng trace id và span id, chi tiết span SHALL nói điều đó thay vì hiện dữ liệu sai.
+Khi người dùng chọn một span hay một Log Record, app SHALL đọc lại khoảng dòng của bản ghi đó (với span có Span Start và Span End: cả hai khoảng) và đưa cho plugin đọc lại; lần đọc lại SHALL trả bản ghi đầy đủ, gồm attributes, events, resource và body. Cùng các dòng SHALL cho cùng bản ghi. Khi đọc lại không ra bản ghi có cùng trace id và span id, chi tiết span SHALL nói điều đó thay vì hiện dữ liệu sai.
 
 #### Scenario: Chi tiết span từ Chunk
 - **WHEN** người dùng chọn span ghép từ ba Chunk ở dòng 40–42
 - **THEN** chi tiết span hiện attributes đọc từ text đã nối của cả ba Chunk
+
+#### Scenario: Lượt đọc cả file không mang attributes
+- **WHEN** Log Space có 1 triệu span được đọc xong và người dùng chưa chọn span nào
+- **THEN** chưa có attribute nào của span nào được đọc ra khỏi plugin
+
+### Requirement: Khoảng dòng ngoài lô
+App SHALL kiểm khoảng dòng của mọi bản ghi plugin trả về. Bản ghi có khoảng dòng không nằm trong lô vừa đưa (hoặc trong các dòng plugin đã báo là còn giữ) SHALL bị bỏ và chẩn đoán SHALL ghi "plugin: lines out of batch" kèm dòng đầu của lô.
+
+#### Scenario: Plugin trả dòng sai
+- **WHEN** lô gồm dòng 4 096–8 191 và plugin trả một span có khoảng dòng bắt đầu ở dòng 9 000
+- **THEN** span đó không có trong Telemetry Model và chẩn đoán có "plugin: lines out of batch"
 
 ### Requirement: Chọn plugin qua Log Format
 Một Log Format SHALL có thể chỉ định một bộ đọc telemetry: OTLP JSON Lines dựng sẵn, hoặc một Reader Plugin cùng settings của nó. File SHALL đọc telemetry bằng bộ đọc của Log Format mà nó đọc với. Plugin SHALL NOT tự chọn file: manifest SHALL NOT có glob hay mẫu dòng đầu. Manifest SHALL có thể gợi ý Log Format nên dùng plugin, và app SHALL đề nghị gắn plugin vào các Log Format đó lúc cài. Log Format chỉ định plugin chưa cài SHALL không có telemetry, và nhóm OpenTelemetry SHALL nói plugin nào thiếu.
