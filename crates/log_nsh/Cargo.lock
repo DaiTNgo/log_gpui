@@ -2997,6 +2997,7 @@ dependencies = [
 name = "log_nsh"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "async-channel",
  "axum",
  "chrono",

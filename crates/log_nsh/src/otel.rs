@@ -7,8 +7,18 @@
 //! - [`Model::start`] builds the model the first time it is asked for, on a
 //!   thread of its own: each Source File is read through its Line Index a
 //!   batch at a time, with no Row Cache, by the file's Telemetry Mapping or
-//!   the OTLP reader, and the records go into one `Assembler` per Log Space.
-//!   The Main View is never waited on.
+//!   the OTLP reader; each batch's light records (a `ReadOut`) go over a
+//!   channel to the model's Assembler thread (change `reader-plugins`, group
+//!   6). The Main View is never waited on.
+//! - The Assembler thread pushes the batches into one `Assembler` per Log
+//!   Space, makes again only the summaries of the traces a batch changed,
+//!   and publishes a [`Snapshot`] (the trace list sorted and filtered as the
+//!   tab asks, the chosen trace's tree, the diagnostics, the lines of the
+//!   records) through an `ArcSwap`, at most every [`PUBLISH_EVERY`] and only
+//!   when something changed. The tab reads [`Model::snapshot`]: no lock, no
+//!   walk over the spans, no sort on the UI thread. Sort, filter and the
+//!   chosen trace are requests to that thread ([`Model::set_view`],
+//!   [`Model::choose`]).
 //! - [`Model::follow`] takes a later build of the same Live Log Space: only
 //!   the lines it gained are read, through the same path.
 //! - [`Model::full_span`] reads a chosen span whole (attributes, events,
@@ -25,14 +35,17 @@ use crate::space::Space;
 use log_core::log_format::LogFormat;
 use log_core::model::LogEntry;
 use log_core::space_view::ParsedFile;
-use log_core::telemetry::assemble::SpanCore;
+use arc_swap::ArcSwap;
+use log_core::telemetry::assemble::{SpanCore, SrcLookup, Summaries};
 use log_core::telemetry::diag::{DiagGroup, Level};
-use log_core::telemetry::mapping::{ColumnsSpec, LineInput, MapOut, TelemetrySpec, map_line};
-use log_core::telemetry::{Assembler, LogRec, Record, SpanId, SpanKey, SpanRec, Src, StatusCode, TraceId, TraceSummary, TraceTree, attr, otlp};
+use log_core::telemetry::mapping::{ColumnsSpec, LineInput, TelemetrySpec, map_line};
+use log_core::telemetry::{Assembler, FullOut, LogRec, ReadOut, ReadOutBuilder, Record, SpanId, SpanKey, SpanRec, Src, StatusCode, TraceId, TraceSummary, TraceTree, attr, otlp};
 use std::cell::RefCell;
+use std::cmp::Ordering as CmpOrdering;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 /// Lines looked at for a file's first non-blank line.
 const FIRST_LINES: usize = 64;
@@ -44,6 +57,12 @@ const OTLP_BATCH: usize = 1024;
 const CONT_MAX: usize = 1024;
 /// Continuation Lines read again at a time with a chosen line.
 const CONT_STEP: usize = 32;
+/// The Assembler thread publishes a new snapshot at most this often while batches come.
+pub const PUBLISH_EVERY: Duration = Duration::from_millis(100);
+/// Batches waiting for the Assembler thread before the reader waits for it.
+const QUEUE: usize = 16;
+/// Messages taken at a time before the Assembler thread looks whether to publish.
+const DRAIN_MAX: usize = 64;
 
 /// How a file's lines become records.
 #[derive(Clone)]
@@ -154,7 +173,7 @@ fn columns_of(e: &LogEntry) -> Vec<(&str, &str)> {
 }
 
 /// Maps a Parent Line and its Continuation Lines into `out`.
-fn map_group(spec: &ColumnsSpec, name: &str, src: Src, parent: &LogEntry, cont: &[&str], out: &mut MapOut) {
+fn map_group(spec: &ColumnsSpec, name: &str, src: Src, parent: &LogEntry, cont: &[&str], out: &mut FullOut) {
     let cols = columns_of(parent);
     let input = LineInput { columns: &cols, continuation: cont, source_file: name, src };
     let m = map_line(spec, &input);
@@ -204,14 +223,20 @@ struct FullCache {
 }
 
 struct Shared {
-    asm: Mutex<Assembler>,
     files: Mutex<Vec<FileRead>>,
     read: AtomicU64,
     total: AtomicU64,
-    /// Builds sent and not yet read.
+    /// Builds sent and not yet read and published.
     pending: AtomicUsize,
+    /// The version of the snapshot last published.
     version: AtomicU64,
     stop: AtomicBool,
+    /// What the Assembler thread last published.
+    snap: ArcSwap<Snapshot>,
+    /// The tab's latest asks (list view, chosen trace) and their number: the
+    /// Assembler thread reads them each time it wakes, so an ask is never
+    /// lost when its channel is full.
+    wanted: Mutex<(ListView, Option<TraceId>, u64)>,
     /// The Log Space is Live: its last Parent Line (and the Continuation
     /// Lines after it) wait for the next line, which may still add to it.
     live: bool,
@@ -225,6 +250,8 @@ pub struct Model {
     lineage: u64,
     shared: Arc<Shared>,
     tx: mpsc::Sender<Arc<Space>>,
+    /// Wakes the Assembler thread for an ask of the tab.
+    asm_tx: mpsc::SyncSender<ToAsm>,
     /// Rows of the last build given.
     seen_len: AtomicUsize,
 }
@@ -241,27 +268,37 @@ impl Model {
     /// through [`Model::follow`].
     pub fn start(space: Arc<Space>, live: bool) -> Arc<Model> {
         let shared = Arc::new(Shared {
-            asm: Mutex::new(Assembler::new()),
             files: Mutex::new(Vec::new()),
             read: AtomicU64::new(0),
             total: AtomicU64::new(0),
             pending: AtomicUsize::new(1),
             version: AtomicU64::new(0),
             stop: AtomicBool::new(false),
+            snap: ArcSwap::from_pointee(Snapshot::default()),
+            wanted: Mutex::new((ListView::default(), None, 0)),
             live,
             full: Mutex::new(FullCache::default()),
         });
         let (tx, rx) = mpsc::channel::<Arc<Space>>();
+        let (asm_tx, asm_rx) = mpsc::sync_channel::<ToAsm>(QUEUE);
         let lineage = space.lineage();
         let seen_len = AtomicUsize::new(space.len());
         let _ = tx.send(space);
+        let assembler = shared.clone();
+        let spawned = std::thread::Builder::new().name("otel-assembler".into()).spawn(move || assemble(&assembler, asm_rx));
+        if let Err(e) = spawned {
+            log::warn!("telemetry model: no thread to assemble it on: {e}");
+            shared.pending.store(0, Ordering::Relaxed);
+            return Arc::new(Model { lineage, shared, tx, asm_tx, seen_len });
+        }
         let worker = shared.clone();
-        let spawned = std::thread::Builder::new().name("otel-model".into()).spawn(move || run(&worker, rx));
+        let to_asm = asm_tx.clone();
+        let spawned = std::thread::Builder::new().name("otel-model".into()).spawn(move || run(&worker, rx, &to_asm));
         if let Err(e) = spawned {
             log::warn!("telemetry model: no thread to build it on: {e}");
             shared.pending.store(0, Ordering::Relaxed);
         }
-        Arc::new(Model { lineage, shared, tx, seen_len })
+        Arc::new(Model { lineage, shared, tx, asm_tx, seen_len })
     }
 
     /// Takes a later build of the same Live Log Space (task 5.3): the lines
@@ -293,45 +330,89 @@ impl Model {
         Progress { phase, lines_read: sh.read.load(Ordering::Relaxed), lines_total: sh.total.load(Ordering::Relaxed) }
     }
 
-    /// Moves each time records were added or a build ended: what was read
-    /// from the model before may have changed.
+    /// Moves each time a snapshot is published: what was read from the
+    /// model before may have changed.
     pub fn version(&self) -> u64 {
         self.shared.version.load(Ordering::Relaxed)
     }
 
-    /// Every trace with at least one span, in no set order (the tab sorts).
-    pub fn summaries(&self) -> Vec<TraceSummary> {
-        self.shared.asm.lock().unwrap().summaries()
+    /// What the Assembler thread last published. No lock: cheap enough to
+    /// take on every poll of the tab.
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        self.shared.snap.load_full()
     }
 
-    /// The trace laid out as a tree, kept until it changes.
-    pub fn trace(&self, id: TraceId) -> Option<Arc<TraceTree>> {
-        self.shared.asm.lock().unwrap().trace(id)
+    /// Asks for the trace list sorted and filtered so (task 6.3): a later
+    /// snapshot has it.
+    pub fn set_view(&self, view: ListView) {
+        self.ask(|w| {
+            if w.0 == view {
+                return false;
+            }
+            w.0 = view;
+            true
+        });
+    }
+
+    /// Asks for the tree of trace `id` (none: no trace chosen) (task 6.3): a
+    /// later snapshot has it, and keeps it up to date as the trace grows.
+    pub fn choose(&self, id: Option<TraceId>) {
+        self.ask(|w| {
+            if w.1 == id {
+                return false;
+            }
+            w.1 = id;
+            true
+        });
+    }
+
+    fn ask(&self, change: impl FnOnce(&mut (ListView, Option<TraceId>, u64)) -> bool) {
+        {
+            let mut w = self.shared.wanted.lock().unwrap();
+            if !change(&mut w) {
+                return;
+            }
+            w.2 += 1;
+        }
+        // Full: the thread is busy and reads the ask when it next wakes.
+        let _ = self.asm_tx.try_send(ToAsm::Wake);
+    }
+
+    /// Every trace with at least one span, in the order of trace numbers
+    /// (the order they were first seen), as last published.
+    pub fn summaries(&self) -> Vec<TraceSummary> {
+        self.snapshot().all().cloned().collect()
+    }
+
+    /// The tree of trace `id` as last published: only for the trace chosen
+    /// with [`Model::choose`].
+    pub fn tree(&self, id: TraceId) -> Option<Arc<TraceTree>> {
+        self.snapshot().tree_of(id)
     }
 
     /// The trace (and span) a line was read into: for going from the Main View to the tab.
     pub fn lookup(&self, src: Src) -> Option<SpanKey> {
-        self.shared.asm.lock().unwrap().lookup(src)
+        self.snapshot().lookup(src)
     }
 
     pub fn span_count(&self) -> usize {
-        self.shared.asm.lock().unwrap().span_count()
+        self.snapshot().span_count
     }
 
     /// What went wrong reading, grouped, most frequent first.
     pub fn diagnostics(&self) -> Vec<DiagGroup> {
-        self.shared.asm.lock().unwrap().diagnostics()
+        self.snapshot().diagnostics.to_vec()
     }
 
     pub fn diagnostic_count(&self, level: Level) -> u64 {
-        self.shared.asm.lock().unwrap().diagnostic_count(level)
+        self.snapshot().diagnostic_count(level)
     }
 
     /// The records of line `src` and its Continuation Lines, read again now
     /// the way the Inspector reads a line (through the Row Cache) and mapped
     /// with everything they carry. Empty when the file has no telemetry or
     /// no such line. Blocking, but one line (plus its Continuation Lines).
-    pub fn records_at(&self, src: Src) -> MapOut {
+    pub fn records_at(&self, src: Src) -> FullOut {
         let got = {
             let files = self.shared.files.lock().unwrap();
             files.get(src.file as usize).and_then(|f| match (&f.way, &f.parsed) {
@@ -339,7 +420,7 @@ impl Model {
                 _ => None,
             })
         };
-        let Some((way, parsed, name)) = got else { return MapOut::default() };
+        let Some((way, parsed, name)) = got else { return FullOut::default() };
         read_line(&way, &parsed, &name, src)
     }
 
@@ -427,9 +508,9 @@ fn joined(mut start: SpanRec, end: SpanRec) -> SpanRec {
 
 /// Line `at` of `parsed` and its Continuation Lines, read through the Row
 /// Cache (as the Inspector reads them), mapped.
-fn read_line(way: &Way, parsed: &ParsedFile, name: &str, at: Src) -> MapOut {
+fn read_line(way: &Way, parsed: &ParsedFile, name: &str, at: Src) -> FullOut {
     let line = at.line as usize;
-    let Some(first) = parsed.entries_in(line..line + 1).into_iter().next().flatten() else { return MapOut::default() };
+    let Some(first) = parsed.entries_in(line..line + 1).into_iter().next().flatten() else { return FullOut::default() };
     match way {
         Way::Otlp => otlp::read(&first.raw_line, at),
         Way::Columns(spec) => {
@@ -449,16 +530,17 @@ fn read_line(way: &Way, parsed: &ParsedFile, name: &str, at: Src) -> MapOut {
                 next += CONT_STEP;
             }
             let texts: Vec<&str> = cont.iter().map(|e| e.raw_line.as_str()).collect();
-            let mut out = MapOut::default();
+            let mut out = FullOut::default();
             map_group(spec, name, at, &first, &texts, &mut out);
             out
         }
     }
 }
 
-/// The model's thread: each build sent is read in turn; builds sent while
-/// one is read are taken together (the latest has every line of the others).
-fn run(sh: &Shared, rx: mpsc::Receiver<Arc<Space>>) {
+/// The model's reading thread: each build sent is read in turn; builds sent
+/// while one is read are taken together (the latest has every line of the
+/// others). Its batches go to the Assembler thread over `to_asm`.
+fn run(sh: &Shared, rx: mpsc::Receiver<Arc<Space>>, to_asm: &mpsc::SyncSender<ToAsm>) {
     while let Ok(mut space) = rx.recv() {
         let mut taken = 1;
         while let Ok(newer) = rx.try_recv() {
@@ -469,27 +551,24 @@ fn run(sh: &Shared, rx: mpsc::Receiver<Arc<Space>>) {
             return;
         }
         let t = std::time::Instant::now();
-        read_space(sh, &space);
+        read_space(sh, &space, to_asm);
         if sh.pending.load(Ordering::Relaxed) == taken {
             log::info!("telemetry model of {}: {} lines read in {:.2?}", space.name, sh.read.load(Ordering::Relaxed), t.elapsed());
         }
-        sh.pending.fetch_sub(taken, Ordering::Relaxed);
-        sh.version.fetch_add(1, Ordering::Relaxed);
+        // The Assembler thread publishes what it has, then counts the builds done.
+        if to_asm.send(ToAsm::BuildDone(taken)).is_err() {
+            sh.pending.fetch_sub(taken, Ordering::Relaxed);
+        }
     }
 }
 
-/// Hands records over to the Assembler.
-fn deliver(sh: &Shared, out: MapOut) {
-    if out.records.is_empty() && out.hits.is_empty() {
+/// Hands a batch of file `file` over to the Assembler thread (waiting while
+/// it has [`QUEUE`] batches to take already).
+fn deliver(to_asm: &mpsc::SyncSender<ToAsm>, file: usize, out: ReadOut) {
+    if out.is_empty() {
         return;
     }
-    let mut asm = sh.asm.lock().unwrap();
-    asm.note(out.hits);
-    for r in out.records {
-        asm.push(r);
-    }
-    drop(asm);
-    sh.version.fetch_add(1, Ordering::Relaxed);
+    let _ = to_asm.send(ToAsm::Batch { file: file as u32, out });
 }
 
 /// Notes that file `i` is read up to line `done`.
@@ -504,7 +583,7 @@ fn advance(sh: &Shared, i: usize, done: usize) {
 }
 
 /// Reads the lines of `space`'s files the model does not have yet.
-fn read_space(sh: &Shared, space: &Space) {
+fn read_space(sh: &Shared, space: &Space, to_asm: &mpsc::SyncSender<ToAsm>) {
     let n = space.files.len();
     // How each file is read: decided once (a Live file with no line yet: when it has one).
     let undecided: Vec<usize> = {
@@ -542,15 +621,15 @@ fn read_space(sh: &Shared, space: &Space) {
             return;
         }
         match way {
-            Way::Otlp => read_otlp(sh, i, &parsed, done),
-            Way::Columns(spec) => read_columns(sh, i, &spec, &name, &parsed, done),
+            Way::Otlp => read_otlp(sh, to_asm, i, &parsed, done),
+            Way::Columns(spec) => read_columns(sh, to_asm, i, &spec, &name, &parsed, done),
         }
     }
 }
 
 /// Reads OTLP lines `from..` of file `i`. In a Live Log Space the last line
 /// waits for the next: it may still be being written.
-fn read_otlp(sh: &Shared, i: usize, parsed: &ParsedFile, from: usize) {
+fn read_otlp(sh: &Shared, to_asm: &mpsc::SyncSender<ToAsm>, i: usize, parsed: &ParsedFile, from: usize) {
     let to = if sh.live { parsed.len().saturating_sub(1) } else { parsed.len() };
     let mut at = from;
     while at < to {
@@ -558,18 +637,13 @@ fn read_otlp(sh: &Shared, i: usize, parsed: &ParsedFile, from: usize) {
             return;
         }
         let end = (at + OTLP_BATCH).min(to);
-        let mut out = MapOut::default();
+        let mut out = ReadOutBuilder::new();
         let mut next = at;
         parsed.raw_lines(at..end, &mut |n, text, _| {
             next = n + 1;
-            if text.trim().is_empty() {
-                return;
-            }
-            let m = otlp::read(text, src(i, n));
-            out.records.extend(m.records);
-            out.hits.extend(m.hits);
+            otlp::read_into(&mut out, n as u64, text);
         });
-        deliver(sh, out);
+        deliver(to_asm, i, out.finish());
         if next == at {
             // The file no longer has these lines (it shrank).
             return;
@@ -580,10 +654,10 @@ fn read_otlp(sh: &Shared, i: usize, parsed: &ParsedFile, from: usize) {
 }
 
 /// Reads lines `from..` of file `i` by its Log Format's columns and maps
-/// them, a Parent Line with its Continuation Lines. A Parent Line whose
-/// Continuation Lines run past a batch waits for the next batch; in a Live
-/// Log Space the last one waits for the next build.
-fn read_columns(sh: &Shared, i: usize, spec: &ColumnsSpec, name: &str, parsed: &ParsedFile, from: usize) {
+/// them, a Parent Line with its Continuation Lines (one record of all those
+/// lines). A Parent Line whose Continuation Lines run past a batch waits for
+/// the next batch; in a Live Log Space the last one waits for the next build.
+fn read_columns(sh: &Shared, to_asm: &mpsc::SyncSender<ToAsm>, i: usize, spec: &ColumnsSpec, name: &str, parsed: &ParsedFile, from: usize) {
     let to = parsed.len();
     let mut at = from;
     // The Parent Line not mapped yet and the Continuation Lines after it.
@@ -599,7 +673,7 @@ fn read_columns(sh: &Shared, i: usize, spec: &ColumnsSpec, name: &str, parsed: &
             return;
         }
         let got = entries.len();
-        let mut out = MapOut::default();
+        let mut out = ReadOutBuilder::new();
         for (k, e) in entries.into_iter().enumerate() {
             if e.is_continuation() && !group.is_empty() {
                 group.push(e);
@@ -609,24 +683,292 @@ fn read_columns(sh: &Shared, i: usize, spec: &ColumnsSpec, name: &str, parsed: &
             group_at = at + k;
             group.push(e);
         }
-        deliver(sh, out);
+        out.set_held_from(Some(group_at as u64));
+        deliver(to_asm, i, out.finish());
         at += got;
         advance(sh, i, group_at);
     }
     if !sh.live && !group.is_empty() {
-        let mut out = MapOut::default();
+        let mut out = ReadOutBuilder::new();
         flush(spec, name, i, group_at, &mut group, &mut out);
-        deliver(sh, out);
+        deliver(to_asm, i, out.finish());
         advance(sh, i, at);
     }
 }
 
-/// Maps the group (a Parent Line and its Continuation Lines) at line `line`, and empties it.
-fn flush(spec: &ColumnsSpec, name: &str, file: usize, line: usize, group: &mut Vec<LogEntry>, out: &mut MapOut) {
+/// Maps the group (a Parent Line and its Continuation Lines) at line
+/// `line` into a batch, as one record of all its lines, and empties it.
+fn flush(spec: &ColumnsSpec, name: &str, file: usize, line: usize, group: &mut Vec<LogEntry>, out: &mut ReadOutBuilder) {
     let Some((parent, rest)) = group.split_first() else { return };
     let cont: Vec<&str> = rest.iter().map(|e| e.raw_line.as_str()).collect();
-    map_group(spec, name, src(file, line), parent, &cont, out);
+    let mut full = FullOut::default();
+    map_group(spec, name, src(file, line), parent, &cont, &mut full);
+    out.push_full(&full, group.len() as u32);
     group.clear();
+}
+
+// ----- the Assembler thread and its snapshot ----------------------------------------
+
+/// What the trace list is ordered by: a press on a column's title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortBy {
+    /// Oldest first, as the Main View reads.
+    #[default]
+    Start,
+    /// Slowest first.
+    Duration,
+    /// Most error spans first.
+    Errors,
+}
+
+/// The filter box of the trace list and its "errors only" switch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListFilter {
+    pub text: String,
+    pub errors_only: bool,
+}
+
+impl ListFilter {
+    pub fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && !self.errors_only
+    }
+
+    /// A trace is kept when its trace id starts with the text, or its root
+    /// span's name or service holds it (case ignored); and, with "errors
+    /// only", when it has an error span.
+    pub fn keeps(&self, t: &TraceSummary) -> bool {
+        if self.errors_only && t.error_count == 0 {
+            return false;
+        }
+        let q = self.text.trim().to_lowercase();
+        if q.is_empty() {
+            return true;
+        }
+        t.trace_id.to_string().starts_with(&q) || t.root_name.to_lowercase().contains(&q) || t.root_service.to_lowercase().contains(&q)
+    }
+}
+
+/// How two traces of the list come: ties keep the older first.
+pub fn trace_cmp(a: &TraceSummary, b: &TraceSummary, sort: SortBy) -> CmpOrdering {
+    match sort {
+        SortBy::Start => (a.start_ns, a.trace_id.0).cmp(&(b.start_ns, b.trace_id.0)),
+        SortBy::Duration => b.duration_ns().cmp(&a.duration_ns()).then(a.start_ns.cmp(&b.start_ns)),
+        SortBy::Errors => b.error_count.cmp(&a.error_count).then(a.start_ns.cmp(&b.start_ns)),
+    }
+}
+
+/// How the tab asks for its trace list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListView {
+    pub sort: SortBy,
+    pub filter: ListFilter,
+}
+
+/// The numbers of the traces `view` shows, in its order.
+pub fn trace_order(table: &Summaries, view: &ListView) -> Vec<u32> {
+    let q = ListFilter { text: view.filter.text.trim().to_lowercase(), errors_only: view.filter.errors_only };
+    let mut order: Vec<u32> = table.iter().enumerate().filter(|(_, t)| matches!(t, Some(t) if q.keeps(t))).map(|(i, _)| i as u32).collect();
+    let at = |i: &u32| table.get(*i as usize).and_then(Option::as_ref).expect("a kept trace has a summary");
+    order.sort_by(|a, b| trace_cmp(at(a), at(b), view.sort));
+    order
+}
+
+/// The Telemetry Model as the Assembler thread last published it (task 6.2):
+/// everything the Traces tab draws, read without a lock. The summaries and
+/// the lines of the records are shared with the Assembler by chunks, so a
+/// snapshot costs little more than its sorted list.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    /// Moves at each publish.
+    pub version: u64,
+    /// The sort and filter the list is made with (the tab may have asked for another since).
+    pub view: ListView,
+    summaries: Summaries,
+    /// The numbers of the traces the list shows, in order.
+    order: Arc<[u32]>,
+    /// Traces with at least one span.
+    pub trace_count: usize,
+    /// The trace chosen, and its tree.
+    pub chosen: Option<TraceId>,
+    pub tree: Option<Arc<TraceTree>>,
+    pub diagnostics: Arc<[DiagGroup]>,
+    pub span_count: usize,
+    by_src: SrcLookup,
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        Snapshot {
+            version: 0,
+            view: ListView::default(),
+            summaries: Summaries::default(),
+            order: Arc::from(Vec::new()),
+            trace_count: 0,
+            chosen: None,
+            tree: None,
+            diagnostics: Arc::from(Vec::new()),
+            span_count: 0,
+            by_src: SrcLookup::default(),
+        }
+    }
+}
+
+impl Snapshot {
+    /// How many traces the list shows.
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    /// The `i`th trace of the list.
+    pub fn get(&self, i: usize) -> Option<&TraceSummary> {
+        self.summaries.get(*self.order.get(i)? as usize)?.as_ref()
+    }
+
+    /// The traces of the list, in order.
+    pub fn visible(&self) -> impl Iterator<Item = &TraceSummary> {
+        self.order.iter().filter_map(|&i| self.summaries.get(i as usize)?.as_ref())
+    }
+
+    /// Every trace with a span, filtered or not, by trace number.
+    pub fn all(&self) -> impl Iterator<Item = &TraceSummary> {
+        self.summaries.iter().flatten()
+    }
+
+    /// The tree of trace `id`, when it is the one chosen.
+    pub fn tree_of(&self, id: TraceId) -> Option<Arc<TraceTree>> {
+        (self.chosen == Some(id)).then(|| self.tree.clone()).flatten()
+    }
+
+    /// The trace (and span) the record holding line `src` was read into.
+    pub fn lookup(&self, src: Src) -> Option<SpanKey> {
+        self.by_src.lookup(src)
+    }
+
+    pub fn diagnostic_count(&self, level: Level) -> u64 {
+        self.diagnostics.iter().filter(|g| g.level == level).map(|g| g.count).sum()
+    }
+}
+
+/// What the Assembler thread is sent.
+enum ToAsm {
+    /// A batch of a file's light records.
+    Batch { file: u32, out: ReadOut },
+    /// The tab asked for something (`Shared::wanted`).
+    Wake,
+    /// This many builds were read through: publish what changed, then count them done.
+    BuildDone(usize),
+}
+
+/// The Assembler thread (task 6.1): takes the batches, publishes snapshots.
+/// Ends when the model and its reading thread are gone.
+fn assemble(sh: &Shared, rx: mpsc::Receiver<ToAsm>) {
+    let mut st = AsmState { asm: Assembler::new(), view: ListView::default(), chosen: None, asked: 0, order: Arc::from(Vec::new()), version: 0 };
+    // Records came since the last publish.
+    let mut changed = false;
+    let mut last = Instant::now().checked_sub(PUBLISH_EVERY).unwrap_or_else(Instant::now);
+    loop {
+        let first = if changed {
+            match rx.recv_timeout(PUBLISH_EVERY.saturating_sub(last.elapsed())) {
+                Ok(m) => Some(m),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match rx.recv() {
+                Ok(m) => Some(m),
+                Err(_) => return,
+            }
+        };
+        if sh.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut done = 0;
+        let mut msgs: Vec<ToAsm> = first.into_iter().collect();
+        while msgs.len() < DRAIN_MAX {
+            match rx.try_recv() {
+                Ok(m) => msgs.push(m),
+                Err(_) => break,
+            }
+        }
+        for m in msgs {
+            match m {
+                ToAsm::Batch { file, out } => {
+                    st.asm.push_batch(file, out);
+                    changed = true;
+                }
+                ToAsm::Wake => {}
+                ToAsm::BuildDone(n) => done += n,
+            }
+        }
+        // An ask is published at once; batches at most every PUBLISH_EVERY.
+        let asked = st.take_asks(sh);
+        if asked || (changed && (done > 0 || last.elapsed() >= PUBLISH_EVERY)) {
+            st.publish(sh, asked);
+            changed = false;
+            last = Instant::now();
+        }
+        if done > 0 {
+            sh.pending.fetch_sub(done, Ordering::Relaxed);
+        }
+    }
+}
+
+/// What the Assembler thread keeps between two publishes.
+struct AsmState {
+    asm: Assembler,
+    view: ListView,
+    chosen: Option<TraceId>,
+    /// The number of the last ask taken.
+    asked: u64,
+    /// The list as last published.
+    order: Arc<[u32]>,
+    version: u64,
+}
+
+impl AsmState {
+    /// Takes the tab's asks; true when the view or the chosen trace changed.
+    fn take_asks(&mut self, sh: &Shared) -> bool {
+        let w = sh.wanted.lock().unwrap();
+        if w.2 == self.asked {
+            return false;
+        }
+        self.asked = w.2;
+        let changed = self.view != w.0 || self.chosen != w.1;
+        self.view = w.0.clone();
+        self.chosen = w.1;
+        changed
+    }
+
+    /// Publishes a snapshot: the summaries of the traces changed made again,
+    /// the list sorted again when they or the view changed, the chosen
+    /// trace's tree (made again only when it changed).
+    fn publish(&mut self, sh: &Shared, view_changed: bool) {
+        let refreshed = self.asm.refresh();
+        let summaries = self.asm.summary_table();
+        if refreshed || view_changed {
+            self.order = Arc::from(trace_order(&summaries, &self.view));
+        }
+        let tree = self.chosen.and_then(|id| self.asm.trace(id));
+        self.version += 1;
+        let snap = Snapshot {
+            version: self.version,
+            view: self.view.clone(),
+            trace_count: summaries.iter().flatten().count(),
+            summaries,
+            order: self.order.clone(),
+            chosen: self.chosen,
+            tree,
+            diagnostics: Arc::from(self.asm.diagnostics()),
+            span_count: self.asm.span_count(),
+            by_src: self.asm.src_lookup(),
+        };
+        sh.snap.store(Arc::new(snap));
+        sh.version.store(self.version, Ordering::Relaxed);
+    }
 }
 
 /// The line of the Main View (its row) a record was read from.

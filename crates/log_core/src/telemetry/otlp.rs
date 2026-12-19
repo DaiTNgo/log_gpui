@@ -4,7 +4,6 @@
 
 use super::convert::*;
 use super::diag::DiagHit;
-use super::mapping::MapOut;
 use super::model::*;
 use serde_json::{Map, Value};
 
@@ -16,9 +15,30 @@ pub fn is_otlp_first_line(line: &str) -> bool {
     ["\"resourceSpans\"", "\"resourceLogs\"", "\"resourceMetrics\""].iter().any(|k| rest.starts_with(k))
 }
 
-/// The spans and log records of one OTLP line, with everything they carry.
-pub fn read(line: &str, src: Src) -> MapOut {
-    let mut out = MapOut::default();
+/// The light records of OTLP lines, the shape every reader gives the
+/// Assembler: `lines` gives each line's number in its file and its text;
+/// blank lines are passed over.
+pub fn read_lines<'a>(lines: impl IntoIterator<Item = (u64, &'a str)>) -> ReadOut {
+    let mut b = ReadOutBuilder::new();
+    for (n, text) in lines {
+        read_into(&mut b, n, text);
+    }
+    b.finish()
+}
+
+/// Adds the light records of OTLP line `line` (its text `text`) to a batch.
+pub fn read_into(b: &mut ReadOutBuilder, line: u64, text: &str) {
+    if text.trim().is_empty() {
+        return;
+    }
+    // A line is one record of one line, whatever spans it holds.
+    b.push_full(&read(text, Src { file: 0, line }), 1);
+}
+
+/// The spans and log records of one OTLP line, with everything they carry:
+/// the full records, for a line read again.
+pub fn read(line: &str, src: Src) -> FullOut {
+    let mut out = FullOut::default();
     let v: Value = match serde_json::from_str(line.trim()) {
         Ok(v) => v,
         Err(_) => {

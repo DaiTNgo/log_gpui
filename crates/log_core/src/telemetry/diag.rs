@@ -34,6 +34,27 @@ impl DiagHit {
     }
 }
 
+/// How many field names a reader may bring in before the rest are "other field".
+const FIELD_NAMES_MAX: usize = 256;
+
+/// A field name a reader gave (a Reader Plugin's text), as diagnostics keep
+/// field names: kept once for the life of the app, so past
+/// [`FIELD_NAMES_MAX`] distinct names the rest are "other field".
+pub fn field_label(name: &str) -> &'static str {
+    use std::sync::Mutex;
+    static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = names.iter().find(|n| **n == name) {
+        return n;
+    }
+    if names.len() >= FIELD_NAMES_MAX {
+        return "other field";
+    }
+    let n: &'static str = Box::leak(name.to_string().into_boxed_str());
+    names.push(n);
+    n
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagGroup {
     pub field: &'static str,
@@ -58,16 +79,24 @@ pub struct Diagnostics {
 
 impl Diagnostics {
     pub fn add(&mut self, hit: DiagHit) {
+        self.add_count(hit, 1);
+    }
+
+    /// Counts `hit` `n` times.
+    pub fn add_count(&mut self, hit: DiagHit, n: u64) {
+        if n == 0 {
+            return;
+        }
         let key = (hit.field, hit.reason.clone(), hit.level);
         match self.index.get(&key) {
             Some(&i) => {
                 let g = &mut self.groups[i];
-                g.count += 1;
+                g.count += n;
                 g.first = g.first.min(hit.src);
             }
             None => {
                 self.index.insert(key, self.groups.len());
-                self.groups.push(DiagGroup { field: hit.field, reason: hit.reason, level: hit.level, count: 1, first: hit.src });
+                self.groups.push(DiagGroup { field: hit.field, reason: hit.reason, level: hit.level, count: n, first: hit.src });
             }
         }
     }
