@@ -1380,6 +1380,9 @@ fn show_info(w: Ws, id: u64) {
     if w.live.info.with_untracked(|m| m.get(&id) != Some(&info)) {
         // A Terminal Log Space is named after the command it runs.
         terminal::sync_name(w, id, &info);
+        if let Some(state) = info.files.iter().find(|f| f.what == Follow::Terminal).and_then(|f| f.terminal.as_ref()) {
+            terminal::track_running(id, state);
+        }
         w.live.info.update(|m| {
             m.insert(id, info);
         });

@@ -145,6 +145,43 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     settle(&mut app, 300);
     assert!(shows(&app, "id:log-terminal"), "⌃` opens it again");
 
+    // ---- Tab completes the last word with the names the shell's folder has: one name whole, several as a list.
+    let comp = root.join("comp");
+    std::fs::create_dir_all(comp.join("alpha-dir")).unwrap();
+    std::fs::write(comp.join("beta-one.txt"), "").unwrap();
+    std::fs::write(comp.join("beta-two.txt"), "").unwrap();
+    app.clear("id:log-terminal-input").unwrap();
+    app.type_text("id:log-terminal-input", &format!("ls {}/alph", comp.display())).unwrap();
+    settle(&mut app, 100);
+    app.press_key("tab").unwrap();
+    until(&mut app, "one name completes whole", |a| a.screen().input_text("id:log-terminal-input") == Ok(Some(format!("ls {}/alpha-dir/", comp.display()).as_str())));
+    app.clear("id:log-terminal-input").unwrap();
+    app.type_text("id:log-terminal-input", &format!("ls {}/bet", comp.display())).unwrap();
+    settle(&mut app, 100);
+    app.press_key("tab").unwrap();
+    until(&mut app, "several names open a list", |a| shows(a, "id:log-terminal-comp-0") && shows(a, "id:log-terminal-comp-1"));
+    assert_eq!(app.screen().input_text("id:log-terminal-input"), Ok(Some(format!("ls {}/beta-", comp.display()).as_str())), "what they share is put in the line");
+    app.press_key("down").unwrap();
+    app.press_key("tab").unwrap();
+    until(&mut app, "Tab takes the one picked", |a| a.screen().input_text("id:log-terminal-input") == Ok(Some(format!("ls {}/beta-two.txt ", comp.display()).as_str())));
+    assert!(!shows(&app, "id:log-terminal-comp-0"), "the list closed");
+    app.clear("id:log-terminal-input").unwrap();
+
+    // ---- A line that starts `ssh` to a host no Device has: a chip offers to save it; it opens Add Device and runs nothing more.
+    run_line(&mut app, "ssh deploy@nosuch-host.invalid true");
+    until(&mut app, "the hint chip", |a| shows(a, "id:log-terminal-ssh-hint"));
+    assert!(has(&app, "Save nosuch-host.invalid as an SSH Device"), "{:?}", texts(&app));
+    until(&mut app, "ssh ended", |a| !shows(a, "id:log-terminal-stop"));
+    press(&mut app, "log-terminal-ssh-hint");
+    until(&mut app, "Add Device opens", |a| shows(a, "id:add-dialog"));
+    assert!(!shows(&app, "id:log-terminal-ssh-hint"), "the chip is gone once used");
+    app.press_key("escape").unwrap();
+    settle(&mut app, 300);
+    assert!(!shows(&app, "id:add-dialog"), "Add Device closes without saving: {:?}", texts(&app));
+    run_line(&mut app, "ssh deploy@nosuch-host.invalid true");
+    settle(&mut app, 500);
+    assert!(!shows(&app, "id:log-terminal-ssh-hint"), "offered once per host");
+
     // ---- Pinned chips: a line typed is pinned, and a chip runs it.
     app.type_text("id:log-terminal-input", "echo pinned-one").unwrap();
     settle(&mut app, 100);

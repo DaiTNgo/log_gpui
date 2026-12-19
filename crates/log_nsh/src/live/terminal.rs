@@ -165,6 +165,7 @@ pub fn submit(w: Ws, line: &str) {
     if line.is_empty() {
         return;
     }
+    w.live.terminal.comp.set(None);
     HISTORIES.with(|h| h.borrow_mut().entry(id).or_default().push(line));
     offer_ssh(w, id, line);
     link.send(Control::Submit(line.to_string()));
@@ -246,9 +247,21 @@ pub fn pins_of(w: Ws, id: u64) -> Vec<String> {
 
 /// Changes the Terminal source of the Log Space `id` as `f` says.
 fn edit_spec(w: Ws, id: u64, f: impl FnOnce(&mut Pins, &mut Option<String>)) {
+    // Only a change is written (an unchanged list would wake everything that reads it).
+    let Some((mut pins, mut folder)) = w.spaces.with_untracked(|v| {
+        v.iter().find(|e| e.id == id).and_then(|e| e.sources.iter().find_map(|s| if let SourceSpec::Terminal { pins, folder } = s { Some((pins.clone(), folder.clone())) } else { None }))
+    }) else {
+        return;
+    };
+    let before = (pins.clone(), folder.clone());
+    f(&mut pins, &mut folder);
+    if before == (pins.clone(), folder.clone()) {
+        return;
+    }
     w.spaces.update(|v| {
-        if let Some(SourceSpec::Terminal { pins, folder }) = v.iter_mut().find(|e| e.id == id).and_then(|e| e.sources.iter_mut().find(|s| matches!(s, SourceSpec::Terminal { .. }))) {
-            f(pins, folder);
+        if let Some(SourceSpec::Terminal { pins: p, folder: fo }) = v.iter_mut().find(|e| e.id == id).and_then(|e| e.sources.iter_mut().find(|s| matches!(s, SourceSpec::Terminal { .. }))) {
+            *p = pins;
+            *fo = folder;
         }
     });
 }
@@ -283,14 +296,21 @@ pub fn run_pinned(w: Ws, line: &str) {
 /// unless the user named it by hand. Called with every new Info.
 pub(super) fn sync_name(w: Ws, id: u64, info: &super::Info) {
     let Some(state) = info.files.iter().find(|f| f.what == Follow::Terminal).and_then(|f| f.terminal.as_ref()) else { return };
-    let wanted = if state.command.trim().is_empty() { NAME.to_string() } else { keys::space_name(&state.command) };
-    let (name, by_hand) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.name.clone(), e.name_by_hand)).unwrap_or_default());
-    if by_hand || name == wanted || name.is_empty() {
+    // No command yet (a new Log Space, or a shell started again): the name it has is kept.
+    if state.command.trim().is_empty() {
         return;
     }
-    // A command named like another Log Space is numbered past it.
+    let wanted = keys::space_name(&state.command);
+    let (name, by_hand) = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| (e.name.clone(), e.name_by_hand)).unwrap_or_default());
+    if by_hand || name.is_empty() {
+        return;
+    }
+    // A command named like another Log Space is numbered past it. The name it has now is not "another".
     let taken: Vec<String> = w.names_taken().into_iter().filter(|n| *n != name).collect();
     let wanted = crate::space::numbered(&wanted, &taken);
+    if name == wanted {
+        return;
+    }
     w.spaces.update(|v| {
         if let Some(e) = v.iter_mut().find(|e| e.id == id) {
             e.name = wanted.clone();
@@ -365,8 +385,10 @@ pub fn waits(id: u64, state: &TerminalState) -> bool {
 pub(super) fn end(w: Ws, id: u64) {
     if let Some(link) = link_of(id) {
         let folder = link.state().folder;
-        edit_spec(w, id, |_, kept| *kept = Some(folder));
+        // Not here: going Dormant runs inside a change of the Log Spaces, and writing them again from it would loop.
+        nsh_core::prelude::set_timeout(Duration::ZERO, move || edit_spec(w, id, |_, kept| *kept = Some(folder)));
         link.stop_now(Duration::from_millis(500));
+        track_running(id, &TerminalState { phase: Phase::Stopped, ..link.state() });
     }
 }
 
@@ -382,4 +404,96 @@ pub fn quit() {
     for link in super::all_terminal_links() {
         link.stop_now(Duration::from_millis(500));
     }
+    // Nothing is left running: no note for the next start.
+    let ours = format!("{}-", std::process::id());
+    for f in std::fs::read_dir(running_dir()).into_iter().flatten().flatten() {
+        if f.file_name().to_string_lossy().starts_with(&ours) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
+// ----- what a crash leaves behind -------------------------------------------------
+
+/// Where a note is kept of each command that runs, until it ends: if the app
+/// dies without quitting (macOS has no kill-on-parent-death), the next start
+/// reads what was left.
+fn running_dir() -> PathBuf {
+    crate::picker::cache_dir().join("terminal-running")
+}
+
+fn record_path(id: u64) -> PathBuf {
+    running_dir().join(format!("{}-{id}.txt", std::process::id()))
+}
+
+thread_local! {
+    /// The command each Terminal Log Space has a note for: (process id, line).
+    static RECORDED: RefCell<HashMap<u64, (u32, String)>> = RefCell::new(HashMap::new());
+}
+
+/// Keeps the note of the command that runs in Terminal Log Space `id` (and
+/// drops it when the command ends). Called with every new Info.
+pub(super) fn track_running(id: u64, state: &TerminalState) {
+    let running = (state.phase == Phase::Running).then(|| state.process_id.map(|p| (p, state.command.clone()))).flatten();
+    RECORDED.with(|r| {
+        let mut r = r.borrow_mut();
+        match running {
+            Some(now) if r.get(&id) != Some(&now) => {
+                let _ = std::fs::create_dir_all(running_dir());
+                let _ = std::fs::write(record_path(id), format!("{}\n{}\n", now.0, now.1.replace('\n', " ")));
+                r.insert(id, now);
+            }
+            Some(_) => {}
+            None => {
+                if r.remove(&id).is_some() {
+                    let _ = std::fs::remove_file(record_path(id));
+                }
+            }
+        }
+    });
+}
+
+/// Whether process `pid` is still there.
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    std::process::Command::new("kill").arg("-0").arg(pid.to_string()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+#[cfg(not(unix))]
+fn process_alive(_pid: u32) -> bool {
+    false
+}
+
+/// The commands an earlier run of the app left running (it crashed: a quit
+/// stops them), as `(line, process id)`; their notes are taken away.
+pub fn leftovers() -> Vec<(String, u32)> {
+    let ours = std::process::id();
+    let mut out = Vec::new();
+    for f in std::fs::read_dir(running_dir()).into_iter().flatten().flatten() {
+        let name = f.file_name().to_string_lossy().to_string();
+        let Some(app) = name.split('-').next().and_then(|p| p.parse::<u32>().ok()) else { continue };
+        // Another app running now still owns its notes.
+        if app == ours || process_alive(app) {
+            continue;
+        }
+        let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+        let mut lines = text.lines();
+        if let (Some(pid), Some(line)) = (lines.next().and_then(|p| p.parse::<u32>().ok()), lines.next()) {
+            if process_alive(pid) {
+                out.push((line.to_string(), pid));
+            }
+        }
+        let _ = std::fs::remove_file(f.path());
+    }
+    out
+}
+
+/// At start: says which command an earlier run left running, and its process id.
+pub fn report_leftovers(w: Ws) {
+    let left = leftovers();
+    if left.is_empty() {
+        return;
+    }
+    let list = left.iter().map(|(line, pid)| format!("{line} (process {pid})")).collect::<Vec<_>>().join(", ");
+    w.say(format!("A command of the last run may still be running: {list} — stop it with kill <process id>"));
 }

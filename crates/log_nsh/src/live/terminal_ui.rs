@@ -56,6 +56,11 @@ pub struct TerminalUi {
     pub blink: Signal<bool>,
     /// The program waits for input and the panel is collapsed.
     pub alert: Signal<bool>,
+    /// What a Tab offered: where the word starts, and the names (a list under the prompt).
+    pub comp: Signal<Option<(usize, Vec<String>)>>,
+    /// The name picked in that list.
+    pub sel: Signal<usize>,
+    comp_gen: Signal<u64>,
 }
 
 impl TerminalUi {
@@ -72,6 +77,9 @@ impl TerminalUi {
             main: signal((0.0, 0.0)),
             blink: signal(false),
             alert: signal(false),
+            comp: signal(None),
+            sel: signal(0),
+            comp_gen: signal(0),
         }
     }
 }
@@ -144,6 +152,12 @@ fn collapse(w: Ws) {
 
 /// Esc: the keyboard focus goes back to the Main View, the panel stays open.
 pub fn escape(w: Ws) {
+    let t = w.live.terminal;
+    // An open list of a Tab closes first; the next Esc gives the focus back.
+    if untracked(|| listed(w)).is_some_and(|v| !v.is_empty()) {
+        t.comp.set(None);
+        return;
+    }
     // The field lets go of the keyboard: the window's keys are the Main View's again.
     w.live.terminal.field.blur();
     w.live.terminal.focused.set(false);
@@ -210,7 +224,7 @@ pub fn button(w: Ws) -> View {
             .bg(move || {
                 if alert.get() {
                     // Waiting for input: amber and still with Reduce Motion, else blinking.
-                    if reduce_motion() || t.blink.get() { rgb(pal::WARN_SOFT.get()) } else { no_ground() }
+                    if amber(true, t.blink.get(), reduce_motion()) { rgb(pal::WARN_SOFT.get()) } else { no_ground() }
                 } else {
                     soft_ground(t.open.get())
                 }
@@ -224,6 +238,13 @@ pub fn button(w: Ws) -> View {
             .child(ui("Terminal").text_size(px(font::MONO)).text_color(rgb(pal::FG2.get())))
     }))
     .child(panel_holder(w))
+}
+
+/// Whether the button is amber now: it says the program waits for input
+/// (`alert`) and either blinks (`blink_on` is the lit half) or, with Reduce
+/// Motion, stays lit.
+pub fn amber(alert: bool, blink_on: bool, reduce_motion: bool) -> bool {
+    alert && (reduce_motion || blink_on)
 }
 
 /// Keeps `alert` and `blink` right: while the panel is collapsed and the
@@ -317,6 +338,9 @@ fn body(w: Ws) -> View {
     }
     if let Some(note) = note_text(&state) {
         v = v.child(ui(note).text_size(px(font::CAP)).text_color(rgb(pal::HINT.get())).px(px(sp::SM)).test_id("log-terminal-note"));
+    }
+    if let Some(v_names) = listed(w).filter(|v| !v.is_empty()) {
+        v = v.child(comp_list(w, v_names));
     }
     let hint = t.ssh_hint.get();
     let pins = logic::pins_of(w, id);
@@ -438,6 +462,119 @@ fn chips_row(w: Ws, pins: Vec<String>, hint: Option<SshTarget>, running: bool) -
     row
 }
 
+// ----- Tab completion -----------------------------------------------------------
+
+/// The last word of the line `typed`, where it starts, and whether a
+/// command's name goes there (the Device Terminal's rule, `term_shell::last_word`).
+fn last_word(typed: &str) -> Option<(usize, String, bool)> {
+    let (at, word, command) = crate::term_shell::last_word(&format!("!{typed}"))?;
+    Some((at - 1, word, command))
+}
+
+/// `typed` with its last word (at `at`) put as `name` (`term_shell::put_word`).
+fn put_word(typed: &str, at: usize, name: &str, whole: bool) -> String {
+    let line = crate::term_shell::put_word(&format!("!{typed}"), at + 1, name, whole);
+    line.strip_prefix('!').unwrap_or(&line).to_string()
+}
+
+/// The names a Tab offered that the last word, as typed now, still starts;
+/// `None` when no list is open or that word is another.
+pub fn listed(w: Ws) -> Option<Vec<String>> {
+    let t = w.live.terminal;
+    let (at, names) = t.comp.get()?;
+    let (now, word, _) = last_word(&t.typed.get())?;
+    if now != at {
+        return None;
+    }
+    Some(names.into_iter().filter(|n| n.starts_with(&word)).collect())
+}
+
+/// Puts `name` as the last word of the line, the list closed.
+fn take_name(w: Ws, name: &str) {
+    let t = w.live.terminal;
+    let q = t.typed.get_untracked();
+    if let Some((at, _, _)) = last_word(&q) {
+        t.typed.set(put_word(&q, at, name, true));
+    }
+    t.comp.set(None);
+    t.sel.set(0);
+}
+
+/// Tab at the prompt: the shell's folder says what the last word completes
+/// to (a command's name where one goes, else a file's). One name is put in
+/// the line; several put what they share and open a list; a Tab on a list
+/// takes the one picked. An answer that comes late (after another Tab or a
+/// change of the line) is dropped.
+pub fn complete(w: Ws) {
+    let t = w.live.terminal;
+    if let Some(v) = untracked(|| listed(w)).filter(|v| !v.is_empty()) {
+        return take_name(w, &v[t.sel.get_untracked().min(v.len() - 1)]);
+    }
+    let q = t.typed.get_untracked();
+    let Some((at, word, command)) = last_word(&q) else { return };
+    let Some((_, state)) = logic::shown(w) else { return };
+    if state.phase == Phase::Running {
+        return;
+    }
+    let folder = if state.folder.is_empty() { logic::home().to_string_lossy().into_owned() } else { state.folder.clone() };
+    t.comp_gen.update(|g| *g += 1);
+    let asked_gen = t.comp_gen.get_untracked();
+    w.root.run(|| {
+        spawn(async move {
+            let got = crate::term_shell::complete_local(folder, command, word.clone()).await;
+            if t.comp_gen.get_untracked() != asked_gen || t.typed.get_untracked() != q {
+                return;
+            }
+            let Some((names, home)) = got else { return };
+            let names: Vec<String> = names.iter().map(|n| crate::term_shell::tilde(n, &word, home.as_deref())).collect();
+            match names.as_slice() {
+                [] => {}
+                [one] => t.typed.set(put_word(&q, at, one, true)),
+                _ => {
+                    let shared = crate::term_shell::common(&names);
+                    if shared.chars().count() > word.chars().count() {
+                        t.typed.set(put_word(&q, at, &shared, false));
+                    }
+                    t.sel.set(0);
+                    t.comp.set(Some((at, names)));
+                }
+            }
+        });
+    });
+}
+
+/// ↑ ↓ on an open list move the pick; else they walk the lines typed before.
+fn arrow(w: Ws, down: bool) {
+    let t = w.live.terminal;
+    if let Some(v) = untracked(|| listed(w)).filter(|v| !v.is_empty()) {
+        let s = t.sel.get_untracked();
+        t.sel.set(if down { (s + 1).min(v.len() - 1) } else { s.saturating_sub(1) });
+        return;
+    }
+    logic::recall(w, down);
+}
+
+/// The names of an open list, the one picked marked; a press takes one.
+fn comp_list(w: Ws, names: Vec<String>) -> View {
+    let t = w.live.terminal;
+    let at = t.sel.get().min(names.len().saturating_sub(1));
+    let mut list = view().flex_row().flex_wrap().gap(px(sp::XS)).px(px(sp::SM)).test_id("log-terminal-complete");
+    for (i, n) in names.into_iter().enumerate() {
+        let name = n.clone();
+        list = list.child(
+            row_btn()
+                .h(px(size::BTN_SM))
+                .px(px(sp::MD))
+                .rounded(px(radius::MD))
+                .bg(rgb(if i == at { pal::ACCENT_SOFT.get() } else { pal::CHROME.get() }))
+                .test_id(&format!("log-terminal-comp-{i}"))
+                .on_press(move || take_name(w, &name))
+                .child(mono(n).text_size(px(font::SM)).text_color(rgb(pal::FG2.get()))),
+        );
+    }
+    list
+}
+
 // ----- keys ---------------------------------------------------------------------
 
 /// The keys of the field, bound while it has the keyboard focus: ↑ ↓ history
@@ -455,8 +592,9 @@ pub fn keys(w: Ws) -> View {
         }))
         // At the prompt: ↑ ↓ walk the lines typed before.
         .child(when(move || focused.get() && !running.get(), move || {
-            on_key_with("up", always, move |_| logic::recall(w, false));
-            on_key_with("down", always, move |_| logic::recall(w, true));
+            on_key_with("up", always, move |_| arrow(w, false));
+            on_key_with("down", always, move |_| arrow(w, true));
+            on_key_with("tab", always, move |_| complete(w));
             view()
         }))
         // A command runs: the keys a terminal sends.
@@ -482,3 +620,39 @@ pub fn keys(w: Ws) -> View {
 
 /// Keys with a meaning to a program that the field does not type itself.
 const RAW_KEYS: &[&str] = &["backspace", "tab", "shift+tab", "up", "down", "left", "right", "home", "end", "delete", "pageup", "pagedown"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_button_blinks_and_with_reduce_motion_stays_amber() {
+        // Nothing waits: never amber.
+        assert!(!amber(false, true, false) && !amber(false, true, true));
+        // Waiting: lit on one half of the blink, dark on the other.
+        assert!(amber(true, true, false) && !amber(true, false, false));
+        // Reduce Motion: amber and still, whatever half it is.
+        assert!(amber(true, false, true) && amber(true, true, true));
+    }
+
+    #[test]
+    fn the_words_of_the_panel_follow_the_shell() {
+        let mut s = TerminalState { phase: Phase::Stopped, folder: "/Users/me".into(), command: String::new(), pending: String::new(), full_screen: false, no_marks: false, run_lines: 0, process_id: None, note: String::new(), greeting: String::new() };
+        assert_eq!(status_text(&s), "Shell stopped · Enter to start");
+        s.phase = Phase::Starting;
+        assert_eq!(status_text(&s), "Starting the shell…");
+        s.phase = Phase::Running;
+        s.command = "npm run dev".into();
+        s.run_lines = 1200;
+        assert_eq!(status_text(&s), "npm run dev · running · 1,200 lines");
+        s.full_screen = true;
+        assert!(status_text(&s).starts_with("Full-screen program"), "{}", status_text(&s));
+        s.full_screen = false;
+        assert_eq!(note_text(&s), None);
+        s.no_marks = true;
+        assert!(note_text(&s).unwrap().contains("no command marks"), "{:?}", note_text(&s));
+        s.no_marks = false;
+        s.note = "Stopped by force and started again".into();
+        assert_eq!(note_text(&s).as_deref(), Some("Stopped by force and started again"));
+    }
+}

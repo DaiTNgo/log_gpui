@@ -1207,6 +1207,8 @@ pub fn install(w: Ws, show_active: bool) {
     // swept, that is done on its own.
     // Remote Caches of earlier runs go before a tab is read (live-remote-cache 4.3).
     crate::live::sweep_old_runs();
+    // A command an earlier run left running (it crashed) is said, with its process id.
+    crate::live::terminal::report_leftovers(w);
     match crate::disk_sweep::spaces_of(&read) {
         Some(spaces) => crate::disk_sweep::start(spaces),
         None => crate::index_cache::first_limit_pass(Vec::new()),
