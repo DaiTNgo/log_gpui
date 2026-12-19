@@ -2,7 +2,7 @@
 
 _Supersedes ADR-0027 for this computer: there is no Local Command. Remote Commands on an SSH Device are unchanged._
 
-> **Superseded in part by [ADR-0039](0039-the-app-runs-on-this-computer-only-what-the-user-types-into-a-log-terminal.md)** (2026-12-19): the app now runs on this computer the commands the user types into a Log Terminal. "Follow output of a program…" and the Arrival Time of its lines stay as decided here.
+> **Superseded in part by [ADR-0039](0039-the-app-runs-on-this-computer-only-what-the-user-types-into-a-log-terminal.md)** (2026-12-19): the app now runs on this computer the commands the user types into a Log Terminal. "Follow output of a program…" was removed on 2026-12-19 (the Terminal… entry replaces it); the Arrival Time of lines without a timestamp stays as decided here.
 
 ## Context
 
@@ -16,7 +16,7 @@ On 2026-12-15 the Device model (`docs/research/devices-sources-commands-concept-
 
 **This Computer is a place that only reads files.** It is not a Device: it has no Connection Type, no Settings, no tab and no Connect, and it has no row in the Devices dock (2026-12-16: Open Files already covers it). It is named by the operating system ("This Mac", "This PC"). Its files are opened or followed from the this-computer section of the Open picker.
 
-**Program output is followed through a file.** The user runs the program in their own terminal and writes its output to a file (`flutter run 2>&1 | tee -a app.log`); the app follows that file as a Local Live File, also before the file exists. "Follow output of a program…" shows the sample command for the operating system to copy, and the app never runs it.
+**Program output is followed through a file.** The user runs the program in their own terminal and writes its output to a file (`flutter run 2>&1 | tee -a app.log`); the app follows that file as a Local Live File, also before the file exists. (Removed 2026-12-19: the picker no longer has "Follow output of a program…" and shows no sample command; the user runs `tee` on their own.)
 
 **A followed file with no timestamp gets an Arrival Time.** Without one, the lines of `print` or `console.log` would sit at the end of the timeline and could not be read beside the server's log. Each new line takes the time the app read it, and the lines already in the file when Follow starts take the Follow start time; the text of the line is unchanged. It is decided once per Generation, at its first batch: a file with a recognised timestamp keeps the old rule (a line without one is a Continuation Line of the line above it).
 
@@ -37,7 +37,7 @@ On 2026-12-15 the Device model (`docs/research/devices-sources-commands-concept-
 ## Consequences
 
 - Windows PowerShell 5.1 writes `>` and `Tee-Object` as UTF-16, and the app reads UTF-8 only. A local file that starts with a UTF-16 byte order mark is reported ("This file is UTF-16") with how to write it again as UTF-8, instead of showing garbage. Reading UTF-16 is out of scope. A UTF-8 byte order mark is dropped from the first line.
-- A program may hold its output back when it writes to a pipe (Python needs `-u`); the "Follow output of a program…" box says so.
+- A program may hold its output back when it writes to a pipe (Python needs `-u`); the box that said so went with "Follow output of a program…" (2026-12-19).
 - An Arrival Time is the time the app read the line, so it is off by up to about 250 ms (the file is polled), and a whole batch shares one time. It is shown in muted italics in TIMESTAMP and flagged "Arrival time" on the file; it is kept while the tab goes Dormant and goes when the last tab of the Log Space closes. When these files are merged with Devices, the Clock Offset of this computer sets its time against theirs (ADR-0031).
 - A file whose first batch holds timestamped lines uses them for the whole Generation, so an output line without one (a `print` among framework log lines) is a Continuation Line there.
 - Existing Log Spaces that hold a Local Command lose it. Rules 24, 44 and L13, and the entries for Live Log Space, Run, Live Window, Remote Cache and Watch, no longer name it. The Remote Command rules (a Run, a Generation per Run, Restart, always reading while open) stand for SSH Devices.

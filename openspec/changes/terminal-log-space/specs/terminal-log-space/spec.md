@@ -1,15 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: Tạo Terminal Log Space từ Open picker
-Phần máy này của Open picker SHALL có mục "Terminal…". Mục này SHALL NOT hỏi gì: nó SHALL tạo ngay một Live Log Space mới có một Log Terminal, khởi động shell ở thư mục nhà của người dùng, mở tab của Log Space, mở bảng Log Terminal và đặt focus vào ô nhập. Mục "Follow output of a program…" SHALL vẫn còn, và hộp của nó SHALL thêm dòng "Or run it in a Terminal Log Space."
+Phần máy này của Open picker SHALL có mục "Terminal…". Mục này SHALL NOT hỏi gì: nó SHALL tạo ngay một Live Log Space mới có một Log Terminal, khởi động shell ở thư mục nhà của người dùng, mở tab của Log Space, mở bảng Log Terminal và đặt focus vào ô nhập. Phần máy này SHALL NOT có mục "Follow output of a program…" (bỏ 2026-12-19, change `this-computer`): "Terminal…" thay cho nó.
 
 #### Scenario: Tạo mới
 - **WHEN** người dùng chọn "Terminal…" trong Open picker
 - **THEN** không có hộp thoại nào, một Live Log Space mới tên "Terminal" mở ra, bảng Log Terminal đang mở với prompt `This Mac ~ ›` và phím nằm trong màn hình của nó
 
-#### Scenario: Follow output of a program vẫn còn
-- **WHEN** người dùng mở "Follow output of a program…"
-- **THEN** hộp vẫn hiện lệnh mẫu với `tee`, và có thêm dòng "Or run it in a Terminal Log Space."
+#### Scenario: Không có "Follow output of a program…"
+- **WHEN** người dùng mở phần máy này của Open picker
+- **THEN** có "Terminal…" và không có "Follow output of a program…"
 
 ### Requirement: Nút Terminal trên top bar
 Top bar của Terminal Log Space SHALL có nút "Terminal" ở chỗ mà Live Log Space đặt nút Sources. Nút này SHALL chỉ ghi chữ "Terminal", SHALL NOT ghi lệnh hay trạng thái. Nút Sources SHALL chỉ xuất hiện bên cạnh nó khi Log Space đã có ít nhất một Local Live File. Nhấn nút Terminal SHALL mở bảng Log Terminal khi bảng đang thu gọn, và thu bảng lại khi bảng đang mở.

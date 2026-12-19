@@ -124,9 +124,9 @@ An agent with read permission reads a Terminal Log Space's lines like any Log Sp
 
 When a command line starts with `ssh` and names a host that no saved Device has, the panel offers "Save `prod-2` as an SSH Device" as a small chip once per host and Log Space; it opens Add Device with the host, user and port from the line (and from `~/.ssh/config` through the existing import) and saves only on the user's OK. It says why in its tooltip: an SSH Device reads files with history, reconnects and has its own Terminal. Interactive `ssh` sessions in the Log Terminal are logged as plain text, remote prompts included (the remote shell has no marks); `ssh host 'tail -F …'` logs cleanly.
 
-### D14. "Follow output of a program…" and `tee`
+### D14. "Follow output of a program…" is gone
 
-Kept, unchanged, beside "Terminal…" in the Open picker. It serves programs that must outlive the app, run in a full terminal, or run on a machine reached another way. Its box adds one line: "Or run it in a Terminal Log Space."
+Removed 2026-12-19 (change `this-computer`): "Terminal…" does the same job in the app. A program that must outlive the app, or needs a full terminal, is run outside it with `… | tee -a <file>`, and the file is followed once it exists (the picker takes only existing files).
 
 ### D15. Windows and the Cloud PC
 
@@ -151,7 +151,7 @@ What is new: **`portable-pty`** (from WezTerm) for the pty on Unix and, to confi
 - [Environment differs from the user's terminal: a different folder means no direnv] → start in the home folder through a login interactive shell; "works in my terminal, not here" is still possible and is shown by the rc output line in the panel.
 - [A chatty command floods the cache] → Live Window cap, oldest Runs dropped whole, as Remote Commands.
 - [Secrets in output end up in a file on disk] → the cache lives in the app's data folder only while the app runs; quitting, Clear and removing the Log Space delete it; command history is never written; raw-mode keys are never stored.
-- [A dev server is stopped by closing a tab or quitting without a question] → accepted by the user; the program can be run outside the app with "Follow output of a program…" when it must outlive it.
+- [A dev server is stopped by closing a tab or quitting without a question] → accepted by the user; the program can be run outside the app with `tee` and its file followed when it must outlive it.
 - [macOS crash leaves children running] → shown at next start; documented.
 - [`portable-pty` Windows backend not named on its docs page] → spike task 1.3 confirms ConPTY or picks another crate.
 - [Users try full-screen programs] → refused with a clear note; their own terminal remains one ⌘Tab away.
@@ -161,7 +161,7 @@ What is new: **`portable-pty`** (from WezTerm) for the pty on Unix and, to confi
 
 ## Migration Plan
 
-New feature; nothing to migrate. ADR-0032 is marked superseded for the Log Terminal only; its "Follow output of a program…" and Arrival Time parts stay. `CONTEXT.md` is updated when the change is archived (tasks 7.x).
+New feature; nothing to migrate. ADR-0032 is marked superseded for the Log Terminal and for "Follow output of a program…" (removed 2026-12-19); its Arrival Time part stays. `CONTEXT.md` is updated when the change is archived (tasks 7.x).
 
 ## Spike Results (2026-12-19, macOS)
 

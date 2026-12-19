@@ -14,7 +14,7 @@ To read a program's output today the user runs it in their own terminal with `2>
 - **Device stays the full way in.** The Log Terminal is the general entry; SSH, ADB and Docker Devices keep history, Load more, reconnect, several files merged by time and Clock Offset. Running `ssh` in the Log Terminal offers "Save prod-2 as an SSH Device".
 - **Nothing is kept across restarts.** Lines and command history last for this run of the app; closing the last tab or quitting stops the command at once, without asking. A Terminal Log Space may also follow Local Live Files.
 - **Agents cannot type into it.** The MCP server reads the lines of a Terminal Log Space but cannot start, type into, restart or stop its commands. Nothing runs by itself when the app opens.
-- **BREAKING (domain):** ADR-0032's "the app runs no command on this computer" is replaced by a new ADR (0039, draft): the app runs on this computer only the commands the user types into a Log Terminal. This Computer is still not a Device. "Follow output of a program…" stays, for programs run outside the app.
+- **BREAKING (domain):** ADR-0032's "the app runs no command on this computer" is replaced by a new ADR (0039, draft): the app runs on this computer only the commands the user types into a Log Terminal. This Computer is still not a Device. "Follow output of a program…" is removed (2026-12-19): "Terminal…" replaces it.
 
 ## Capabilities
 
@@ -22,7 +22,7 @@ To read a program's output today the user runs it in their own terminal with `2>
 - `terminal-log-space`: making a Terminal Log Space from the Open picker; the Terminal button and floating panel (two sizes, blinking, focus and keys), the name, the input shared with the Device Terminal, state and pending line; one shell per Terminal Log Space through a pty with shell integration; output only (OSC 133, ANSI, `\r`, alternate screen, shells without integration); Runs, Breaks, Arrival Time, Clear; lifecycle (never starts by itself, closing and quitting stop at once, Dormant, nothing kept across restarts); Local Live Files beside the Log Terminal; agents; the "Save as SSH Device" hint.
 
 ### Modified Capabilities
-- None in `openspec/specs/`. The `this-computer` capability (still in the unarchived `this-computer` change) says the app runs no command on This Computer; its "Follow output of a program" requirement is kept as it is, and the sentence about running no command is replaced when this change is archived (task 7.2).
+- None in `openspec/specs/`. The `this-computer` capability (still in the unarchived `this-computer` change) says the app runs no command on This Computer; its "Follow output of a program" requirement was replaced on 2026-12-19 by a requirement about the source waiting for a file, and the sentence about running no command is replaced when this change is archived (task 7.2).
 
 ## Impact
 

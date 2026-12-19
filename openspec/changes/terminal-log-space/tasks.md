@@ -26,7 +26,7 @@
 
 ## 4. App: Terminal button and Log Terminal panel (`crates/log_nsh`)
 
-- [x] 4.1 "Terminal…" in the this-computer section of the Open picker: no question, home folder, panel open with the focus; extra line in "Follow output of a program…" — picker entry tested; the extra line (`prog-terminal`) is written, not pressed in a test
+- [x] 4.1 "Terminal…" in the this-computer section of the Open picker: no question, home folder, panel open with the focus— picker entry tested (the extra line in "Follow output of a program…" went with that box, 2026-12-19)
 - [x] 4.2 "Terminal" button in place of Sources (Sources only once a file is added); floating panel dropping from it over the Main View, normal and maximized sizes (⌃⇧`), size remembered app-wide, stays open on clicks in the Main View — button, panel, collapse and the size toggle run in the headless test; the maximized panel's measured size, ⌃⇧` itself and "Sources beside it once a file is added" are not tested
 - [x] 4.2a Extract the Device Terminal's input into one component used by both terminals — DROPPED 2026-12-19: the Log Terminal now takes keys straight to the shell (D3) and has no input of the app's; only Stop (`term_input::stop_button`) is shared
 - [x] 4.2b Panel content: the shell's screen (prompt and line drawn by the shell), state, pending line, Stop; no output lines — changed 2026-12-19 (D3): no chips, the prompt is the shell's
@@ -58,4 +58,4 @@
 - [x] 4.9 (2026-12-19) The panel has one size and smaller margins: maximize (⌃⇧`, the button, the saved size, the `log_terminal.maximize` Command) removed; the screen is 3 rows; the status row shows only when there is something to say or a command runs; Stop is kept (shown while a command runs; `less` ends with it) and ⌃C on the screen is the shell's — GUI tests use both, check the panel stays inside the window, is under 110 px high when idle, and has no size button
 
 - [ ] 7.1 Sync the `terminal-log-space` spec into `openspec/specs/`
-- [ ] 7.2 Replace "the app runs no command on This Computer" in the `this-computer` capability (or its archived spec) with the Log Terminal exception; keep "Follow output of a program"
+- [ ] 7.2 Replace "the app runs no command on This Computer" in the `this-computer` capability (or its archived spec) with the Log Terminal exception ("Follow output of a program" is already gone from it)
