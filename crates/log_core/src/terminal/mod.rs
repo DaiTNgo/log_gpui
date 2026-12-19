@@ -5,6 +5,8 @@
 pub mod filter;
 pub mod integration;
 pub mod pty;
+pub mod session;
 
 pub use filter::{FilterEvent, StreamFilter};
 pub use integration::{Launch, ShellKind};
+pub use session::{Control, Phase, Terminal, TerminalConfig, TerminalEvent, TerminalState};

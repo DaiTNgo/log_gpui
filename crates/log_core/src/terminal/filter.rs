@@ -109,6 +109,13 @@ impl StreamFilter {
         out.append(&mut self.state.events);
     }
 
+    /// Treat everything from here as output, as if `C` had come: for a
+    /// program run on its own, which has no marks.
+    pub fn start_output(&mut self) {
+        self.state.prompted = true;
+        self.state.in_output = true;
+    }
+
     /// The unfinished last line of the output (empty outside a command).
     pub fn pending(&self) -> &str {
         if self.state.in_output && !self.state.full_screen { &self.state.line } else { "" }
