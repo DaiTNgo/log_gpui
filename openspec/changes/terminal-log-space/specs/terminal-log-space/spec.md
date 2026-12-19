@@ -134,11 +134,11 @@ Khi không thấy mốc OSC 133 nào trong 2 giây sau prompt đầu tiên, mỗ
 - **THEN** Log Terminal báo một lần, và `ls` chạy trong `api`, với output trong Main View và không có prompt
 
 ### Requirement: Chương trình toàn màn hình không được ghi
-Khi output bật màn hình phụ (`CSI ? 1049 h`, `CSI ? 1047 h` hoặc `CSI ? 47 h`), app SHALL ngừng ghi output vào log cho tới khi gặp lệnh tắt tương ứng (`l`). Trong thời gian đó, bảng Log Terminal SHALL ghi "Full-screen program: use your own terminal · ⌃C or q to leave", và phím SHALL vẫn được gửi vào tiến trình.
+Khi output bật màn hình phụ (`CSI ? 1049 h`, `CSI ? 1047 h` hoặc `CSI ? 47 h`), app SHALL ngừng ghi output vào log cho tới khi gặp lệnh tắt tương ứng (`l`). Trong thời gian đó, bảng Log Terminal SHALL ghi "Full-screen program (not drawn here) · Stop ends it", và phím SHALL vẫn được gửi vào tiến trình. App SHALL NOT tự kết thúc chương trình đó: việc dừng là của người dùng, bằng nút Stop.
 
 #### Scenario: htop
 - **WHEN** người dùng chạy `htop`
-- **THEN** Main View không có dòng nào của htop, Log Terminal hiện ghi chú, và nhấn `q` thoát htop
+- **THEN** Main View không có dòng nào của htop, Log Terminal hiện ghi chú, htop vẫn chạy, và người dùng thoát bằng `q` hoặc nút Stop
 
 ### Requirement: Mỗi lệnh là một Run
 Mỗi lệnh, tính từ mốc C tới mốc D, SHALL là một Run và SHALL bắt đầu một Generation mới, với số dòng bắt đầu lại từ 1. Trước dòng đầu của nó SHALL có Break "▶ <dòng lệnh> · <thư mục>". Khi lệnh kết thúc SHALL có Break ghi exit: "exit 0", "exit <n>", hoặc "stopped · exit <n>" khi ⌃C hay Stop của người dùng làm nó dừng. Lệnh không có output SHALL vẫn có cả hai Break. Lệnh sau SHALL nối tiếp bên dưới lệnh trước.
