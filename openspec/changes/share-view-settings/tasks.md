@@ -14,13 +14,13 @@
 ## 3. Copy (log_nsh)
 
 - [ ] 3.1 "Copy View Settings…" sheet: a tick per non-empty part (remembered), live preview, size and the 4,000-character warning, Copy
-- [ ] 3.2 Entries in the tab menu (Log Space and File View), the sidebar Log Space menu and the Command Palette
-- [ ] 3.3 "Copy … as View Settings" in the Scope, Filter and Highlights section menus and four Commands; toast; leave Highlights "Copy all" as is
+- [ ] 3.2 One empty-place right-click menu for every Side Panel of a log tab (Scope, Filter, Highlights, Columns): "Copy <panel> as View Settings", "Copy View Settings…", "Paste View Settings…"; in Highlights below its existing Copy all / Paste items and a separator
+- [ ] 3.3 Commands "View: Copy View Settings…", "View: Paste View Settings…" and one-part "View: Copy Scope/Filter/Search/Highlights/Columns as View Settings"; toast; leave Highlights "Copy all" as is
 - [ ] 3.4 Highlights part writes rules with `hl_template::to_clipboard_text` per rule, `off` prefix for switched-off rules, the followed Template's name
 
 ## 4. Paste (log_nsh)
 
-- [ ] 4.1 ⌘V on the Main View and Bottom View rows (not in text fields): read the clipboard, open the sheet only for View Settings Text; "Paste View Settings…" in menus and the Command Palette with the "no view settings" message
+- [ ] 4.1 ⌘V on the Main View and Bottom View rows (not in text fields): read the clipboard, open the sheet only for View Settings Text; "Paste View Settings…" in the Side Panel menu and the Command Palette with the "no view settings" message
 - [ ] 4.2 Paste sheet: rows per part with tick and Replace/Add (defaults: Scope Add, Filter Replace, Search Replace only, Highlights Add, Columns Add), before → after text, skipped list, not understood, format note, escaped control/bidi characters
 - [ ] 4.3 Apply as one Undo step covering Scope, Filter, Time Range, Search (+ chosen Phrase colors), Highlights (+ Template link) and columns; toast with skipped count and Undo; Search History entry; open the Bottom View when needed
 - [ ] 4.4 Highlights: read lines with `from_clipboard_text` against the view's columns; Add via `merge_pasted`; follow the named Template when the result equals it; otherwise own list (●) and pre-fill "Save as new template"

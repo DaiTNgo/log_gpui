@@ -15,8 +15,19 @@ View Settings Text SHALL là một đoạn TOML có bảng `[view]` với `versi
 - **WHEN** Search là `error && timeout` và người dùng chưa chọn màu cho Phrase nào
 - **THEN** `[search]` không có `colors`
 
+### Requirement: Menu vùng trống của Side Panel
+Chuột phải vào chỗ trống của bất kỳ Side Panel nào của tab log (Scope, Filter, Highlights, Columns) SHALL mở cùng một menu gồm "Copy <tên panel> as View Settings", "Copy View Settings…" và "Paste View Settings…". Ở panel Highlights, các mục sẵn có (Copy all, Paste, Paste and replace all) SHALL vẫn ở trên, ngăn với ba mục này bằng một vạch. Menu chuột phải của tab và của Log Space trên sidebar SHALL NOT có các mục này.
+
+#### Scenario: Cùng menu ở mọi panel
+- **WHEN** người dùng chuột phải vào chỗ trống của panel Columns
+- **THEN** menu có "Copy Columns as View Settings", "Copy View Settings…" và "Paste View Settings…"
+
+#### Scenario: Highlights giữ mục cũ
+- **WHEN** người dùng chuột phải vào chỗ trống của panel Highlights
+- **THEN** menu có Copy all, Paste, Paste and replace all, một vạch, rồi "Copy Highlights as View Settings", "Copy View Settings…", "Paste View Settings…"
+
 ### Requirement: Copy View Settings
-Menu chuột phải của tab Log Space, của tab File View và của Log Space trên sidebar, cùng Command Palette ("View: Copy View Settings…"), SHALL có "Copy View Settings…" mở một sheet gồm một ô tick cho mỗi phần không rỗng, đúng đoạn text sẽ được chép, độ dài của nó, và nút Copy. Đổi ô tick SHALL đổi text xem trước ngay. Copy SHALL chép đúng text đang xem trước vào clipboard. Khi text dài hơn 4.000 ký tự, sheet SHALL báo text dài cho chat. Các ô tick SHALL được nhớ cho lần copy sau. View được copy SHALL là view đang hiện (tab Log Space hoặc File View).
+"Copy View Settings…" (ở menu vùng trống của Side Panel và ở Command Palette, "View: Copy View Settings…") SHALL mở một sheet gồm một ô tick cho mỗi phần không rỗng, đúng đoạn text sẽ được chép, độ dài của nó, và nút Copy. Đổi ô tick SHALL đổi text xem trước ngay. Copy SHALL chép đúng text đang xem trước vào clipboard. Khi text dài hơn 4.000 ký tự, sheet SHALL báo text dài cho chat. Các ô tick SHALL được nhớ cho lần copy sau. View được copy SHALL là view đang hiện (tab Log Space hoặc File View).
 
 #### Scenario: Bỏ một phần
 - **WHEN** người dùng mở "Copy View Settings…", bỏ tick Highlights và bấm Copy
@@ -27,14 +38,14 @@ Menu chuột phải của tab Log Space, của tab File View và của Log Space
 - **THEN** sheet không có ô tick Search
 
 ### Requirement: Copy một phần
-Menu đầu mục Scope, Filter và Highlights SHALL có "Copy … as View Settings", và Command Palette SHALL có "View: Copy Scope as View Settings", "View: Copy Filter as View Settings", "View: Copy Search as View Settings", "View: Copy Highlights as View Settings". Mỗi lệnh SHALL chép ngay, không qua sheet, text chỉ có `[view]` và phần đó, và SHALL hiện toast nói đã chép. "Copy all" của mục Highlights SHALL vẫn chép các dòng rule trần như trước.
+"Copy <tên panel> as View Settings" ở menu vùng trống của panel đó, và các lệnh Command Palette "View: Copy Scope as View Settings", "View: Copy Filter as View Settings", "View: Copy Search as View Settings", "View: Copy Highlights as View Settings", "View: Copy Columns as View Settings", SHALL chép ngay, không qua sheet, text chỉ có `[view]` và phần đó, và SHALL hiện toast nói đã chép. Phần Filter SHALL gồm cả Time Range. "Copy all" của panel Highlights SHALL vẫn chép các dòng rule trần như trước.
 
 #### Scenario: Chỉ Scope
-- **WHEN** người dùng chọn "Copy Scope as View Settings" ở menu đầu mục Scope
+- **WHEN** người dùng chuột phải chỗ trống của panel Scope và chọn "Copy Scope as View Settings"
 - **THEN** clipboard chứa text có `[view]` với `parts = ["scope"]`, có `[scope]`, không có phần nào khác, và toast "Copied the Scope as View Settings" hiện
 
 ### Requirement: Nhận diện View Settings Text khi dán
-Khi bàn phím ở Main View hoặc ở hàng của Bottom View (không ở ô chữ), ⌘V SHALL đọc clipboard và, nếu sau khi làm sạch nó đọc được thành TOML có bảng `[view]` với `version`, SHALL mở sheet Paste; nếu không, ⌘V SHALL làm như trước. Làm sạch SHALL bỏ code fence (```` ``` ````, `~~~`), dấu trích `> ` đầu mọi dòng, khoảng trắng không ngắt và ký tự độ rộng 0, và đổi nháy cong thành nháy thẳng. Menu tab và Command Palette SHALL có "Paste View Settings…"; khi clipboard không phải View Settings Text, nó SHALL báo "The clipboard holds no view settings" và không đổi gì. Ứng dụng SHALL NOT tự đọc clipboard khi không có thao tác dán của người dùng.
+Khi bàn phím ở Main View hoặc ở hàng của Bottom View (không ở ô chữ), ⌘V SHALL đọc clipboard và, nếu sau khi làm sạch nó đọc được thành TOML có bảng `[view]` với `version`, SHALL mở sheet Paste; nếu không, ⌘V SHALL làm như trước. Làm sạch SHALL bỏ code fence (```` ``` ````, `~~~`), dấu trích `> ` đầu mọi dòng, khoảng trắng không ngắt và ký tự độ rộng 0, và đổi nháy cong thành nháy thẳng. Menu vùng trống của Side Panel và Command Palette SHALL có "Paste View Settings…"; khi clipboard không phải View Settings Text, nó SHALL báo "The clipboard holds no view settings" và không đổi gì. Ứng dụng SHALL NOT tự đọc clipboard khi không có thao tác dán của người dùng.
 
 #### Scenario: Dán từ Slack
 - **WHEN** clipboard chứa View Settings Text nằm trong ```` ``` ```` và nháy đã bị đổi thành “ ”, và người dùng bấm ⌘V trên Main View
