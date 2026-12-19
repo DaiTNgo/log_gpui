@@ -153,6 +153,35 @@ impl Drop for PtyProcess {
     }
 }
 
+/// Whether process `pid` is still there (a process of another run of the app,
+/// for the note a crash leaves).
+pub fn process_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: signal 0 only asks whether the process can be signalled.
+        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        /// What `GetExitCodeProcess` answers for a process that has not ended.
+        const STILL_ACTIVE_CODE: u32 = 259;
+        // SAFETY: the calls are made with the arguments their documentation
+        // names; the handle is closed before returning.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(handle, &mut code);
+            CloseHandle(handle);
+            ok != 0 && code == STILL_ACTIVE_CODE
+        }
+    }
+}
+
 /// A Job Object: everything the shell starts is in it, and closing it (the
 /// app quitting or crashing) kills it all.
 #[cfg(windows)]
@@ -207,5 +236,19 @@ mod job {
             // (KILL_ON_JOB_CLOSE).
             unsafe { CloseHandle(self.0) };
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::process_alive;
+
+    #[test]
+    fn a_process_is_alive_until_it_ends() {
+        assert!(process_alive(std::process::id()));
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let id = child.id();
+        child.wait().unwrap();
+        assert!(!process_alive(id));
     }
 }

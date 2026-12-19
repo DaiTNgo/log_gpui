@@ -720,6 +720,14 @@ impl Actor {
                 cleared = true;
             }
         }
+        // ConPTY (Windows) asks where the cursor is as it starts and waits for
+        // the answer; the screen may not exist (the panel is closed), so the
+        // session answers, and the screen is not asked as well.
+        if cfg!(windows) && self.phase == Phase::Starting {
+            for _ in 0..take_cursor_queries(&mut shown) {
+                self.write(CURSOR_REPLY);
+            }
+        }
         if cleared || !shown.is_empty() {
             if self.marks != Marks::Plain {
                 let mut display = self.display.lock().unwrap();
@@ -878,6 +886,30 @@ impl Actor {
     }
 }
 
+/// What a terminal answers to a cursor position query: row 1, column 1.
+const CURSOR_REPLY: &[u8] = b"\x1b[1;1R";
+
+/// Takes every cursor position query (`ESC [ 6 n`) out of `bytes`; how many.
+fn take_cursor_queries(bytes: &mut Vec<u8>) -> usize {
+    const QUERY: &[u8] = b"\x1b[6n";
+    let mut count = 0;
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(QUERY) {
+            count += 1;
+            i += QUERY.len();
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    if count > 0 {
+        *bytes = out;
+    }
+    count
+}
+
 fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -918,7 +950,17 @@ async fn sleep(at: Option<Instant>) {
 
 #[cfg(test)]
 mod tests {
-    use super::cd_target;
+    use super::{cd_target, take_cursor_queries};
+
+    #[test]
+    fn cursor_queries_are_taken_out_and_counted() {
+        let mut b = b"a\x1b[6nb\x1b[6n\x1b[6nc\x1b[1m".to_vec();
+        assert_eq!(take_cursor_queries(&mut b), 3);
+        assert_eq!(b, b"abc\x1b[1m");
+        let mut b = b"plain".to_vec();
+        assert_eq!(take_cursor_queries(&mut b), 0);
+        assert_eq!(b, b"plain");
+    }
 
     #[test]
     fn cd_lines_are_recognised() {

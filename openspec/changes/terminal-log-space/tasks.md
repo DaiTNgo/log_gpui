@@ -51,6 +51,7 @@
 - [x] 6.1 Run the tests related to the new modules (`cargo test --test <name>`), never a full build — `log_core` `terminal::` (39), `log_nsh` lib: held, saved, palette, mcp cmds; `terminal_log_space`, `this_computer`, `terminal`, `terminal_ask_stop`, `live_rule44`, `live_dormant_cache`, `live_watch`, `live_sources_ui_logic`, `open_picker`, `bottom_view`, `commands`: all passed
 - [ ] 6.2 GUI smoke on macOS: `npm run dev`, ⌃C, `docker logs -f`, `flutter run` with `r`, `htop` refused, `ssh` hint
 - [ ] 6.3 GUI smoke on the Windows Cloud PC with PowerShell 7 and 5.1
+- [ ] 6.4 (2026-12-19) Run `crates/log_core/tests/terminal_windows.rs` on the Cloud PC (`cargo test --test terminal_windows -- --test-threads=1`) and read each failure as a finding. It is written, compiles to nothing off Windows, and was NOT compiled or run (no Windows here): PowerShell 7 and 5.1 marks and command line, output without prompt or echo, a 300-character line staying one log line (ConPTY may cut at the pty width: the likeliest failure), Stop and the shell staying, the screen holding the prompt and not the output, the Job Object ending `ping` when the shell ends. Also written for it, not compiled on Windows: `pty::process_alive` (OpenProcess + GetExitCodeProcess, feature `Win32_System_Threading`; the leftover report was a no-op on Windows before) and the session answering ConPTY's cursor position query (`ESC [ 6 n`) while the shell starts, since the panel may not exist yet
 
 ## 7. Archive
 

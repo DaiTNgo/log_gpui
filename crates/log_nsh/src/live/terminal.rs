@@ -374,14 +374,8 @@ pub(super) fn track_running(id: u64, state: &TerminalState) {
 }
 
 /// Whether process `pid` is still there.
-#[cfg(unix)]
 fn process_alive(pid: u32) -> bool {
-    std::process::Command::new("kill").arg("-0").arg(pid.to_string()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
-}
-
-#[cfg(not(unix))]
-fn process_alive(_pid: u32) -> bool {
-    false
+    log_core::terminal::pty::process_alive(pid)
 }
 
 /// The commands an earlier run of the app left running (it crashed: a quit
