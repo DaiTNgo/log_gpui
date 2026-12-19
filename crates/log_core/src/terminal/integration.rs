@@ -132,7 +132,16 @@ pub fn launch(shell: &str, support_dir: &Path) -> io::Result<Launch> {
     }
     launch.env.push(("TERM".into(), "xterm-256color".into()));
     launch.env.push(("LOG_VIEWER_TERMINAL".into(), "1".into()));
+    launch.env.extend(no_pager());
     Ok(launch)
+}
+
+/// No pager: `git log`, `man` and the like print their text, which is the
+/// log, instead of opening `less` (a full-screen program the panel cannot
+/// draw). `GIT_PAGER` wins over git's `core.pager`; the user's rc file may
+/// still set its own.
+fn no_pager() -> [(String, String); 3] {
+    ["PAGER", "GIT_PAGER", "MANPAGER"].map(|name| (name.to_string(), "cat".to_string()))
 }
 
 /// `<shell> -c '<line>'` for a shell that gives no marks: the line runs on
@@ -146,7 +155,7 @@ pub fn one_line(shell: &str, line: &str) -> Launch {
     Launch {
         program: shell.to_string(),
         args,
-        env: vec![("TERM".into(), "xterm-256color".into()), ("LOG_VIEWER_TERMINAL".into(), "1".into())],
+        env: [("TERM".into(), "xterm-256color".into()), ("LOG_VIEWER_TERMINAL".into(), "1".into())].into_iter().chain(no_pager()).collect(),
         kind,
     }
 }
@@ -192,6 +201,16 @@ mod tests {
         let l = launch("/bin/bash", dir.path()).unwrap();
         assert_eq!(l.args[0], "--rcfile");
         assert!(Path::new(&l.args[1]).is_file());
+    }
+
+    #[test]
+    fn the_shell_has_no_pager() {
+        let dir = tempfile::tempdir().unwrap();
+        for l in [launch("/bin/zsh", dir.path()).unwrap(), launch("/bin/bash", dir.path()).unwrap(), one_line("/bin/sh", "git log")] {
+            for name in ["PAGER", "GIT_PAGER", "MANPAGER"] {
+                assert!(l.env.iter().any(|(k, v)| k == name && v == "cat"), "{name} in {:?}", l.env);
+            }
+        }
     }
 
     #[test]
