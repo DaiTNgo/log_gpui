@@ -160,7 +160,7 @@ fn a_plugin_not_installed_is_named_and_opens_settings_plugins(root: &std::path::
     let cfg = root.join("cfg2");
     std::fs::create_dir_all(&cfg).unwrap();
     std::fs::write(cfg.join("log_formats.json"), FORMATS).unwrap();
-    let log = root.join("app.otel.log");
+    let log = root.join("svc.otel.log");
     std::fs::write(&log, "first line\nsecond line\n").unwrap();
     // SAFETY: the first app is gone; nothing else reads the environment now.
     unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", &cfg) };

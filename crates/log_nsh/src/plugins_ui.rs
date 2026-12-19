@@ -17,7 +17,7 @@ use crate::space::Space;
 use crate::state::*;
 use log_core::log_format::LogFormat;
 use log_core::plugin::{Listed, Manifest, Removed};
-use log_core::telemetry::{PluginRef, TelemetrySpec};
+use log_core::telemetry::{PluginRef, ReaderRef};
 use nsh_core::element::desktop::{MenuItem, popup_menu};
 use nsh_core::prelude::*;
 use std::path::PathBuf;
@@ -84,15 +84,15 @@ impl Default for PluginsState {
 
 /// The Reader Plugin `f` reads its lines with, if it names one.
 pub fn reader_plugin(f: &LogFormat) -> Option<&str> {
-    match f.telemetry.as_ref()? {
-        TelemetrySpec::Plugin(p) => Some(p.name.as_str()),
+    match f.reader.as_ref()? {
+        ReaderRef::Plugin(p) => Some(p.name.as_str()),
         _ => None,
     }
 }
 
 /// `f` reading with the plugin `name`, with its settings' defaults.
 pub fn with_reader(mut f: LogFormat, name: &str) -> LogFormat {
-    f.telemetry = Some(TelemetrySpec::Plugin(PluginRef { name: name.to_string(), settings: Default::default() }));
+    f.reader = Some(ReaderRef::Plugin(PluginRef { name: name.to_string(), settings: Default::default() }));
     f
 }
 
@@ -503,7 +503,7 @@ mod tests {
     use super::*;
 
     fn format(id: &str, name: &str) -> LogFormat {
-        LogFormat { id: id.into(), name: name.into(), template: "%{GREEDY:message}".into(), globs: Vec::new(), telemetry: None }
+        LogFormat { id: id.into(), name: name.into(), template: "%{GREEDY:message}".into(), globs: Vec::new(), reader: None, mapping_gone: false }
     }
 
     #[test]

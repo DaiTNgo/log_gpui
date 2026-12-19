@@ -119,7 +119,7 @@ suggest = ["builtin-logcat", "builtin-logcat-time"]   # Log Format gợi ý, hi�
 tag = { type = "string", default = "OTel", label = "Log tag" }
 ```
 
-- Cài = chép thư mục hoặc `.zip` (có `plugin.toml` và `.wasm`) vào `<app data>/plugins/<name>/`. Cài lại cùng tên là cập nhật.
+- Cài = chép thư mục hoặc `.zip` (có `plugin.toml` và `.wasm`) vào `<config>/plugins/<name>/` (thư mục config của app, `LOG_NSH_CONFIG_DIR` nếu có); module đã biên dịch cache ở `<cache>/plugin-modules/`. Cài lại cùng tên là cập nhật.
 - Không có `globs`, không có mẫu dòng đầu (ADR-0037).
 - `api` khác version app có thì bị từ chối khi cài, kèm lý do.
 - App không nhúng plugin nào. Plugin mẫu (`plugins/logcat-otel`, `plugins/json-trace`) và template nằm trong repo để dev build và cài như mọi plugin khác.
@@ -191,6 +191,8 @@ Hiện tại `deliver` lock Assembler mỗi lô, và cứ 250 ms khi version đ�
 - Bản build tăng khoảng 12 MB (đã strip).
 - `cargo check` cho `x86_64-pc-windows-msvc` qua; **chưa chạy trên Windows**.
 
+- Đo lại Assembler sau nhóm 5 (2026-12-19, bản debug như số cũ, `telemetry_assemble::a_million_spans`): push 1 triệu span 0.198 s (trước 0.19 s); bộ nhớ đỉnh 126 MB (trước ~107 MB); bản ghi `Span` vẫn 72 byte (số dòng là `u16`). Phần tăng thêm là `by_src` một mục mỗi bản ghi kèm số dòng và các trace đã đổi trong lô.
+
 Chốt từ số đo:
 - **Cỡ lô**: 4 096 dòng hoặc 1 MB (mỗi lô khoảng 1 ms trong plugin).
 - **Giới hạn bộ nhớ** mỗi phiên: 64 MB (gấp 30 lần đỉnh đo được).
@@ -211,7 +213,7 @@ Chốt từ số đo:
 ## Migration Plan
 
 - Đọc `log_formats.json` cũ: `otlp` → `reader: Otlp`; `columns` → bỏ, đánh dấu để báo. Lưu lại thì không còn `telemetry`.
-- Thư mục `<app data>/plugins/` tạo khi cài plugin đầu tiên.
+- Thư mục `<config>/plugins/` tạo khi cài plugin đầu tiên.
 - Rollback: bản cũ đọc `log_formats.json` mới thì bỏ qua trường `reader` lạ, Log Format không có telemetry.
 
 ## Open Questions

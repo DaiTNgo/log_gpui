@@ -905,11 +905,15 @@ fn preview_files(w: Ws, d: &Draft) -> Vec<(String, std::path::PathBuf)> {
     out
 }
 
-/// The first 20 lines of `path` (each cut to 400 characters), kept per path:
+/// The first 20 lines of `path` (each cut to [`HEAD_LINE_MAX`] characters: whole, as
+/// a reader of telemetry needs them, an OTLP request or a record's Chunks), kept per path:
 /// the preview runs again at every template keystroke and must not open the
 /// file on the UI thread each time. One `metadata` call tells if it changed;
 /// a file that already had its 20 lines only grows at the end, so it is read
 /// again only when it got shorter.
+/// Longest a Preview line is kept; the rows cut what does not fit on screen.
+const HEAD_LINE_MAX: usize = 64 * 1024;
+
 fn head_lines(path: &Path) -> Option<Vec<String>> {
     thread_local! {
         static HEADS: std::cell::RefCell<std::collections::HashMap<std::path::PathBuf, (u64, Vec<String>)>> = Default::default();
@@ -921,7 +925,7 @@ fn head_lines(path: &Path) -> Option<Vec<String>> {
         return hit;
     }
     let file = std::fs::File::open(path).ok()?;
-    let lines: Vec<String> = std::io::BufReader::new(file).lines().take(HEAD).map_while(Result::ok).map(|l| l.chars().take(400).collect()).collect();
+    let lines: Vec<String> = std::io::BufReader::new(file).lines().take(HEAD).map_while(Result::ok).map(|l| l.chars().take(HEAD_LINE_MAX).collect()).collect();
     HEADS.with(|h| {
         let mut h = h.borrow_mut();
         // A handful of files at most are previewed in a session; this only stops it from growing.

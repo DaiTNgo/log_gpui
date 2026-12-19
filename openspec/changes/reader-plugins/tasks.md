@@ -21,19 +21,19 @@
 - [x] 3.3 `Session`: `new(file_name, settings)`, `feed(batch, last)` với khối byte và `lens` dùng lại bộ đệm giữa các lô; trap, quá giờ, quá bộ nhớ thành chẩn đoán `plugin: <lý do>` và phiên dừng
 - [x] 3.4 Kiểm khoảng dòng plugin trả về (trong lô, không chồng nhau trên cùng bản ghi); sai thì bỏ bản ghi, chẩn đoán `plugin: lines out of batch`
 - [x] 3.5 `reread(batch, settings)` không trạng thái, trả bản ghi đầy đủ
-- [x] 3.6 Kho plugin: `<app data>/plugins/<name>/`; cài (chép thư mục hoặc giải nén `.zip`), cài lại là cập nhật, gỡ có thể hoàn tác; app không nhúng plugin nào
+- [x] 3.6 Kho plugin: `<config>/plugins/<name>/`; cài (chép thư mục hoặc giải nén `.zip`), cài lại là cập nhật, gỡ có thể hoàn tác; app không nhúng plugin nào
 - [x] 3.7 Test (`crates/log_core/tests/reader_plugin.rs`): plugin mẫu nhỏ đọc đúng; plugin sai version bị từ chối; plugin vòng lặp vô hạn bị dừng bởi epoch; plugin import WASI fs không nạp được; khoảng dòng sai bị bỏ (đã viết cùng plugin thử `tests/plugin_fixture`, chưa chạy)
 
 ## 4. Log Format chỉ định bộ đọc
 
 - [x] 4.1 `LogFormat.telemetry` thành `reader: Option<ReaderRef>` (`Otlp | Plugin { name, settings }`), `#[serde(default)]` (`ReaderRef::Plugin(PluginRef)` trong `log_core::log_format`, re-export ở `log_core::telemetry`)
 - [x] 4.2 Đọc `log_formats.json` cũ: `{"kind":"otlp"}` → `Otlp`; `{"kind":"columns"}` → bỏ, đánh dấu "từng có mapping"; lưu lại không còn `telemetry` (cờ `mapping_gone` được ghi cho tới khi Save từ trình soạn, để lần lưu vì Log Format khác không làm mất dòng báo)
-- [ ] 4.3 Test: file cấu hình cũ có mapping đọc được, mất mapping sau khi lưu, cờ báo một lần; OTLP giữ nguyên (đã viết `crates/log_core/tests/log_format_reader.rs`, chưa chạy)
+- [x] 4.3 Test: file cấu hình cũ có mapping đọc được, mất mapping sau khi lưu, cờ báo một lần; OTLP giữ nguyên (đã viết `crates/log_core/tests/log_format_reader.rs`, chưa chạy)
 
 ## 5. Assembler: bản ghi nhẹ và span nhiều dòng
 
 - [x] 5.1 `Assembler::push_batch(ReadOut)`: intern từ bảng chuỗi của lô, push bản ghi nhẹ
-- [ ] 5.2 Bản ghi span thêm số dòng cho phần start và phần end; đo lại 1 triệu span (`telemetry_assemble::a_million_spans`), ghi kích thước bản ghi và bộ nhớ đỉnh vào design (code xong: số dòng `u16` nên `Span` vẫn 72 byte; đo chưa chạy)
+- [x] 5.2 Bản ghi span thêm số dòng cho phần start và phần end; đo lại 1 triệu span (`telemetry_assemble::a_million_spans`), ghi kích thước bản ghi và bộ nhớ đỉnh vào design (code xong: số dòng `u16` nên `Span` vẫn 72 byte; đo chưa chạy) (0.198 s, 126 MB đỉnh, `Span` 72 byte; ghi ở design quyết định 10)
 - [x] 5.3 `by_src` một mục mỗi bản ghi kèm số dòng; tra dòng bằng tìm nhị phân + kiểm khoảng
 - [x] 5.4 Test trong `telemetry_assemble.rs`: Chunked Record ba dòng, lookup từ cả ba dòng ra cùng span; Span Start và Span End ở hai khoảng khác nhau ghép đúng (đã viết, chưa chạy)
 
@@ -82,7 +82,7 @@
 - [x] 11.2 Trạng thái trống khi plugin chưa cài: tên plugin và nút mở Settings › Plugins (trạng thái trống có lỗi khác thì hiện lỗi phổ biến nhất)
 - [x] 11.3 Chẩn đoán ghi tên và version plugin (ghép ở tab theo plugin của file `first.file`; `DiagGroup` không mang plugin)
 - [x] 11.4 "OpenTelemetry: Show Traces" trên Log Space không có telemetry: nói vì sao, nút "Choose a Reader Plugin…" (nút trên toast, `ToastAction::ChooseReader`)
-- [ ] 11.5 Cập nhật `crates/log_nsh/tests/otel_tab.rs` (đã viết: plugin chưa cài → tab ghi tên, nút mở Settings › Plugins, trang nằm sau Log Formats; chưa chạy)
+- [x] 11.5 Cập nhật `crates/log_nsh/tests/otel_tab.rs` (đã viết: plugin chưa cài → tab ghi tên, nút mở Settings › Plugins, trang nằm sau Log Formats; chưa chạy)
 
 ## 12. Bỏ Telemetry Mapping
 
@@ -92,6 +92,6 @@
 
 ## 13. Agent và tài liệu
 
-- [ ] 13.1 Xác nhận MCP Server không có tool cài/gỡ plugin hay đổi bộ đọc của Log Format; thêm test nếu có tool sửa Log Format
-- [ ] 13.2 Đối chiếu `CONTEXT.md` (Reader Plugin, Chunk, Chunked Record, Telemetry Mapping retired) và ADR-0037 với những gì đã làm
-- [ ] 13.3 Chạy các test liên quan theo từng nhóm (`cargo test --test <tên>`), không build cả app
+- [x] 13.1 Xác nhận MCP Server không có tool cài/gỡ plugin hay đổi bộ đọc của Log Format; thêm test nếu có tool sửa Log Format (MCP chỉ đọc `log_formats` và chọn Log Format cho Log Space; không có tool cài/gỡ plugin hay sửa bộ đọc, nên không thêm test)
+- [x] 13.2 Đối chiếu `CONTEXT.md` (Reader Plugin, Chunk, Chunked Record, Telemetry Mapping retired) và ADR-0037 với những gì đã làm (sửa design/tasks: plugin nằm ở `<config>/plugins/`)
+- [x] 13.3 Chạy các test liên quan theo từng nhóm (`cargo test --test <tên>`), không build cả app (log_core: reader_plugin, telemetry_*, log_format_reader, log_space_format; log_nsh: --lib, otel_model, otel_plugin, otel_tab, log_format_reader_ui, các test Log Format. `tests/log_format.rs` hỏng từ trước vì menu Order/Sort của change row-order)
