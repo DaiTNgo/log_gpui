@@ -10,7 +10,7 @@ What makes two lines "the same message" was settled in three steps that day. Com
 
 ## Decision
 
-**A pattern is a template mined by Drain from the masked message.** For each Parent Line, the MESSAGE is first masked: Compare's normalizer as it is (UUIDs, hex of eight characters or more, numbers with their unit, dates and times), plus, for Patterns only, the value after `name=` and URLs and paths of two segments or more. The masked message is tokenized on whitespace and fed to a Drain tree (route by token count and the first token; join the most similar template of the leaf when enough tokens are equal; differing positions become wildcards). Threshold and depth are constants, set by measurement. LEVEL, MODULE and Source File are not part of it; Continuation Lines belong to their Parent Line and are not counted; the message is never cut.
+**A pattern is a template mined by Drain from the masked message.** For each Parent Line, the MESSAGE is first masked: Compare's normalizer as it is (UUIDs, hex of eight characters or more, numbers with their unit, dates and times), plus, for Patterns only, the value after `name=` and URLs and paths of two segments or more. The masked message is tokenized on whitespace and fed to a Drain tree (route by token count and the first token; join the most similar template of the leaf when at least half of its tokens are equal constants, a wildcard not counting; differing positions become wildcards). These constants were measured (task 2.3): counting wildcards as equal made general templates swallow unrelated lines; routing by two tokens kept `user bob …` and `user alice …` apart. LEVEL, MODULE and Source File are not part of it; Continuation Lines belong to their Parent Line and are not counted; the message is never cut.
 
 **Static results do not depend on the Row Order.** Lines are fed file by file in the Log Space's file order, each file in line order, so the same files give the same patterns. A Live Log Space feeds lines as received; its templates may grow more general.
 
@@ -41,7 +41,7 @@ What makes two lines "the same message" was settled in three steps that day. Com
 - Patterns group words that change (`user ∅ logged in`) as Loki and Datadog do, and also merge words that carry meaning (`connection ∅ by peer` for closed and reset). The values list makes this visible at once; Focus on this value separates them.
 - A Live pattern's text may become more general while the user reads; its row and its conditions keep their meaning.
 - Messages with a different number of tokens never group (`args: a b` and `args: a b c`).
-- The threshold and the throughput of one Drain consumer on a multi-GB file are not measured yet; both are measured before this ADR is accepted, with one tree per block as the fallback for speed.
+- Measured on the samples: patterns fall 1.2× to 6.6× below masking alone (a desktop app's log 6 186 → 940); one Drain consumer runs at 2–4 M lines/s, so one tree in file order is enough. The constants were chosen on a few logs and should be re-checked on users' logs.
 - Compare is untouched; `compare::normalize` is called by Patterns as its first masking step, so a change there changes both, and its tests guard it.
 - The Scope and the Filter learn a second kind of condition (a template); their sections gain a Patterns card; Saved Scopes may carry pattern conditions.
 - Patterns depends on `main-view-scope`: without the Scope there is no Hide pattern.
