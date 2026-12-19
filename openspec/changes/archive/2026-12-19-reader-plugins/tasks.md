@@ -4,7 +4,7 @@
 - [x] 1.2 Ghi lại: bản release nặng thêm bao nhiêu, thời gian biên dịch plugin lần đầu và khi lấy từ cache
 - [x] 1.3 Đo trên 1 triệu dòng: thời gian và bộ nhớ đỉnh với lô 4 096 dòng / 1 MB, so với cách Telemetry Mapping hiện tại trên cùng file; tách riêng thời gian chép qua ranh giới WASM và thời gian parse trong plugin (đã làm: đường cũ đo bằng regex thay thế, bộ nhớ đo của plugin chứ chưa của cả process; WASM so với native thay cho tách chép/parse)
 - [x] 1.4 Đo thêm: cùng plugin nhưng `list<record { text: string }>` thay cho khối byte, để xác nhận quyết định 2
-- [ ] 1.5 Kiểm tra build và chạy được trên Windows (Cloud PC không GPU): `cargo check` cho `x86_64-pc-windows-msvc` đã qua; còn chạy thật trên Cloud PC
+- [ ] 1.5 Kiểm tra build và chạy được trên Windows (Cloud PC không GPU): `cargo check` cho `x86_64-pc-windows-msvc` đã qua; còn chạy thật trên Cloud PC. Archive 2026-12-19 khi 1.5 vẫn mở: chạy trên Cloud PC sau.
 - [x] 1.6 Ghi số đo vào design.md; chốt cỡ lô, giới hạn bộ nhớ và thời gian mỗi lô. Không chạy được trên Windows hoặc chậm hơn cách mapping cũ thì dừng và xem lại ADR-0037
 
 ## 2. Hợp đồng và model

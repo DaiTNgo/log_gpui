@@ -2,9 +2,7 @@
 
 ## Purpose
 Trình soạn Log Format: màn để tạo và sửa một Log Format, mở thành một tab trong cửa sổ như Settings. Spec này quy định màn hình: cách mở, bố cục, bảng Fields, Preview, thư viện Format Token và cách lưu. Cú pháp template, danh sách Format Token, luật báo lỗi khi gõ và cách đọc dòng không khớp do spec `log-format` của change `custom-columns` quy định; spec này không nhắc lại.
-
 ## Requirements
-
 ### Requirement: Mở trình soạn thành một tab
 Hệ thống SHALL mở trình soạn Log Format thành một tab ở vùng giữa của cửa sổ, tên là tên Log Format, kèm dòng phụ "Log Format". Tab mở từ nút Edit… của một mục, hoặc từ nút "+ New Log Format", ở trang Settings › Log Formats. Mở trình soạn SHALL NOT đóng tab Settings. Mỗi Log Format SHALL có tối đa một tab trình soạn; mở lại một Log Format đang có tab SHALL chuyển tới tab đó. Đóng tab trình soạn khi tab Settings còn mở SHALL chuyển về tab Settings.
 
@@ -69,15 +67,20 @@ Khác với Settings, sửa trong trình soạn SHALL NOT áp vào các file đa
 - **THEN** app hỏi Save, Discard hay Cancel trước khi đóng
 
 ### Requirement: Phần Telemetry
-Phần Telemetry SHALL mặc định gập, với dòng tiêu đề "Telemetry: none" khi Log Format chưa có Telemetry Mapping. Mở ra, phần này SHALL có: danh sách quy tắc phân loại dòng (điều kiện trên cột → loại bản ghi), thêm, xoá và kéo đổi thứ tự được; và cho mỗi loại bản ghi đang dùng, một bảng field đích với nguồn (chọn cột của bảng Fields, đường dẫn JSON, hằng số hoặc tên Source File) và bộ chuyển đổi. Field bắt buộc chưa gán SHALL được đánh dấu. Log Format dựng sẵn "OTLP JSON Lines" SHALL ghi "Telemetry: OTLP (built-in)" và SHALL NOT sửa được phần này. Telemetry Mapping SHALL được lưu cùng Log Format bằng nút Save như mọi phần khác.
+Phần Telemetry SHALL mặc định gập, với dòng tiêu đề "Telemetry: none" khi Log Format chưa có bộ đọc telemetry, "Telemetry: OTLP (built-in)" khi bộ đọc là OTLP JSON Lines, và "Telemetry: <plugin> <version>" khi là một Reader Plugin. Mở ra, phần này SHALL có ô chọn "Read with" gồm None, OTLP JSON Lines, mọi Reader Plugin đã cài, và mục "Install Plugin…" mở việc cài plugin. Khi chọn một Reader Plugin, phần này SHALL hiện settings của plugin theo manifest của nó (ô chữ, ô số hay công tắc, có nhãn và giá trị mặc định). Log Format dựng sẵn "OTLP JSON Lines" SHALL ghi "Telemetry: OTLP (built-in)" và SHALL NOT sửa được phần này. Bộ đọc và settings SHALL được lưu cùng Log Format bằng nút Save như mọi phần khác. Log Format từng có Telemetry Mapping SHALL hiện một lần, ở phần này, rằng Telemetry Mapping không còn và cần chọn bộ đọc trong "Read with".
 
-#### Scenario: Field bắt buộc chưa gán
-- **WHEN** có quy tắc `→ Span` mà field span id chưa có nguồn
-- **THEN** dòng span id trong bảng field của Span được đánh dấu là bắt buộc và chưa gán
+#### Scenario: Chọn plugin và settings
+- **WHEN** người dùng chọn `logcat-otel` trong "Read with" của Log Format "Logcat (threadtime)"
+- **THEN** phần Telemetry hiện ô "Log tag" với giá trị mặc định `OTel`, và tiêu đề ghi "Telemetry: logcat-otel 0.1.0"
+
+#### Scenario: Mapping cũ
+- **WHEN** người dùng mở trình soạn của Log Format từng có Telemetry Mapping
+- **THEN** phần Telemetry ghi "Telemetry: none" kèm một dòng báo Telemetry Mapping không còn, và dòng báo đó không hiện lại sau khi Save
 
 ### Requirement: Preview của Telemetry
-Khi Log Format có Telemetry Mapping, Preview SHALL ghi thêm, cho các dòng đang preview, số Span, số Log Record, số dòng Skip và số lỗi. Mỗi dòng của Preview SHALL có nhãn loại bản ghi mà nó sinh ra. Rê chuột lên dòng có lỗi SHALL hiện field và lý do lỗi.
+Khi Log Format có bộ đọc telemetry, Preview SHALL đọc các dòng đang preview bằng bộ đọc đó (với Reader Plugin là settings đang soạn, chưa cần Save) và SHALL ghi thêm số Span, số Log Record, số dòng không thành bản ghi và số lỗi. Mỗi dòng của Preview SHALL có nhãn loại bản ghi mà nó thuộc về; các Chunk của một Chunked Record SHALL có chung một nhãn. Rê chuột lên dòng có lỗi SHALL hiện field và lý do lỗi. Plugin lỗi hay quá thời gian trên Preview SHALL được ghi trên Preview, không làm treo trình soạn.
 
 #### Scenario: Đếm trên Preview
-- **WHEN** Preview có 20 dòng, trong đó 8 dòng sinh Span, 11 dòng sinh Log Record và 1 dòng Span thiếu span id
-- **THEN** Preview ghi "8 spans · 11 logs · 0 skipped · 1 error", và dòng thiếu span id có nhãn lỗi
+- **WHEN** Preview có 20 dòng, trong đó 6 dòng là Chunk của 2 span, 11 dòng sinh Log Record, 2 dòng không thành bản ghi và 1 dòng là span thiếu span id
+- **THEN** Preview ghi "2 spans · 11 logs · 2 skipped · 1 error", ba Chunk của mỗi span có chung một nhãn span, và dòng thiếu span id có nhãn lỗi
+
