@@ -55,7 +55,7 @@
 
 ## 7. Archive
 
-- [x] 4.9 (2026-12-19) The panel has one size and no Stop button: maximize (⌃⇧`, the button, the saved size, the `log_terminal.maximize` Command) and Stop removed; the screen is 3 rows; ⌃C is the way to stop — GUI tests use ⌃C and the status row ("· running ·"), and check the panel stays inside the window and shows neither button. A command that ignores ⌃C is no longer killed after 2 s by the app (spec and design say so; the core still can, `Control::Stop`)
+- [x] 4.9 (2026-12-19) The panel has one size and smaller margins: maximize (⌃⇧`, the button, the saved size, the `log_terminal.maximize` Command) removed; the screen is 3 rows; the status row shows only when there is something to say or a command runs; Stop is kept (shown while a command runs; `less` ends with it) and ⌃C on the screen is the shell's — GUI tests use both, check the panel stays inside the window, is under 110 px high when idle, and has no size button
 
 - [ ] 7.1 Sync the `terminal-log-space` spec into `openspec/specs/`
 - [ ] 7.2 Replace "the app runs no command on This Computer" in the `this-computer` capability (or its archived spec) with the Log Terminal exception; keep "Follow output of a program"

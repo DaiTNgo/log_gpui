@@ -130,7 +130,7 @@ fn collapse(w: Ws) {
 /// What the panel says of how the shell stands, besides the prompt.
 pub fn status_text(state: &TerminalState) -> String {
     if state.full_screen {
-        return "Full-screen program: use your own terminal · ⌃C or q to leave".to_string();
+        return "Full-screen program (not drawn here) · Stop ends it".to_string();
     }
     match state.phase {
         Phase::Stopped => "Shell stopped · Enter to start".to_string(),
@@ -243,8 +243,8 @@ fn panel_holder(w: Ws) -> View {
             .child(
                 view()
                     .w(px(width))
-                    .p(px(sp::MD))
-                    .gap(px(sp::SM))
+                    .p(px(sp::SM))
+                    .gap(px(sp::XS))
                     .rounded(px(radius::LG))
                     .border_1()
                     .border_color(rgb(pal::LINE.get()))
@@ -260,7 +260,7 @@ fn panel_holder(w: Ws) -> View {
 /// shell's state.
 fn panel(w: Ws) -> View {
     let shown_id = computed(move || logic::shown(w).map(|(id, _)| id));
-    view().gap(px(sp::SM)).child(dynamic(move || match shown_id.get() {
+    view().gap(px(sp::XS)).child(dynamic(move || match shown_id.get() {
         Some(id) => screen(w, id),
         None => view(),
     })).child(dynamic(move || body(w)))
@@ -343,18 +343,26 @@ fn screen(w: Ws, id: u64) -> View {
         .child(term.flex_1())
 }
 
-/// The status and the pending line; the notes and the SSH hint: made again with every change of the shell's state.
+/// The status, the pending line and Stop; the notes and the SSH hint: made again with every change of the shell's state.
 fn body(w: Ws) -> View {
     let t = w.live.terminal;
     let Some((_, state)) = logic::shown(w) else { return view() };
-    let mut v = view().gap(px(sp::SM));
+    let running = state.phase == Phase::Running;
+    let mut v = view().gap(px(sp::XS));
     let status = status_text(&state);
-    let mut row = view().flex_row().items_center().gap(px(sp::MD)).min_h(px(ROW_H)).px(px(sp::SM));
-    row = row.child(ui(status).flex_1().truncate().text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())).test_id("log-terminal-status"));
-    if !state.pending.is_empty() {
-        row = row.child(mono(state.pending.clone()).text_size(px(font::SM)).text_color(rgb(pal::WARN_TEXT.get())).test_id("log-terminal-pending"));
+    // Nothing to say (an idle shell, no greeting): no row, so the panel is no taller than its screen.
+    if !status.is_empty() || !state.pending.is_empty() || running {
+        let mut row = view().flex_row().items_center().gap(px(sp::MD)).min_h(px(ROW_H)).px(px(sp::SM));
+        row = row.child(ui(status).flex_1().truncate().text_size(px(font::CAP)).text_color(rgb(pal::MUTED.get())).test_id("log-terminal-status"));
+        if !state.pending.is_empty() {
+            row = row.child(mono(state.pending.clone()).text_size(px(font::SM)).text_color(rgb(pal::WARN_TEXT.get())).test_id("log-terminal-pending"));
+        }
+        // Stop: ⌃C, and the program is killed if it stays (vim and other full-screen programs do not leave on ⌃C).
+        if running {
+            row = row.child(crate::term_input::stop_button("log-terminal-stop", move || logic::stop(w)));
+        }
+        v = v.child(row);
     }
-    v = v.child(row);
     if let Some(note) = note_text(&state) {
         v = v.child(ui(note).text_size(px(font::CAP)).text_color(rgb(pal::HINT.get())).px(px(sp::SM)).test_id("log-terminal-note"));
     }

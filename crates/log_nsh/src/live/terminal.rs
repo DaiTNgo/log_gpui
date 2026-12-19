@@ -166,6 +166,13 @@ pub fn resize(w: Ws, cols: u32, rows: u32) {
     }
 }
 
+/// Stop: ⌃C to what runs (killed after 2 s if it stays: vim does not leave on ⌃C).
+pub fn stop(w: Ws) {
+    if let Some(link) = shown(w).and_then(|(id, _)| link_of(id)) {
+        link.send(Control::Stop);
+    }
+}
+
 /// A command line is new in the Terminal Log Space `id` (it comes with the
 /// shell's mark; a quick one may be over before the app looks): an `ssh` line
 /// to a host no Device has is offered as a Device.

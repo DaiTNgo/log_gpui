@@ -114,6 +114,19 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     assert!(has(&app, "hello-from-the-pty"), "the lines of the first Run stay: {:?}", texts(&app));
     until(&mut app, "a Break says how it ended", |a| mentions(a, "exit 130"));
 
+    // ---- Stop is there while a command runs: ⌃C, and the program is killed if it stays (vim does not leave on ⌃C).
+    run_line(&mut app, "sleep 60");
+    until(&mut app, "Stop shows while it runs", |a| shows(a, "id:log-terminal-stop"));
+    press(&mut app, "log-terminal-stop");
+    until(&mut app, "Stop ended it", |a| !running(a) && !shows(a, "id:log-terminal-stop"));
+    until(&mut app, "a Break says it was stopped", |a| mentions(a, "stopped"));
+
+    // ---- A full-screen program (less: ⌃C does not make it leave) says so, and Stop ends it.
+    run_line(&mut app, "less /etc/hosts");
+    until(&mut app, "the panel says a full-screen program runs", |a| mentions(a, "Full-screen program"));
+    press(&mut app, "log-terminal-stop");
+    until(&mut app, "Stop ended less", |a| !running(a) && !mentions(a, "Full-screen program"));
+
     // ---- A program that reads: what is typed goes to it as keys.
     run_line(&mut app, "cat");
     until(&mut app, "cat runs", |a| running(a));
@@ -140,7 +153,9 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     assert!(b.origin.x.0 >= 0.0 && b.origin.x.0 + b.size.width.0 <= 1400.0, "the panel stays inside the window: {b:?}");
     let screen = app.screen().layout("id:log-terminal-screen").unwrap().unwrap().bounds;
     assert!(screen.size.height.0 <= 3.0 * 18.0 + 24.0, "the screen is about three rows: {screen:?}");
-    assert!(!shows(&app, "id:log-terminal-size") && !shows(&app, "id:log-terminal-stop"), "no size button and no Stop button");
+    assert!(b.size.height.0 < 110.0, "an idle panel is no taller than its screen and its margins: {b:?}");
+    assert!(!shows(&app, "id:log-terminal-size"), "no size button");
+    assert!(!shows(&app, "id:log-terminal-stop"), "Stop only while a command runs");
 
     // ---- What is typed at the prompt is drawn by the shell on the screen (not yet run, so it is on no log row); ⌃U is the shell's: it clears the line.
     app.type_text("id:log-terminal-screen", "echo partial-typed").unwrap();
