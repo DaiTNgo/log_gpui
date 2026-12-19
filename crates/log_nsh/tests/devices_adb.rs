@@ -288,7 +288,6 @@ fn adb_devices_in_the_dock() {
     until(&mut app, "its menu closed", |a| !shows(a, "id:dev-m-logcat-follow"));
 
     // ---- A name with a quote and a semicolon is deleted alone.
-    app.press("id:dev-path").unwrap();
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/sdcard/Download/").unwrap();
     app.submit("id:dev-path").unwrap();
@@ -328,13 +327,11 @@ fn adb_devices_in_the_dock() {
     assert_eq!(fake.installs().len(), 2, "a drop does not install: {:?}", fake.installs());
 
     // ---- A folder adb may not read says so, not an empty list.
-    app.press("id:dev-path").unwrap();
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/data/").unwrap();
     app.submit("id:dev-path").unwrap();
     until(&mut app, "the sentence", |a| shows(a, "id:dev-list-error") && has_part(a, "pixel does not let adb read /data/"));
     assert!(shows(&app, "id:dev-logcat"), "the logcat row is there in every folder: {:?}", texts(&app));
-    app.press("id:dev-path").unwrap();
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/sdcard/").unwrap();
     app.submit("id:dev-path").unwrap();

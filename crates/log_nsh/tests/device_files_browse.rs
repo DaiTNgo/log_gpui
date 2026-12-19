@@ -2,7 +2,7 @@
 //! 7b, 7c): sorting by the header, the quick Filter, Home, the Permissions
 //! column, symlinks, clicks that select, the list's keys and type-ahead,
 //! the menus (a row's, the empty space's), names typed on the row, Back
-//! and Forward, the path's breadcrumb and suggestions, Open in Shell. Headless (`nsh-testing`), over a `FakeRemote`: no network.
+//! and Forward, the path field and its suggestions, Open in Shell. Headless (`nsh-testing`), over a `FakeRemote`: no network.
 //! Its own test binary: the config folder and the fake are per process.
 
 use log_core::remote::server::{AuthMethod, Server, ServerStore};
@@ -294,33 +294,28 @@ fn device_files_browse() {
     app.press_key("alt+up").unwrap();
     until(&mut app, "up again", |a| shows(a, "id:dev-file-app.log"));
 
-    // ---- The path: a breadcrumb; a click makes it a field; a folder goes there only on Enter.
-    assert!(shows(&app, "id:dev-crumb-api") && shows(&app, "id:dev-crumb-var"), "{:?}", texts(&app));
-    app.press("id:dev-path").unwrap();
-    until(&mut app, "the field", |a| a.screen().count("id:dev-path").unwrap_or(0) > 0 && shows(a, "id:dev-path-hint") && !shows(a, "id:dev-crumb-api"));
+    // ---- The path is a field; a folder goes there only on Enter.
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/var/log/api/o").unwrap();
+    until(&mut app, "the field is edited", |a| has_part(a, "Enter goes there"));
     until(&mut app, "a folder suggested", |a| shows(a, "id:dev-suggest-old"));
     // A press on a suggestion takes it: the field stays a field, and goes on from the folder.
     app.press("id:dev-suggest-old").unwrap();
     settle(&mut app, 400);
-    assert!(shows(&app, "id:dev-path-hint") && !shows(&app, "id:dev-crumb-api") && !shows(&app, "id:dev-suggest-old"), "a press on a suggestion completes it: {:?}", texts(&app));
+    assert!(has_part(&app, "Enter goes there") && !shows(&app, "id:dev-suggest-old"), "a press on a suggestion completes it: {:?}", texts(&app));
     app.press_key("tab").unwrap();
     settle(&mut app, 500);
     assert!(shows(&app, "id:dev-file-app.log"), "typing does not go there: {:?}", texts(&app));
     app.submit("id:dev-path").unwrap();
     until(&mut app, "Enter goes there", |a| shows(a, "id:dev-file-x.log"));
-    assert!(shows(&app, "id:dev-crumb-old"), "the breadcrumb again: {:?}", texts(&app));
-    app.press("id:dev-crumb-api").unwrap();
-    until(&mut app, "a part of the breadcrumb goes there", |a| shows(a, "id:dev-file-app.log"));
+    app.press("id:dev-up").unwrap();
+    until(&mut app, "Up goes there", |a| shows(a, "id:dev-file-app.log"));
     // A glob in this folder dims what it does not match at once; Esc puts the path back.
-    app.press("id:dev-path").unwrap();
-    settle(&mut app, 200);
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/var/log/api/w*").unwrap();
     until(&mut app, "the glob picks", |a| has(a, "w* in /var/log/api/ — 2 files now"));
     app.press_key("escape").unwrap();
-    until(&mut app, "Esc: the path as it was", |a| shows(a, "id:dev-crumb-api") && !has_part(a, "w* in"));
+    until(&mut app, "Esc: the path as it was", |a| !has_part(a, "w* in") && !has_part(a, "Enter goes there"));
 
     // ---- The empty space: a click selects nothing; a right click opens the folder's menu.
     app.press("id:dev-file-app.log").unwrap();
@@ -394,8 +389,6 @@ fn device_files_browse() {
     // ---- Follow logs in it, on a folder with no .log file yet: Files waits (Cancel stops it),
     // and follows the first one that comes.
     app.press("id:tab-page-device-prod-2").unwrap();
-    settle(&mut app, 200);
-    app.press("id:dev-path").unwrap();
     settle(&mut app, 200);
     app.clear("id:dev-path").unwrap();
     app.type_text("id:dev-path", "/var/log/api/").unwrap();
