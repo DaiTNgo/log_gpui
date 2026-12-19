@@ -194,9 +194,10 @@ pub struct Live {
     /// Edit… on a Remote File or a Live Glob.
     pub edit: edit::EditState,
     running: Signal<bool>,
-    /// The Device a Live Log Space is signing in to: its questions (password,
-    /// host key) show as a dialog over the window while it asks.
-    pub signin: Signal<Option<String>>,
+    /// The Device being signed in to, and who asked for it: its questions
+    /// (password, host key) show as a dialog over the window while it asks. The
+    /// dialog belongs to its owner and goes with it ([`install_sign_in_owner`]).
+    pub signin: Signal<Option<SignIn>>,
     /// For each tab (its Log Space, file and View), the ERROR lines its Log
     /// Space had when it last showed or was left (`watch::new_errors`).
     pub(crate) seen: Signal<HashMap<(u64, Option<usize>, ViewId), u64>>,
@@ -309,8 +310,43 @@ pub fn followed_files_on(w: Ws, id: u64, device: &str) -> Vec<String> {
     })
 }
 
+/// A Device the user is asked to sign in to (the dialog of [`ui::sign_in_overlay`]), and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignIn {
+    pub device: String,
+    pub owner: SignInOwner,
+}
+
+/// Who needs the sign-in: the dialog lasts as long as its owner does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SignInOwner {
+    /// A Live Log Space (its id) that reads a file on the Device: it ends when the space stops reading.
+    Space(u64),
+    /// A Reload of copies on the Device: it ends the question itself (`devices::when_connected`).
+    Reload,
+}
+
 pub fn is_live(w: Ws, id: u64) -> bool {
     w.live.info.with(|m| m.contains_key(&id))
+}
+
+/// Whether a file of `info` waits to reconnect: it lost its connection, its
+/// Device needs a sign-in, or a browser cannot be used. The same files
+/// `Reconnect` (`retry_space`) tries at once.
+pub fn waits_to_reconnect(info: &Info) -> bool {
+    use log_core::live::SourceStatus as S;
+    info.files.iter().any(|f| {
+        f.lost.is_some()
+            || matches!(&f.state, S::NeedsSecret | S::AuthFailed | S::SignInRequired(_))
+            || matches!(&f.state, S::Error(e) if e.contains("Host key not trusted"))
+            || (f.what.is_browser() && matches!(f.state, S::Error(_)))
+    })
+}
+
+/// Whether the Live Log Space `id` has a file that waits to reconnect (the
+/// "Reconnect" item of its menus shows then).
+pub fn can_reconnect(w: Ws, id: u64) -> bool {
+    w.live.info.with(|m| m.get(&id).is_some_and(waits_to_reconnect))
 }
 
 /// What the Log Spaces sidebar shows of a Live Log Space.
@@ -1346,7 +1382,7 @@ fn sign_in(w: Ws, id: u64) {
         if w.dev.get(&device).is_none() || matches!(w.dev.rt_of(&device).conn, crate::devices::Conn::Connecting | crate::devices::Conn::On) {
             continue;
         }
-        w.live.signin.set(Some(device.clone()));
+        w.live.signin.set(Some(SignIn { device: device.clone(), owner: SignInOwner::Space(id) }));
         crate::devices::connect_quiet(w, &device);
     }
     // Connected meanwhile (here or by the Device's tab): the files that waited read again.
@@ -1356,7 +1392,7 @@ fn sign_in(w: Ws, id: u64) {
             sign_ins(id, |ls| ls.signed_in(&device));
         }
     }
-    if let Some(n) = w.live.signin.get_untracked() {
+    if let Some(SignIn { device: n, .. }) = w.live.signin.get_untracked() {
         if w.dev.rt_of(&n).conn != crate::devices::Conn::Connecting {
             w.live.signin.set(None);
         }
@@ -1991,10 +2027,46 @@ pub fn install(w: Ws) {
     picker::install(w);
     android::install(w);
     picker::install_leave(w);
+    install_sign_in_owner(w);
     watch::install(w);
     new_lines::install(w);
     edit::install(w);
     crate::copy_one_file::install(w);
+}
+
+/// Whether the Live Log Space `id` reads now (it has its files and is not Dormant).
+fn reading(id: u64) -> bool {
+    read_space(id, |ls| !ls.dormant && !ls.files.is_empty()).unwrap_or(false)
+}
+
+/// The sign-in dialog belongs to the Live Log Space that asked for it: when
+/// that space stops reading (its last tab closed, it was removed, or it went
+/// Dormant) the dialog goes with it, its question answered Cancel. Another
+/// space still waiting for the same Device takes the dialog over instead.
+/// A Reload's dialog is its own to end.
+pub fn install_sign_in_owner(w: Ws) {
+    effect(move || {
+        let Some(SignIn { device, owner: SignInOwner::Space(id) }) = w.live.signin.get() else { return };
+        // Runs again when a Live Log Space starts or stops reading.
+        w.live.info.with(|_| ());
+        untracked(|| {
+            if reading(id) {
+                return;
+            }
+            let heir = spaces(w).into_iter().map(|(id, _)| id).find(|id| reading(*id) && read_space(*id, |ls| ls.files.iter().any(|f| f.asked && f.device == device)).unwrap_or(false));
+            if let Some(next) = heir {
+                w.live.signin.set(Some(SignIn { device, owner: SignInOwner::Space(next) }));
+                return;
+            }
+            // The same as the dialog's Cancel.
+            if w.dev.rt_of(&device).host_key.is_some() {
+                crate::devices::trust(w, &device, false);
+            } else {
+                crate::devices::answer(w, &device, None);
+            }
+            w.live.signin.set(None);
+        });
+    });
 }
 
 /// What the Terminal takes before a command runs on the Live Log Space

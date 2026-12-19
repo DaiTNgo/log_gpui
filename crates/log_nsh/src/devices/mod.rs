@@ -1421,7 +1421,7 @@ fn reload_began(w: Ws, name: &str) {
     if quiet {
         // A question while signing in is asked in the sign-in dialog, over whatever shows.
         if w.live.signin.with_untracked(Option::is_none) {
-            w.live.signin.set(Some(name.to_string()));
+            w.live.signin.set(Some(crate::live::SignIn { device: name.to_string(), owner: crate::live::SignInOwner::Reload }));
         }
         connect_quiet(w, name);
     }
@@ -1458,7 +1458,7 @@ fn when_connected(w: Ws, name: String, retries: u32, then: Box<dyn FnOnce(Result
             return;
         }
     };
-    if w.live.signin.get_untracked().as_deref() == Some(name.as_str()) {
+    if w.live.signin.get_untracked().is_some_and(|s| s.device == name) {
         w.live.signin.set(None);
     }
     then(r);
