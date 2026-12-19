@@ -109,6 +109,11 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     until(&mut app, "a Break says it stopped", |a| mentions(a, "stopped"));
 
     // ---- A program that reads: what is typed goes to it as keys.
+    // ---- ⌃C on the screen interrupts like in any terminal (not only Stop).
+    run_line(&mut app, "sleep 60");
+    until(&mut app, "sleep runs", |a| shows(a, "id:log-terminal-stop"));
+    app.press_key("ctrl+c").unwrap();
+    until(&mut app, "⌃C ended it", |a| !shows(a, "id:log-terminal-stop"));
     run_line(&mut app, "cat");
     until(&mut app, "cat runs", |a| shows(a, "id:log-terminal-stop"));
     app.type_text("id:log-terminal-screen", "raw-words\n").unwrap();
