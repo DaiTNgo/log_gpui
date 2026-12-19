@@ -6,6 +6,7 @@
 ## 2. Core: shared normalizer and pattern table (`log_core`)
 
 - [ ] 2.1 Move `normalize`, `Normalized`, `BLANK` from `compare.rs` to a new `log_core::pattern` module with a `NORMALIZER_VERSION`; Compare calls it there. `tests/compare_runs.rs` passes unchanged.
+- [ ] 2.1a Add the two rules of design D10 (`name=` values, quoted to the closing quote, empty kept; URLs and paths of two segments or more, trailing `.`/`,` outside) with their value ranges; `NORMALIZER_VERSION = 2`. Tests: `user=u41`/`user=u4` equal, `sessionId=null` equal to `sessionId=abc`, `msg="a b" end`, `name= x` kept, `/health` kept, `/api/v1/orders/52` blanked, `see https://x.io/a.` keeps the dot; `words_that_merely_hold_digits_are_not_merged` still passes; a Compare test where two lines differing only by a URL match with the URL yellow.
 - [ ] 2.2 Pattern table: 64-bit hash of the normalized text → pattern id; per pattern its `RowSet`, highest level, first line, module/file tallies (≤ 6); cap at 10 000 with an "Other messages" id. Unit tests: same pattern for different numbers/UUIDs/times; `5xx` vs `4xx` differ; empty message; cap.
 - [ ] 2.3 Parent Lines only: Continuation Lines take no pattern; lines before the first timestamp get one but are flagged not hideable; a Chunked Record uses the whole record text.
 - [ ] 2.4 Per-line pattern ids kept beside the Line Index while Patterns is in use; rebuild the per-pattern `RowSet`s from them on a view rebuild without reading text.
@@ -46,5 +47,5 @@
 
 ## 8. Docs
 
-- [ ] 8.1 `CONTEXT.md`: add Pattern, Patterns (group), Pattern condition, New since; reword Bottom View (group list), Scope and Filter (pattern conditions), Compare (shared normalizer).
+- [ ] 8.1 `CONTEXT.md`: add Pattern, Patterns (group), Pattern condition, New since; reword Bottom View (group list), Scope and Filter (pattern conditions), Compare (shared normalizer; its "message with … blanked out" now also names `name=` values and URLs/paths).
 - [ ] 8.2 Settle ADR-0042 (status Accepted) once the open questions are answered.

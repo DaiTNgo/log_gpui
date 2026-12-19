@@ -24,6 +24,20 @@ Patterns (share of patterns seen only once):
 | Claude in-app browser | 3 372 | 21 (23%) | 19 | 21 | 17 | 20 | 15 |
 | claude.ai web console | 12 826 | 111 (45%) | **53** | 111 | 95 | 104 | 40 (22%) |
 
+## Option B measured (both `key=` and path/url, as chosen)
+
+Same samples, the two rules together on top of Compare's normalizer (quoted values after `name=` blanked to their closing quote; a path needs two segments):
+
+| Log | Lines | Compare | B |
+|---|---:|---:|---:|
+| big-1m (synthetic) | 1 000 000 | 50 | 1 |
+| otel-demo | 82 | 16 | 16 |
+| macOS install.log | 15 493 | 1 220 | 833 (39% once) |
+| macOS wifi.log | 4 348 | 57 | 53 |
+| Claude app main logs | 171 261 | 7 088 | 6 186 (61% once) |
+| Claude in-app browser | 3 372 | 21 | 17 |
+| claude.ai web console | 12 826 | 111 | 95; the preload warning is one pattern of 11 573 lines |
+
 ## What it says
 
 - **Compare's normalizer alone already does most of the work**: 4 348 → 57 (wifi), 3 372 → 21, 12 826 → 111, 171 261 → 7 088 (4%). The top patterns read well (`retry ∅/∅ for order ∅: gateway answered ∅`, `Processed events, count[ ∅], @[∅], took ∅`).
@@ -33,9 +47,9 @@ Patterns (share of patterns seen only once):
   - Words with digits (generated ids like `local_…`, `conn#7`): the largest gain on the app log (7 088 → 4 408).
 - **Over-merging seen**: quoted strings also blank names that are not values (macOS dispatch queue names `dq:'com.apple….q'`, `(reading 'updateWorldMatrix')`), and digit-words blanks identifiers (`ttys001`, tool names holding digits). These are the merges Compare must not make: two different lines would match.
 - **The long tail stays**: even with all four rules, 22–45% of patterns are seen once. Sorting by count keeps them at the end; they are the "unusual" lines a user may want (sort by First, New since).
-- **Cap**: the real app log reaches 7 088 patterns in 171 k lines with Compare's normalizer. A log of a few million such lines may reach the 10 000 cap; with `key=` + path/url it would be about a tenth lower.
+- **Cap**: the real app log reaches 7 088 patterns in 171 k lines with Compare's normalizer. A log of a few million such lines may reach the 10 000 cap; with `key=` + path/url it is 13% lower (6 186).
 
-## Recommendation (for the user to decide)
+## Recommendation (user chose option B = 1 + 2 + 3 on 2026-12-19)
 
 1. Add **`key=` values** and **URLs/paths** to the shared normalizer: both are values by construction, both help Compare too (a different URL or `user=` already shows as a yellow value), the over-merge risk is low.
 2. Do **not** blank quoted strings: they hold names as often as values.

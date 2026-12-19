@@ -17,11 +17,11 @@ Marked *(inferred)* below: choices the user has not stated, made here to keep th
 **Goals:**
 - One list that says, for each kind of message, how often, since when, until when and in what rhythm.
 - From that list, remove noise from the overview, or look only at one kind, in one press each, with Undo.
-- Same answer as Compare would give about "is this the same line": one normalizer.
+- Same answer as Compare would give about "is this the same line": one normalizer, extended once for both (D10).
 - Work on a multi-GB file and on a busy Live Log Space without blocking the UI or holding text.
 
 **Non-Goals:**
-- Clustering similar patterns (Drain, edit distance) or blanking words that are not values (user names, paths, `key=value` values). See Open Question 1.
+- Clustering similar patterns (Drain, edit distance), blanking quoted strings, or blanking words that merely hold a digit (`u41`, `conn#7`, `ttys001`). Measured and set aside (`measurements.md`).
 - Patterns across Log Spaces, or "new compared to another run" (Compare does that).
 - Alerts, thresholds, notifications on a new pattern.
 - A pattern as a Highlight Rule, a Search Term or an Overview Ruler lane.
@@ -41,7 +41,7 @@ A new group **Patterns**, one tab, no `+` (there is one list per Log Space), alw
 - **Hidden patterns** (Hide pattern) are not in the Main View's rows, so they would vanish from the list; they are listed in a folded section at the end, "Hidden from the Main View (n)", counted over every held line, each with **Show again**. Otherwise the user could not see or undo them from here.
 
 ### D3. The key of a pattern
-- The key is **the normalized MESSAGE of the Parent Line**, with the normalizer Compare uses, unchanged. One normalizer means Compare and Patterns agree on what "the same line" is, and its list of replacements is already fixed and tested.
+- The key is **the normalized MESSAGE of the Parent Line**, with the normalizer Compare uses, extended by two rules for both (D10): the value after `name=` and URLs/paths. One normalizer means Compare and Patterns agree on what "the same line" is.
 - `normalize` moves from `compare.rs` to `log_core::pattern::normalize` (Compare calls it there). A version number goes with it; a Scope or Filter that holds pattern conditions written by another version still applies them by text (D6), and a change of version is called out in the ADR.
 - **Not in the key:** LEVEL, MODULE, Source File *(inferred)*. The same text at INFO and at ERROR is rare, and the user asked for "this error appears 3 214 times", which is about the message. The row shows the **highest LEVEL** among its lines (so an ERROR pattern stands out and can be sorted first), and its tooltip lists the MODULEs and Source Files it comes from with their counts (at most 5, "+n more"). Compare keeps (Source File, message): it pairs lines of one file; Patterns groups across files on purpose. See Open Question 2.
 - **Continuation Lines** are never a pattern of their own and are not counted: a stack trace is part of its Parent Line's message (rule 19). Hiding or focusing a pattern takes its Continuation Lines with it, as the Scope and Filter do (rule 19).
@@ -107,12 +107,19 @@ One row per pattern, virtualized:
 - Not kept across restarts *(inferred)*.
 - *Why:* "what started after the deploy" is the second question after "what is noisy"; the first-seen time is already known per pattern, so it costs a comparison. *Alternatives:* compare against a Run (rejected: Compare does that); highlight new patterns in the Main View (rejected: a new paint layer; the user can Focus on the pattern).
 
-### D10. The normalizer is shared, its list stays fixed
-- Compare's replacements stay exactly as they are; Patterns does not add its own. A change to the list (Open Question 1) would change both, would be tested on both, and bumps the version (D3).
+### D10. The shared normalizer gains two rules, for Compare too (decided 2026-12-19, option B)
+Measured on 1.2 M messages (`measurements.md`), Compare's list alone left one message split into many patterns in two cases, both values by construction. The user chose to add both to the shared normalizer:
+- **`name=` values.** After a word made of letters, digits, `_`, `.` or `-` that starts with a letter or `_`, followed by `=`, the value is blanked up to whitespace or one of `, ; & ) ] }`: `user=u41` → `user=∅`, `sessionId=null` → `sessionId=∅`. A value that starts with `"` or `'` is blanked to its closing quote (`msg="a b"` → `msg=∅`). An empty value (`name=` then a space or the end) is left as it is. The key name always stays.
+- **URLs and paths.** `scheme://…` up to whitespace, and a path of two segments or more (`/api/v1/orders/52`, `~/x/y`, `./a/b`, `../a/b`) up to whitespace or one of `: , ; ) ] } ' "`, are blanked whole; a trailing `.` or `,` stays outside. A single segment (`/health`, `/`) is left as it is: it names an endpoint more often than a value.
+- **Kept as before:** words that merely hold digits (`md5`, `5xx`, `v2`, `u41` outside a `name=`), quoted strings outside a `name=`, and every existing rule. Measured, these over-merge names (queue names, tool names, ttys).
+- Both rules add value ranges to `Normalized.values` like the others, so Compare paints a differing `user=` or URL yellow and never counts it as a difference (ADR-0036).
+- **What this changes in Compare:** two lines that differ only by a `name=` value or a URL/path now match and show the value yellow, where they were a red block on each side. That is ADR-0036's own rule ("a value that differs is never a difference") applied to more values. `NORMALIZER_VERSION` goes to 2.
+- Measured with both rules together (`measurements.md`, option B): synthetic requests 50 → 1 pattern; the web console 111 → 95, its preload warnings becoming one pattern of 11 573 lines; macOS install.log 1 220 → 833; the desktop app's log 7 088 → 6 186; wifi 57 → 53.
 
 ## Risks / Trade-offs
 
-- [Words that are values but not numbers (user names, paths, quoted strings, `id=abc`) make many patterns of one message] → the 10 000 cap and "Other messages" keep it bounded and say so; Find in patterns helps; Open Question 1 decides whether to blank more.
+- [Words that are values but not numbers, outside `name=` (bare user names, quoted strings, generated ids like `local_…`) still make many patterns of one message] → the 10 000 cap and "Other messages" keep it bounded and say so; Find in patterns helps.
+- [A `name=` value that carries meaning (`status=ok` / `status=failed`, `result=hit` / `result=miss`) is blanked, so success and failure lines become one pattern, and one Compare row painted yellow] → the row's Level column still shows the highest level; Focus on pattern lists the lines; in Compare a LEVEL change is still a difference. If this hurts in use, a short list of keys never blanked is the remedy (Open Question 8).
 - [Normalizing makes two different messages one pattern (`took 5ms` vs `took 5s`)] → the same trade-off Compare accepted; hover shows the first line as stored, Focus on pattern lists every line.
 - [A hidden pattern hides an ERROR the user needs] → the Level column shows the highest level before hiding; the hidden section stays listed with its count; Undo; the Scope chip.
 - [First Scan on a multi-GB file takes seconds] → progressive (counts grow, "counting… 38%"), nearest-first, cancellable when the tab is left (as any Scan); a Live Log Space only scans its Live Window.
@@ -128,10 +135,11 @@ One row per pattern, virtualized:
 
 ## Open Questions
 
-1. **Blank more than Compare does?** Measured in `measurements.md`: Compare's normalizer alone already folds most logs (4 348 lines → 57 patterns, 171 261 → 7 088). `key=` values and URLs/paths are the misses with little over-merging; quoted strings and words with digits over-merge names. Proposed: add `key=` values and URLs/paths to the shared normalizer (Compare too, with its tests), keep quoted strings and words with digits as they are. To be decided by the user.
+1. ~~Blank more than Compare does?~~ Decided 2026-12-19 (option B): add `name=` values and URLs/paths to the shared normalizer, for Compare too; keep quoted strings and words with digits. See D10 and `measurements.md`.
 2. **LEVEL (or MODULE) in the key?** Proposed: no; the row shows the highest level and the modules in the tooltip. Alternative: key by (LEVEL, message) so an INFO and an ERROR of the same text are two rows that can be hidden apart.
 3. **Default counted lines**: Main View (proposed) or Focus? And should the switch be kept across restarts?
 4. **Show the first value instead of `∅`** in the pattern text? `∅` reads as a template; values read as a real line.
 5. **Keep pattern ids in the Index Cache** so a second open of a GB file does not Scan again? Needs a cache format bump; proposed later, after measuring the first Scan.
 6. **MCP**: an agent tool `list_patterns` (count, level, first/last, text) would let agents triage noise. Proposed as a follow-up (ADR-0025 lets agents do what the user can; Hide pattern would follow the Scope's rule there).
 7. **Overview Ruler**: show the selected pattern's lines in a lane while a row is selected? Proposed no (the sparkline and N / ⇧N cover it, the ruler keeps four lanes).
+8. **Keys never blanked?** `status=`, `state=`, `result=`, `level=` often carry an enum whose values are the point. Proposed: none in this change; add a fixed short list if users report merged success/failure patterns.

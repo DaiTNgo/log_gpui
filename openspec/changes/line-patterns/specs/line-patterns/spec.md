@@ -12,7 +12,7 @@ Bottom View SHALL có nhóm **Patterns** với đúng một tab, trong mọi Log
 - **THEN** tab không hiện ×, và menu chuột phải không có "Close tab"
 
 ### Requirement: Khoá của một mẫu
-Một **Pattern** SHALL là MESSAGE của một Parent Line sau khi chuẩn hoá bằng đúng hàm chuẩn hoá Compare dùng (UUID, hex từ tám ký tự, số kèm đơn vị dính liền, ngày và giờ được thay bằng một chỗ trống `∅`). Hai Parent Line SHALL cùng mẫu khi và chỉ khi MESSAGE chuẩn hoá của chúng bằng nhau. LEVEL, MODULE và Source File SHALL NOT nằm trong khoá. Continuation Line SHALL NOT là mẫu riêng và SHALL NOT được đếm; nó thuộc mẫu của Parent Line. MESSAGE SHALL được chuẩn hoá trọn vẹn, không cắt bớt ở bất kỳ độ dài nào. Một dòng trước timestamp đầu tiên SHALL được đếm theo chính văn bản chuẩn hoá của nó. MESSAGE rỗng SHALL là một mẫu "(empty message)".
+Một **Pattern** SHALL là MESSAGE của một Parent Line sau khi chuẩn hoá bằng đúng hàm chuẩn hoá Compare dùng (UUID, hex từ tám ký tự, số kèm đơn vị dính liền, ngày và giờ, giá trị sau `tên=`, URL và path từ hai đoạn trở lên được thay bằng một chỗ trống `∅`). Hai Parent Line SHALL cùng mẫu khi và chỉ khi MESSAGE chuẩn hoá của chúng bằng nhau. LEVEL, MODULE và Source File SHALL NOT nằm trong khoá. Continuation Line SHALL NOT là mẫu riêng và SHALL NOT được đếm; nó thuộc mẫu của Parent Line. MESSAGE SHALL được chuẩn hoá trọn vẹn, không cắt bớt ở bất kỳ độ dài nào. Một dòng trước timestamp đầu tiên SHALL được đếm theo chính văn bản chuẩn hoá của nó. MESSAGE rỗng SHALL là một mẫu "(empty message)".
 
 #### Scenario: Khác số và UUID vẫn cùng mẫu
 - **WHEN** có hai dòng `retry 3/5 after 214ms for order 7f3a9c2e-1b4d-4e8a-9f00-2c1d3e4f5a6b` và `retry 4/5 after 1.5s for order 0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0`
@@ -25,6 +25,14 @@ Một **Pattern** SHALL là MESSAGE của một Parent Line sau khi chuẩn hoá
 #### Scenario: Stack trace không thành mẫu
 - **WHEN** một dòng ERROR có 12 Continuation Line
 - **THEN** danh sách chỉ đếm 1 lần cho mẫu của dòng ERROR, không có mẫu nào cho các dòng `at …`
+
+#### Scenario: Giá trị sau tên= và URL
+- **WHEN** ba dòng là `request user=u41 path=/api/v1/orders/52`, `request user=u4 path=/api/v1/orders/7` và `request user=bob path=/api/v1/cart/3`
+- **THEN** cả ba thuộc một mẫu `request user=∅ path=∅`
+
+#### Scenario: Path một đoạn được giữ
+- **WHEN** hai dòng là `GET /health 200` và `GET /ready 200`
+- **THEN** đó là hai mẫu `GET /health ∅` và `GET /ready ∅`
 
 #### Scenario: Từ chỉ chứa chữ số được giữ
 - **WHEN** hai dòng là `got 5xx from upstream` và `got 4xx from upstream`
@@ -150,7 +158,7 @@ Trong Live Log Space, các dòng mới SHALL được chuẩn hoá ngoài UI thr
 - **THEN** thứ tự không đổi và chip "Re-sort" hiện; bấm chip thì sắp lại
 
 ### Requirement: Compare và Patterns dùng chung một cách chuẩn hoá
-Compare và Patterns SHALL dùng đúng một hàm chuẩn hoá MESSAGE. Hành vi ghép dòng của Compare SHALL NOT đổi vì thay đổi này.
+Compare và Patterns SHALL dùng đúng một hàm chuẩn hoá MESSAGE; mọi quy tắc của nó SHALL áp cho cả hai.
 
 #### Scenario: Cùng một dòng ở cả hai
 - **WHEN** hai dòng được Compare coi là cùng dòng (cùng Source File)
