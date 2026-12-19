@@ -255,8 +255,11 @@ fn panel_holder(w: Ws) -> View {
     let t = w.live.terminal;
     // The Open picker is a dialog of its own: the panel gives way to it (and is there again after).
     view().absolute().child(when(move || t.open.get() && is_here(w) && !w.pk.open.get(), move || {
-        let (mw, _) = t.main.get();
-        let (mw, _) = if mw > 0.0 { (mw, 0.0) } else { FALLBACK_MAIN };
+        // The width of what the Main View shows (its viewport), not of the rows
+        // (the rows are as wide as the columns: wider than the window when the
+        // log has wide columns, which made the maximized panel run off it).
+        let viewport = w.hscroll_w.get();
+        let mw = if viewport > 0.0 { viewport } else { FALLBACK_MAIN.0 };
         let maximized = t.maximized.get();
         let width = if maximized { mw } else { NORMAL_W };
         overlay()

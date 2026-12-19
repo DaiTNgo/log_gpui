@@ -135,8 +135,18 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     press(&mut app, "live-terminal");
     assert!(shows(&app, "id:log-terminal"), "open again");
     // Normal and maximized sizes: the same panel, kept.
+    let inside = |app: &Headless, what: &str| {
+        let b = app.screen().layout("id:log-terminal").unwrap().unwrap().bounds;
+        assert!(b.origin.x.0 >= 0.0 && b.origin.x.0 + b.size.width.0 <= 1400.0, "{what}: the panel stays inside the window: {b:?}");
+        assert!(b.origin.y.0 + b.size.height.0 <= 900.0, "{what}: and above its bottom: {b:?}");
+        b
+    };
+    let normal = inside(&app, "normal");
     press(&mut app, "log-terminal-size");
+    settle(&mut app, 200);
     assert!(shows(&app, "id:log-terminal"));
+    let big = inside(&app, "maximized");
+    assert!(big.size.width.0 >= normal.size.width.0 && big.size.height.0 > normal.size.height.0, "maximized is bigger: {normal:?} {big:?}");
     press(&mut app, "log-terminal-size");
 
     // ---- What is typed at the prompt is drawn by the shell on the screen (not yet run, so it is on no log row); ⌃U is the shell's: it clears the line.
