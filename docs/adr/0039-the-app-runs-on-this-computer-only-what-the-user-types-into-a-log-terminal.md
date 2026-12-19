@@ -1,6 +1,6 @@
 # 0039. The App Runs On This Computer Only What The User Types Into A Log Terminal
 
-> **Status: draft (2026-12-19).** Proposed with the OpenSpec change `terminal-log-space`; to be finished after its spike (tasks 1.x). Supersedes [ADR-0032](0032-the-app-runs-no-command-on-this-computer-program-output-is-followed-through-a-file.md) for commands typed into a Log Terminal; ADR-0032's "Follow output of a program…" and Arrival Time stay.
+> **Status: accepted (2026-12-19), spike partly done.** Decided with the OpenSpec change `terminal-log-space`; the spike ran on macOS only (see Spike results); the Windows and bash ≥ 4.4 parts are written and not yet run. Supersedes [ADR-0032](0032-the-app-runs-no-command-on-this-computer-program-output-is-followed-through-a-file.md) for commands typed into a Log Terminal; ADR-0032's "Follow output of a program…" and Arrival Time stay.
 
 ## Context
 
@@ -47,3 +47,17 @@ The daily loop it leaves is slow: listen to service A, stop, listen to service B
 - macOS gives no kill-on-parent-death: after a crash a program can be left running; the app reports it at the next start.
 - stdout and stderr arrive merged through the pty: no Stream column.
 - An interactive `ssh` session in the Log Terminal is logged as text, remote prompts included; the panel offers to save the host as an SSH Device.
+
+## Spike results (2026-12-19, macOS arm64, zsh 5.9, `/bin/bash` 3.2)
+
+What ran for real, in a pty, through the code of `log_core::terminal` (`tests/terminal_shell.rs`, `tests/terminal_session.rs`):
+
+- **zsh through `ZDOTDIR`:** the marks A/B/C/D and OSC 7 arrive, with a clean rc file and with the user's own oh-my-zsh (robbyrussell); output is exactly the command's. *Found:* zsh prints its `%` end-of-line padding (`PROMPT_SP`) before the `precmd` hooks when output did not end in a newline, which lands inside the output; the injected `.zshrc` unsets `PROMPT_SP`. Powerlevel10k and Starship are not installed here: not tried.
+- **bash:** `/bin/bash` 3.2 reads the app's `--rcfile`, adds no marks (no `PS0`), and the session falls back to one line per process. The bash ≥ 4.4 script (`PROMPT_COMMAND`, `PS0` with the assignment before the C mark, `PS1`) is written but there is no bash ≥ 4.4 on this machine: untried.
+- **`portable-pty` 0.9:** spawn, read, write, resize, `process_group_leader`, `kill` and `process_id` work on macOS. Its Windows backend is ConPTY (`win/conpty.rs`) and its `Child::as_raw_handle` gives the handle the Job Object needs (read in the source); not run on Windows.
+- **⌃C:** `0x03` on the pty is SIGINT to the foreground group; the shell then reports `D;130`. A command that ignores it is killed with `killpg(SIGKILL)` after 2 s (`D;137`) and the shell stays. *Found:* the tty echoes the key as `^C` into the output; the source drops a `^C` line after Stop.
+- **Raw keys:** a key written without Enter reaches the program (`read -k 1`). `flutter run` and `npm` were not run.
+- **Alternate screen:** `less` sets `?1049h`, nothing it draws is logged, `q` leaves it. `htop` and `vim` were not run; fish is not installed.
+- **No marks:** told by quiet, not by a fixed 2 s after spawn: a shell with no mark after 2 s without any byte (10 s at most) gives none. A slow rc file that keeps printing is not mistaken for one.
+- **Typed echo:** the tty echoes what is typed while a command runs, which ends the line of a question (`Continue? (y/n) y`); it is kept, as in a terminal window.
+- **Not done:** PowerShell 7 and 5.1 (the script is written, untried), ConPTY and the Job Object on Windows, the Cloud PC.

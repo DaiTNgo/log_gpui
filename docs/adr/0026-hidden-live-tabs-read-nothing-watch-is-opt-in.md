@@ -32,3 +32,5 @@ A Remote Command (`kubectl logs -f`, `journalctl -f`, `adb logcat`) has no file 
 - **Stop a Remote Command when its tab is left and run it again from the time of its last line** (`journalctl --since`, `logcat -T`): rejected, it loses lines for commands that take no time (`tail -f … | grep`, a program printing its own log), and each kind of command needs its own way to resume.
 - **Agent Tabs as automatic Watch**: rejected, it is reading the user did not turn on and cannot see.
 - **A Watch limit of its own for Remote Command spaces or for agents**: not set; revisit with measurements.
+
+- **Another exception (ADR-0039):** a Terminal Log Space whose command runs reads while a tab of it is open and is never Warm or Dormant, like a Remote Command; it shows the Watch sign with a tooltip saying why. An idle shell follows the rule.

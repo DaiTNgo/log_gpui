@@ -158,6 +158,18 @@ What is new: **`portable-pty`** (from WezTerm) for the pty on Unix and, to confi
 
 New feature; nothing to migrate. ADR-0032 is marked superseded for the Log Terminal only; its "Follow output of a program…" and Arrival Time parts stay. `CONTEXT.md` is updated when the change is archived (tasks 7.x).
 
+## Spike Results (2026-12-19, macOS)
+
+Run against the code in `crates/log_core/src/terminal` with real shells in a pty (`tests/terminal_shell.rs`, `tests/terminal_session.rs`). Full list in ADR-0039. In short:
+
+- zsh through `ZDOTDIR` works, with a clean rc file and with the user's oh-my-zsh. zsh's `PROMPT_SP` padding landed inside the output and is switched off by the injected `.zshrc`. Powerlevel10k and Starship: not installed, not tried.
+- `/bin/bash` 3.2 gives no marks and falls back, as D5 says. bash ≥ 4.4: script written, no such bash here, untried.
+- `portable-pty` 0.9 works for what D5/D8 need on macOS; on Windows its backend is ConPTY (read in the source, not run).
+- ⌃C gives `D;130`; an ignored ⌃C is killed after 2 s (`D;137`) and the shell stays. The tty echoes `^C` into the output, so the source drops a `^C` line after Stop (D8 addition).
+- Raw keys and the alternate screen (`less`) work. `htop`, `vim`, `flutter run`, `npm` not run; fish not installed.
+- **D5 changed:** "no marks" is told by 2 s without any byte (10 s at most), not by 2 s after spawn, so a slow rc file is not taken for a shell without marks.
+- PowerShell 7 and 5.1, ConPTY, the Job Object and the Cloud PC: not run.
+
 ## Decided Questions (user, 2026-12-19)
 
 1. **Lines across restarts:** not kept; a restart empties every Terminal Log Space (D9).
