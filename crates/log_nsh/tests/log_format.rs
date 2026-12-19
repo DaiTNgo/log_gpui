@@ -151,7 +151,8 @@ fn a_log_space_reads_with_one_log_format_and_its_columns_follow_it() {
     // "Log Format" on the Log Space of several files: a submenu of formats.
     app.right_click("id:space-1").unwrap();
     settle(&mut app, 100);
-    assert_eq!(menu(&app), v(&["Add files…", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > logcat (time)", "Log Format > logcat (brief)", "Log Format > logcat (process)", "Log Format > logcat (tag)", "Log Format > logcat (thread)", "Log Format > logcat (long)", "Log Format > logcat (Android Studio)", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Log Format > Browser Console", "Log Format > OTLP JSON Lines", "Log Format > api", "Log Format > worker", "Rename…", "Remove Log Space"]));
+    // Compare… (Compare of two Log Spaces), Order and Sort files by (change row-order) come with it.
+    assert_eq!(menu(&app), v(&["Compare…", "Add files…", "Log Format > Auto-detect", "Log Format > Spring Boot", "Log Format > logcat", "Log Format > logcat (time)", "Log Format > logcat (brief)", "Log Format > logcat (process)", "Log Format > logcat (tag)", "Log Format > logcat (thread)", "Log Format > logcat (long)", "Log Format > logcat (Android Studio)", "Log Format > syslog", "Log Format > nginx access", "Log Format > JSON lines", "Log Format > Browser Console", "Log Format > OTLP JSON Lines", "Log Format > api", "Log Format > worker", "Order > By time", "Order > By file", "Order > Auto", "Order > Rotated files: Higher number is older", "Order > Rotated files: Higher number is newer", "Sort files by > Added", "Sort files by > Name", "Rename…", "Remove Log Space"]));
     app.close_menu().unwrap();
 
     // "Log Format" on worker.log's row picks its own format: the Log Space is unchanged.
