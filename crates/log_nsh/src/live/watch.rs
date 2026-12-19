@@ -107,12 +107,22 @@ fn is_live_kind(w: Ws, id: u64) -> bool {
 /// again, a Remote Command or a Browser Console tab or URL Pattern (as read
 /// now, else as kept): it reads while any of its tabs is open (ADR-0026).
 pub fn has_command(w: Ws, id: u64) -> bool {
-    if let Some(yes) = w.live.info.with_untracked(|m| m.get(&id).map(|i| i.files.iter().any(|f| f.what.is_stream()))) {
+    if let Some(yes) = w.live.info.with_untracked(|m| m.get(&id).map(|i| i.files.iter().any(reads_while_open))) {
         if yes {
             return true;
         }
     }
     w.spaces.with_untracked(|v| v.iter().any(|e| e.id == id && e.sources.iter().any(SourceSpec::reads_while_open)))
+}
+
+/// Whether the file `f` reads while a tab of its Log Space is open: it has no
+/// file to read again (a Remote Command, a Logcat, a Browser Console), or it
+/// is a Log Terminal with a command running (an idle shell follows rule 44).
+fn reads_while_open(f: &super::FileInfo) -> bool {
+    match f.what {
+        crate::device::Follow::Terminal => f.terminal.as_ref().is_some_and(|t| t.phase == log_core::terminal::Phase::Running),
+        ref other => other.is_stream(),
+    }
 }
 
 /// Whether tab `t` may be put on Watch: a tab of a Live Log Space that

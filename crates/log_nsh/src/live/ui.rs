@@ -36,7 +36,12 @@ pub fn top_buttons(w: Ws) -> View {
         .items_center()
         .gap(px(sp::XS))
         .ml(px(sp::LG))
-        .w(px(2.0 * size::BTN + sp::XXS + sp::XS + super::sources::BUTTON_W))
+        .w(move || {
+            // A Terminal Log Space has its own button, in Sources' room; Sources gets room again when it follows files.
+            let terminal = super::terminal_ui::is_here(w);
+            let (term_w, sources_w) = super::terminal_ui::button_rooms(terminal, terminal && super::terminal::has_files(w));
+            Length::from(px(2.0 * size::BTN + sp::XXS + 2.0 * sp::XS + term_w + sources_w))
+        })
         .h(px(size::BTN))
         .child(view().flex_none().w(px(2.0 * size::BTN + sp::XXS)).h(px(size::BTN)).child(dynamic(move || {
             let Some(paused) = paused.get() else {
@@ -65,6 +70,7 @@ pub fn top_buttons(w: Ws) -> View {
                     move || super::clear(w),
                 ))
         })))
+        .child(super::terminal_ui::button(w))
         .child(super::sources::button(w))
 }
 
@@ -190,7 +196,7 @@ fn top_strip(w: Ws, info: &Info, f: &FileInfo) -> Option<View> {
     let device = f.device.clone();
     let remote_file = match &f.what {
         Follow::File(p) => Some(p.clone()),
-        Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) | Follow::Logcat(_) => None,
+        Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) | Follow::Logcat(_) | Follow::Terminal => None,
     };
     // A browser keeps no older lines: what left the Live Window is gone, so there is nothing to Load more or Open in full.
     let browser = f.what.is_browser();
@@ -641,7 +647,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             sep = false;
         }
         // A command's output, or a browser's console lines, held now; a Logcat changes its buffers and app in place.
-        Some(Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) | Follow::Logcat(_)) => {
+        Some(Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) | Follow::Logcat(_) | Follow::Terminal) => {
             if matches!(one.as_ref().map(|f| &f.what), Some(Follow::Logcat(_))) {
                 out.push(Item {
                     sub: None,
@@ -689,10 +695,11 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
         }
     }
     // One file of several: the same file followed alone, in a Log Space of its own.
+    // (Not the Log Terminal: a Log Space has exactly one, and "Terminal…" makes a new Log Space.)
     if let (Target::File(..), true, Some(f)) = (
         t,
         info.files.len() > 1,
-        one.as_ref().filter(|f| !f.what.is_browser()),
+        one.as_ref().filter(|f| !f.what.is_browser() && f.what != Follow::Terminal),
     ) {
         let (d, what, name) = (f.device.clone(), f.what.clone(), f.name.clone());
         let key = match &what {
@@ -700,6 +707,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
             Follow::Command(c) => super::command_name(c),
             Follow::Tab(_) | Follow::UrlPattern(_) => super::held::BROWSER_KEY.to_string(),
             Follow::Logcat(_) => super::held::LOGCAT_KEY.to_string(),
+            Follow::Terminal => super::held::TERMINAL_KEY.to_string(),
         };
         out.push(Item {
             sub: None,
@@ -734,13 +742,15 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
                 Follow::Command(c) => super::command_name(c),
                 Follow::Tab(_) | Follow::UrlPattern(_) => "browser-console".to_string(),
                 Follow::Logcat(_) => super::held::LOGCAT_KEY.to_string(),
+                Follow::Terminal => super::held::TERMINAL_KEY.to_string(),
             };
             crate::log_format_ui::file_format_items(w, std::path::Path::new(&key))
         }),
     };
     // Log Format comes after Copy path; with no Copy path (a space of several files) it opens the group.
     let formats_sep = sep && one.is_none();
-    if let Some(f) = one {
+    // The Log Terminal has no path or command to copy: what runs in it is typed.
+    if let Some(f) = one.filter(|f| f.what != Follow::Terminal) {
         let (label, is_cmd, is_browser) = (
             f.label.clone(),
             matches!(f.what, Follow::Command(_) | Follow::Logcat(_)),
@@ -762,7 +772,7 @@ pub fn menu_items(w: Ws, t: Target) -> Option<Vec<Item>> {
                     Follow::Tab(url) => url.clone(),
                     Follow::UrlPattern(p) => p.clone(),
                     Follow::Logcat(spec) => log_core::remote::PresetFields::Logcat { buffers: spec.buffers_arg(), lines: 1000, advanced: spec.advanced.clone() }.first_command().unwrap_or_default(),
-                    Follow::File(_) => label.clone(),
+                    Follow::File(_) | Follow::Terminal => label.clone(),
                 };
                 let _ = set_clipboard_text(text_.clone());
                 w.say(format!("Copied {text_}"));

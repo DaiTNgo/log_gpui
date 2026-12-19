@@ -95,10 +95,21 @@ fn device_arg(c: &Command, args: &Value) -> Option<String> {
     keys.iter().find_map(|k| args.get(*k).and_then(Value::as_str)).map(str::trim).filter(|d| !d.is_empty()).map(str::to_string)
 }
 
+/// A Log Terminal is the user's: no Command that opens, focuses or sizes it
+/// runs over MCP, and ⌃` (`terminal.toggle`) does not when it would reach one
+/// (openspec `terminal-log-space`, task 5.3).
+fn log_terminal_refusal(w: Ws, id: &str) -> Result<(), String> {
+    if crate::live::terminal::is_log_terminal_command(id) || (id == "terminal.toggle" && crate::live::terminal_ui::is_here(w)) {
+        return Err(crate::live::terminal::NOT_FOR_AGENTS.to_string());
+    }
+    Ok(())
+}
+
 /// Whether `c` can run over MCP on View `view` now; `Err` says why not:
 /// its level is off, it does not work there, or (a Terminal Command) it
 /// asks before running, which only the user answers.
 fn runnable(w: Ws, view: ViewId, c: &Command) -> Result<(), String> {
+    log_terminal_refusal(w, &c.id)?;
     if crate::terminal::is_terminal_command(&c.id) {
         return term::runnable(w, view, term::name_of(&c.id).unwrap_or_default());
     }
@@ -143,7 +154,8 @@ fn list_on_ui(w: Ws, a: ListCommands) -> Result<Value, String> {
         Some(t) => resolve(w, Some(t), a.group.as_deref(), false)?.view,
     };
     let cmds: Vec<Command> = w.palette.commands.get_untracked();
-    let list: Vec<Value> = cmds.iter().map(|c| describe(w, view, c)).collect();
+    // The Log Terminal's own Commands are not listed: an agent never sees them.
+    let list: Vec<Value> = cmds.iter().filter(|c| !crate::live::terminal::is_log_terminal_command(&c.id)).map(|c| describe(w, view, c)).collect();
     Ok(json!({ "commands": list }))
 }
 
@@ -242,6 +254,7 @@ fn start_run(w: Ws, a: RunCommand) -> Result<Started, String> {
     let Some(c) = w.palette.commands.with_untracked(|v| v.iter().find(|c| *c.id == *id).cloned()) else {
         return Err(format!("there is no command with id \"{id}\" (list_commands gives the ids)"));
     };
+    log_terminal_refusal(w, &id)?;
     if crate::terminal::is_terminal_command(&id) {
         gate(w, Level::Devices, None)?;
         cmd_args::check(Some(&args), term::TERM_ARGS).map_err(|why| format!("\"{id}\": {why}"))?;
@@ -625,5 +638,36 @@ mod tests {
         settle(&mut app, 300);
         assert_eq!(seen(&mut app).selected, sel);
         assert_eq!(seen(&mut app).recent, before.recent);
+
+        // ---- A Log Terminal is the user's (terminal-log-space, task 5.3): no Command reaches it over MCP.
+        read(&mut app, |w| w.close_page(&Page::Settings));
+        assert!(read(&mut app, |w| crate::live::terminal::make(w).is_some()), "a Terminal Log Space opened");
+        settle(&mut app, 600);
+        assert!(read(&mut app, crate::live::terminal_ui::is_here), "the Terminal Log Space shows");
+        let registered: Vec<String> = read(&mut app, |w| w.palette.commands.with_untracked(|v| v.iter().map(|c| c.id.to_string()).filter(|id| crate::live::terminal::is_log_terminal_command(id)).collect()));
+        let mut want: Vec<String> = crate::live::terminal::COMMANDS.iter().map(|s| s.to_string()).collect();
+        let mut got = registered;
+        want.sort();
+        got.sort();
+        assert_eq!(got, want, "every Command with the `log_terminal.` prefix is in terminal::COMMANDS, and the other way round");
+        // Never listed.
+        let listed: Vec<String> = list(&mut app).iter().map(|c| c["id"].as_str().unwrap().to_string()).collect();
+        assert!(listed.iter().all(|id| !crate::live::terminal::is_log_terminal_command(id)), "{listed:?}");
+        // Never run, ⌃`'s command included while it would open the Log Terminal: refused, and the panel does not move.
+        let open_before = read(&mut app, |w| w.live.terminal.open.get_untracked());
+        let sent_before = read(&mut app, |w| crate::live::terminal::link_of(crate::live::shown(w).unwrap().0).map(|l| l.state()));
+        for id in crate::live::terminal::COMMANDS.iter().copied().chain(["terminal.toggle"]) {
+            let err = run(&mut app, id).unwrap_err();
+            assert!(err.contains("Log Terminal is the user's"), "{id}: {err}");
+        }
+        settle(&mut app, 200);
+        assert_eq!(read(&mut app, |w| w.live.terminal.open.get_untracked()), open_before);
+        let sent_after = read(&mut app, |w| crate::live::terminal::link_of(crate::live::shown(w).unwrap().0).map(|l| l.state()));
+        assert_eq!(sent_before.map(|s| (s.phase, s.command)), sent_after.map(|s| (s.phase, s.command)), "nothing reached the shell");
+        // The user's own run of the same Command works.
+        read(&mut app, |w| w.live.terminal.open.set(false));
+        read(&mut app, |w| w.palette.commands.with_untracked(|v| v.iter().find(|c| &*c.id == "log_terminal.toggle").cloned()).map(|c| palette_ui::run(w, &c)));
+        settle(&mut app, 100);
+        assert!(read(&mut app, |w| w.live.terminal.open.get_untracked()), "the user's Show / Hide opens the panel");
     }
 }

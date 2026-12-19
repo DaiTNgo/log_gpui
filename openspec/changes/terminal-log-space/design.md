@@ -180,3 +180,17 @@ Run against the code in `crates/log_core/src/terminal` with real shells in a pty
 ### D16. A Terminal Log Space may also follow Local Live Files
 
 "Add source…" on a Terminal Log Space offers this computer's files, Follow on, as for any Live Log Space of This Computer. The files and the Log Terminal's Runs share one timeline, in the Log Space's Row Order. A Terminal Log Space has exactly one Log Terminal; "Terminal…" always makes a new Log Space, and no Log Terminal is added to an existing Live Log Space.
+
+## App representation (as built, 2026-12-19)
+
+The representation did not change what the decisions above say; this is how the app holds them.
+
+- **A Terminal Log Space is a Live Log Space of This Computer** whose source is `Follow::Terminal` (`device/remote.rs`), saved as `SourceSpec::Terminal { pins, folder }` (`saved.rs`). It sits beside Local Live Files (D16) in one `LiveSpace`; `LiveFile.terminal` holds the `TerminalLink`, and `FileInfo.terminal` hands the panel its `TerminalState`. Pins and the last folder are what `spaces.json` keeps; no line is.
+- **Cache (D9):** the Remote Cache of a Remote Command is used as it is (`CacheTarget::Command`, key `…$terminal`), so "this run of the app only" comes with it: deleted at quit and swept at start. Clear empties it; removing the Log Space deletes it.
+- **Live Window:** `LiveFile::keep_window` drops a Log Terminal's oldest lines up to the next Break (`whole_runs`), so Runs go whole; the Run that runs now goes by lines only if it is all that is left.
+- **Clear and Undo (D8):** `LiveSpace::text_to_keep` takes the lines, Breaks and Generations before Clear, and `put_back` prepends them above what the command that still runs wrote since (`Undo::Cleared`). **Arrival Times of the lines put back are not restored.**
+- **Idle shell and rule 44 (D11):** `watch::reads_while_open` is true for a Log Terminal only while a command runs; Dormant ends the shell (`terminal::end`) and keeps the folder, the lines stay in the cache. `sleep()` never drops a Terminal's lines (it sends no Checkpoint).
+- **Name (D18):** `terminal::sync_name` renames after the running command from every new Info; `SpaceEntry.name_by_hand` (set by `actions::rename`) stops it for good.
+- **Keys (D4):** ⌃` stays the Command `terminal.toggle`; on a Terminal Log Space it opens, focuses or collapses the Log Terminal (`bottom/mod.rs`). ⌃⇧` is `log_terminal.maximize`, and `log_terminal.toggle` is its palette entry. Both are the user's only (below).
+- **Agents (D12):** `mcp::cmds` refuses every `log_terminal.*` Command and `terminal.toggle` while it would reach a Log Terminal, and `list_commands` does not list the former. A test over the whole registry fails when a `log_terminal.` Command is not in `terminal::COMMANDS` or is reachable.
+- **Shared input (4.2a), partly:** only the field with its look, Stop and the prompt row's height are shared (`term_input.rs`). The Device Terminal keeps its own history, Tab completion and chip state; the Log Terminal has its own history (`terminal::History`), pins and chips, and **no Tab completion** yet.

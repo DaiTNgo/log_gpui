@@ -156,6 +156,10 @@ pub(crate) mod ic {
     /// A four-point spark: made by an agent.
     pub const AGENT: &str = "M8 2l1.4 4.6L14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4z";
     /// An eye: Watch (a tab that reads on while another shows).
+    /// A prompt: a Terminal.
+    pub const TERMINAL: &str = "M3 4.5l3 3.5-3 3.5 M8 11.5h5";
+    /// Corners pointing outwards: the larger size.
+    pub const EXPAND: &str = "M9.5 2.5h4v4 M6.5 13.5h-4v-4 M13.5 2.5L9 7 M2.5 13.5L7 9";
     pub const EYE: &str = "M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z M8 6a2 2 0 1 1 0 4a2 2 0 0 1 0-4z";
 }
 

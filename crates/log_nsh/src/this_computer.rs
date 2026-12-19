@@ -106,6 +106,11 @@ pub fn overlay(w: Ws) -> impl IntoElement {
             .on_press(|| {})
             .child(ui("Follow output of a program").text_size(px(font::TITLE)).font_weight(weight::semibold()).text_color(rgb(pal::FG.get())))
             .child(text("The app runs nothing. Run your program in your own terminal with the command below, and the app follows the file it writes.").font_family(SANS).text_size(px(font::MD)).text_color(rgb(pal::MUTED.get())))
+            // The other way: a shell the app runs for you (openspec `terminal-log-space`).
+            .child(text_btn("Or run it in a Terminal Log Space.", "prog-terminal", move || {
+                close(w);
+                crate::live::terminal::make(w);
+            }))
             .child(label("Log file"))
             .child(
                 input()

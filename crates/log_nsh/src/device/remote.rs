@@ -448,6 +448,10 @@ pub enum Follow {
     UrlPattern(String),
     /// The Logcat of an ADB Device: its buffers and app.
     Logcat(LogcatSpec),
+    /// The Log Terminal of a Terminal Log Space (openspec terminal-log-space):
+    /// a shell on this computer in a pty, whose commands' output is the log.
+    /// One per Log Space; only on this computer.
+    Terminal,
 }
 
 impl Follow {
@@ -460,7 +464,7 @@ impl Follow {
     /// Console source. It reads while a tab of its Log Space is open, keeps
     /// no older lines to Load more, and has no file to Download.
     pub fn is_stream(&self) -> bool {
-        matches!(self, Follow::Command(_) | Follow::Logcat(_)) || self.is_browser()
+        matches!(self, Follow::Command(_) | Follow::Logcat(_) | Follow::Terminal) || self.is_browser()
     }
 
     /// What it is followed by: the path, the command, the tab's URL or the
@@ -469,6 +473,7 @@ impl Follow {
         match self {
             Follow::File(s) | Follow::Command(s) | Follow::Tab(s) | Follow::UrlPattern(s) => s,
             Follow::Logcat(_) => "logcat",
+            Follow::Terminal => "terminal",
         }
     }
 }

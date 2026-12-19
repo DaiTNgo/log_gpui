@@ -470,6 +470,10 @@ impl Ws {
         let id = match t {
             Target::Space(id) | Target::File(id, _) => id,
         };
+        // A Terminal Log Space named by hand keeps its name (no more "claude · 3 runs").
+        if matches!(t, Target::Space(_)) {
+            crate::live::terminal::named_by_hand(self, id);
+        }
         let Some(sp) = self.space_of(id) else {
             // Not read now: only its name changes.
             if let (Target::Space(_), Some(old)) = (t, self.name_of(id)) {

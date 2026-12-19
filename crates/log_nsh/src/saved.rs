@@ -88,6 +88,16 @@ pub enum SourceSpec {
         #[serde(default, skip_serializing_if = "log_core::adb::advanced::LogcatAdvanced::is_default")]
         advanced: log_core::adb::advanced::LogcatAdvanced,
     },
+    /// The Log Terminal of a Terminal Log Space (openspec terminal-log-space):
+    /// one per Log Space. `pins`: the command lines pinned as chips (kept
+    /// across restarts, the user saved them on purpose); `folder`: where its
+    /// shell was last, which its next start begins in. Nothing typed is kept.
+    Terminal {
+        #[serde(default, skip_serializing_if = "log_core::terminal::Pins::is_empty")]
+        pins: log_core::terminal::Pins,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+    },
 }
 
 /// A list of strings, or one string (the older `package`: empty is none).
@@ -129,7 +139,7 @@ impl SourceSpec {
         match self {
             SourceSpec::Local(p) => Some(p.clone()),
             SourceSpec::RemoteCopy { data_path, .. } => Some(data_path.clone()),
-            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } | SourceSpec::Logcat { .. } => None,
+            SourceSpec::ArchiveEntry { .. } | SourceSpec::RemoteFile { .. } | SourceSpec::RemoteCommand { .. } | SourceSpec::LiveGlob { .. } | SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } | SourceSpec::Logcat { .. } | SourceSpec::Terminal { .. } => None,
         }
     }
 
@@ -153,6 +163,7 @@ impl SourceSpec {
             SourceSpec::RemoteFile { path, .. } => vec![crate::live::held::key_of_path(path)],
             SourceSpec::RemoteCommand { command, .. } => vec![crate::live::command_name(command)],
             SourceSpec::Logcat { .. } => vec![crate::live::held::LOGCAT_KEY.to_string()],
+            SourceSpec::Terminal { .. } => vec![crate::live::held::TERMINAL_KEY.to_string()],
             SourceSpec::BrowserTab { .. } | SourceSpec::UrlPattern { .. } => vec![crate::live::held::BROWSER_KEY.to_string()],
             SourceSpec::LiveGlob { files, .. } => files.iter().flatten().map(|p| crate::live::held::key_of_path(p)).collect(),
             SourceSpec::Local(p) | SourceSpec::RemoteCopy { data_path: p, .. } => vec![crate::live::held::key_of_path(&p.to_string_lossy())],
@@ -163,7 +174,7 @@ impl SourceSpec {
     /// The Device it is read on (None: a file on this computer, or an Archive Entry).
     pub fn device(&self) -> Option<&str> {
         match self {
-            SourceSpec::Local(_) | SourceSpec::ArchiveEntry { .. } => None,
+            SourceSpec::Local(_) | SourceSpec::ArchiveEntry { .. } | SourceSpec::Terminal { .. } => None,
             SourceSpec::RemoteCopy { device, .. }
             | SourceSpec::RemoteFile { device, .. }
             | SourceSpec::RemoteCommand { device, .. }
@@ -207,6 +218,8 @@ impl SourceSpec {
     pub fn same_as(&self, o: &SourceSpec) -> bool {
         match (self, o) {
             (SourceSpec::LiveGlob { device, dir, pattern, stopped, .. }, SourceSpec::LiveGlob { stopped: s, .. }) => stopped == s && o.is_glob(device, dir, pattern),
+            // One Log Terminal per Log Space, whatever it kept.
+            (SourceSpec::Terminal { .. }, SourceSpec::Terminal { .. }) => true,
             _ => self == o,
         }
     }
@@ -222,6 +235,7 @@ impl SourceSpec {
             SourceSpec::BrowserTab { device, url, .. } => format!("{device} › {}", crate::device::browser_url::host_path(url)),
             SourceSpec::UrlPattern { device, pattern } => format!("{device} › {}", crate::device::browser_url::pattern_text(pattern)),
             SourceSpec::Logcat { device, buffers, packages, advanced } => crate::device::LogcatSpec { buffers: buffers.clone(), packages: packages.clone(), advanced: advanced.clone() }.name(device),
+            SourceSpec::Terminal { .. } => "Terminal".to_string(),
         }
     }
 }
@@ -561,6 +575,10 @@ pub struct SpaceEntry {
     /// filled in the next time (`compare-runs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compare_start: Option<StartKeyword>,
+    /// A Terminal Log Space the user renamed: the app never gives it the name
+    /// of a command again (openspec `terminal-log-space`, D18).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub name_by_hand: bool,
     /// Its lines, while a tab shows it.
     #[serde(skip)]
     pub loaded: Option<Arc<Space>>,
@@ -626,6 +644,7 @@ impl PartialEq for SpaceEntry {
             && self.row_order == o.row_order
             && self.rotation_numbering == o.rotation_numbering
             && self.compare_start == o.compare_start
+            && self.name_by_hand == o.name_by_hand
     }
 }
 
@@ -637,7 +656,7 @@ impl std::fmt::Debug for SpaceEntry {
 
 impl SpaceEntry {
     pub fn new(id: u64, name: String, kind: SpaceKind, view: ViewState) -> Self {
-        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), highlights: SpaceHighlights::default(), bookmarks: Vec::new(), format: None, file_formats: BTreeMap::new(), live_file_formats: BTreeMap::new(), file_formats_kept: true, made_by: None, clock_offsets: BTreeMap::new(), raw_time: false, row_order: None, rotation_numbering: Default::default(), compare_start: None, loaded: None }
+        SpaceEntry { id, name, kind, sources: Vec::new(), names: Vec::new(), file_order: Vec::new(), view, part_views: BTreeMap::new(), highlights: SpaceHighlights::default(), bookmarks: Vec::new(), format: None, file_formats: BTreeMap::new(), live_file_formats: BTreeMap::new(), file_formats_kept: true, made_by: None, clock_offsets: BTreeMap::new(), raw_time: false, row_order: None, rotation_numbering: Default::default(), compare_start: None, name_by_hand: false, loaded: None }
     }
 
     /// The Row Order in force: the one chosen, or the default of its kind
@@ -1254,6 +1273,15 @@ mod tests {
             SourceSpec::RemoteFile { device: "prod-2".into(), path: "/var/log/api/app.log".into(), starting_time: Some("1h".into()) },
             SourceSpec::RemoteFile { device: "prod-2".into(), path: "/var/log/api/app.log".into(), starting_time: None },
             SourceSpec::RemoteCommand { device: "prod-2".into(), command: "kubectl logs -f worker".into() },
+            SourceSpec::Terminal { pins: Default::default(), folder: None },
+            SourceSpec::Terminal {
+                pins: {
+                    let mut p = log_core::terminal::Pins::default();
+                    p.pin("docker logs -f api");
+                    p
+                },
+                folder: Some("/Users/me/app".into()),
+            },
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: None },
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(vec!["/var/log/api/app.log".into()]) },
             SourceSpec::LiveGlob { device: "prod-2".into(), dir: "/var/log/api/".into(), pattern: "*.log".into(), stopped: true, files: Some(Vec::new()) },

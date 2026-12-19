@@ -20,33 +20,33 @@
 - [x] 3.1 Local pty session: start the login shell in a folder with injected integration, resize, write keys, stop (⌃C, then group kill / Job Object after 2 s, restart in the same folder)
 - [x] 3.2 Stream filter: OSC 133 regions, OSC 7 folder, drop outside C…D, strip ANSI, `\r` rewrite, Backspace, pending line, alternate screen on/off, UTF-8 replace, Line Size Limit; unit tests with recorded byte streams per shell
 - [x] 3.3 Fallback for shells without marks: each line as `<shell> -c` in its own pty, `cd` tracking, one-time note
-- [ ] 3.4 Terminal Log Space source: Runs as Generations, start and exit Breaks, Arrival Time per Generation rule, Received Row Order — core done (`terminal/source.rs`: Marker Breaks, Generations, Arrival Time per read); the app side (Follow, SourceSpec, held.rs rules) is open
-- [ ] 3.5 Cache file per Terminal Log Space, Live Window cap dropping whole Runs, deleted on quit, at start (crash leftovers), by Clear and by removal; Clear with Undo
-- [ ] 3.6 Per-Log-Space command history (100, this run of the app only, never written) and pinned lines (kept across restarts) — core done (`terminal/history.rs`: History, Pins); the app side (per-Log-Space state, saving pins) is open
+- [x] 3.4 Terminal Log Space source: Runs as Generations, start and exit Breaks, Arrival Time per Generation rule, Received Row Order — core (`terminal/source.rs`) and app: `Follow::Terminal`, `SourceSpec::Terminal` (round trip tested), `held.rs` Breaks (tested), a Terminal's lines never leave on `sleep()`
+- [x] 3.5 Cache file per Terminal Log Space, Live Window cap dropping whole Runs, deleted on quit, at start (crash leftovers), by Clear and by removal; Clear with Undo — the Remote Cache of a Remote Command is reused (`CacheTarget::Command`), so quit/start deletion is its existing mechanism (not tested for a Terminal in particular); `whole_runs` and Clear + ⌘Z (`Undo::Cleared`) unit-tested in `held.rs`; Arrival Times of lines put back by Undo are not restored
+- [x] 3.6 Per-Log-Space command history (100, this run of the app only, never written) and pinned lines (kept across restarts) — core (`terminal/history.rs`) and app: history per Log Space in `live/terminal.rs`, pins in `SourceSpec::Terminal` (round trip tested; pin and chip run tested in `tests/terminal_log_space.rs`)
 
 ## 4. App: Terminal button and Log Terminal panel (`crates/log_nsh`)
 
-- [ ] 4.1 "Terminal…" in the this-computer section of the Open picker: no question, home folder, panel open with the focus; extra line in "Follow output of a program…"
-- [ ] 4.2 "Terminal" button in place of Sources (Sources only once a file is added); floating panel dropping from it over the Main View, normal and maximized sizes (⌃⇧`), size remembered app-wide, stays open on clicks in the Main View
-- [ ] 4.2a Extract the Device Terminal's input (prompt, line editor, ↑↓ history, Tab completion, pinned chips) into one component used by both terminals
-- [ ] 4.2b Panel content: prompt from OSC 7, state, pending line, Stop, chips; no output lines
-- [ ] 4.2c Blinking button while collapsed and the program waits for input (pending line, 1 s quiet); amber and still with Reduce Motion
-- [ ] 4.2d Name after the running command, "Terminal" before the first, kept when idle, never changed after a rename
-- [ ] 4.3 Raw key mode while a command runs; Esc, ⌘-shortcuts and ⌃` kept by the app; ⌃Z refused with a note; nothing typed in raw mode stored
-- [ ] 4.4 Focus: ⌃` opens / focuses / collapses; Esc gives the focus back and leaves the panel open; the focused input counts as a text field for one-letter shortcuts
-- [ ] 4.5 Full-screen note; "no command marks" note; "Save <host> as an SSH Device" hint opening Add Device prefilled
-- [ ] 4.6 Stop button; "Shell stopped · Enter to start" after reopen
-- [ ] 4.7 "Add source…" on a Terminal Log Space offers this computer's files with Follow on; one Log Terminal per Log Space
+- [x] 4.1 "Terminal…" in the this-computer section of the Open picker: no question, home folder, panel open with the focus; extra line in "Follow output of a program…" — picker entry tested; the extra line (`prog-terminal`) is written, not pressed in a test
+- [x] 4.2 "Terminal" button in place of Sources (Sources only once a file is added); floating panel dropping from it over the Main View, normal and maximized sizes (⌃⇧`), size remembered app-wide, stays open on clicks in the Main View — button, panel, collapse and the size toggle run in the headless test; the maximized panel's measured size, ⌃⇧` itself and "Sources beside it once a file is added" are not tested
+- [ ] 4.2a Extract the Device Terminal's input (prompt, line editor, ↑↓ history, Tab completion, pinned chips) into one component used by both terminals — PARTLY: `term_input.rs` shares the field with its look, Stop and the row height; history and chips are separate, no Tab completion in the Log Terminal
+- [x] 4.2b Panel content: prompt from OSC 7, state, pending line, Stop, chips; no output lines
+- [ ] 4.2c Blinking button while collapsed and the program waits for input (pending line, 1 s quiet); amber and still with Reduce Motion — written (`terminal_ui::install`, `waits_for_input` unit-tested in core), not run in a GUI test
+- [x] 4.2d Name after the running command, "Terminal" before the first, kept when idle, never changed after a rename — named after the command tested; `name_by_hand` after a hand rename is written, not tested
+- [x] 4.3 Raw key mode while a command runs; Esc, ⌘-shortcuts and ⌃` kept by the app; ⌃Z refused with a note; nothing typed in raw mode stored — typed text and ⌃D tested with `cat`; ⌃Z note and arrow/tab keys written, not tested
+- [x] 4.4 Focus: ⌃` opens / focuses / collapses; Esc gives the focus back and leaves the panel open; the focused input counts as a text field for one-letter shortcuts — all three keys tested; the one-letter shortcuts rely on nsh treating a focused input as a text field, not checked separately
+- [ ] 4.5 Full-screen note; "no command marks" note; "Save <host> as an SSH Device" hint opening Add Device prefilled — written (`status_text`, `note_text`, `offer_ssh`, chip with ×), `ssh_target` parsing unit-tested in core; none run in a GUI test
+- [ ] 4.6 Stop button; "Shell stopped · Enter to start" after reopen — Stop tested (Run ends, lines stay, Break says stopped); the text after reopen is written, reopening a saved Terminal Log Space is not tested
+- [ ] 4.7 "Add source…" on a Terminal Log Space offers this computer's files with Follow on; one Log Terminal per Log Space — Sources shows beside the button once a file is added; adding a file to a Terminal Log Space is not tested
 
 ## 5. Lifecycle and agents
 
-- [ ] 5.1 Running command: reads while a tab is open, never Warm/Dormant, Watch sign with tooltip; idle shell follows rule 44 and ends when Dormant
-- [ ] 5.2 Closing the last tab and quitting stop the shell and command at once, no question; stop group / Job Object; report a leftover process at next start (macOS crash)
-- [ ] 5.3 MCP: no Command reaches the Log Terminal; test that fails if one is registered; read access to lines unchanged
+- [ ] 5.1 Running command: reads while a tab is open, never Warm/Dormant, Watch sign with tooltip; idle shell follows rule 44 and ends when Dormant — reads-while-running and Dormant-ends-the-shell are written (`watch::reads_while_open`, `terminal::end`); the Watch sign with its tooltip is NOT done; no test of a Terminal going Dormant
+- [ ] 5.2 Closing the last tab and quitting stop the shell and command at once, no question; stop group / Job Object; report a leftover process at next start (macOS crash) — closing the last tab ends a running program: tested (pid gone). Quit calls the same `stop_now` (`quit_caches`), not tested; the leftover report at next start is NOT done
+- [x] 5.3 MCP: no Command reaches the Log Terminal; test that fails if one is registered; read access to lines unchanged — test in `mcp/cmds.rs` (`list_and_run_commands`): the `log_terminal.` Commands equal `terminal::COMMANDS`, none is listed, none and `terminal.toggle` runs, the shell is untouched; reading lines is not changed by this work
 
 ## 6. Verify
 
-- [ ] 6.1 Run the tests related to the new modules (`cargo test --test <name>`), never a full build
+- [x] 6.1 Run the tests related to the new modules (`cargo test --test <name>`), never a full build — `log_core` `terminal::` (39), `log_nsh` lib: held, saved, palette, mcp cmds; `terminal_log_space`, `this_computer`, `terminal`, `terminal_ask_stop`, `live_rule44`, `live_dormant_cache`, `live_watch`, `live_sources_ui_logic`, `open_picker`, `bottom_view`, `commands`: all passed
 - [ ] 6.2 GUI smoke on macOS: `npm run dev`, ⌃C, `docker logs -f`, `flutter run` with `r`, `htop` refused, `ssh` hint
 - [ ] 6.3 GUI smoke on the Windows Cloud PC with PowerShell 7 and 5.1
 

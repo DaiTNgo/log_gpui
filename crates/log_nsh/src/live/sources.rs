@@ -334,9 +334,14 @@ pub fn put_clock_back(w: Ws, id: u64, offsets: BTreeMap<String, i64>, raw: bool)
 /// Space: the room is kept on every tab (it is empty on a Static one).
 pub fn button(w: Ws) -> View {
     let st = w.live.sources;
-    let live = computed(move || super::shown(w).is_some());
+    // A Terminal Log Space has its own button; Sources shows beside it once it follows files too.
+    let live = computed(move || super::shown(w).is_some() && (!super::terminal_ui::is_here(w) || super::terminal::has_files(w)));
     let count = computed(move || super::shown(w).and_then(|(_, _, info)| count_text(w, &info.files)));
-    view().flex_none().relative().w(px(BUTTON_W)).h(px(size::BTN)).child(dynamic(move || {
+    let room = computed(move || {
+        let terminal = super::terminal_ui::is_here(w);
+        super::terminal_ui::button_rooms(terminal, terminal && super::terminal::has_files(w)).1
+    });
+    view().flex_none().relative().w(move || Length::from(px(room.get()))).h(px(size::BTN)).child(dynamic(move || {
         if !live.get() {
             return view();
         }
@@ -630,6 +635,7 @@ mod logcat_note_tests {
             offset_ms: 0,
             arrival: false,
             processes: Vec::new(),
+            terminal: None,
         }
     }
 
