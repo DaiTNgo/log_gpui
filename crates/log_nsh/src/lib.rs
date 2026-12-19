@@ -69,6 +69,7 @@ pub mod otel;
 pub mod otel_tab;
 pub mod picker;
 pub mod plugins;
+mod plugins_ui;
 pub mod prefs;
 #[doc(hidden)]
 pub mod probe;

@@ -73,6 +73,8 @@ pub enum Undo {
     /// Clear on a Terminal Log Space `id`: its lines and Breaks, to put back
     /// (what a command that still runs wrote since stays below them).
     Cleared { id: u64, kept: Vec<crate::live::held::ClearedText> },
+    /// A Reader Plugin removed in Settings › Plugins (kept until the app starts again).
+    Plugin(log_core::plugin::Removed),
 }
 
 /// What Remove Log Space took away, for its Undo.
@@ -120,6 +122,9 @@ pub enum ToastAction {
     /// "Show in Finder" (Explorer, Folder) after "Unpacked to …": shows the
     /// folder an Archive was unpacked into.
     Reveal { folder: PathBuf },
+    /// "Choose a Reader Plugin…" after "OpenTelemetry: Show Traces" found no
+    /// telemetry: the Log Format `format`'s editor at its Telemetry section.
+    ChooseReader { format: String },
 }
 
 impl ToastAction {
@@ -127,6 +132,7 @@ impl ToastAction {
         match self {
             ToastAction::NewSpace { .. } => "Make a new one",
             ToastAction::Reveal { .. } => crate::os_words::show_in_label_here(),
+            ToastAction::ChooseReader { .. } => crate::otel_tab::CHOOSE_READER,
         }
     }
 }
@@ -1193,6 +1199,7 @@ impl Ws {
                     }
                 }));
             }
+            ToastAction::ChooseReader { format } => crate::plugins_ui::edit_reader(self, &format),
         }
     }
 
@@ -1378,6 +1385,7 @@ impl Ws {
             Undo::Format { id, space, files, live } => crate::log_format_ui::put_formats_back(self, id, space, files, live),
             Undo::Clock { id, offsets, raw } => crate::live::sources::put_clock_back(self, id, offsets, raw),
             Undo::Cleared { id, kept } => crate::live::put_cleared_back(self, id, kept),
+            Undo::Plugin(r) => crate::plugins_ui::put_back(self, r),
         }
         toast.set(None);
     }

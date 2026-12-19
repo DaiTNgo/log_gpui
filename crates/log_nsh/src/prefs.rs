@@ -16,11 +16,12 @@ pub enum SetPage {
     Agents,
     Keymap,
     Formats,
+    Plugins,
     Terminal,
 }
 
 impl SetPage {
-    pub const ALL: [SetPage; 8] = [SetPage::Appearance, SetPage::LogView, SetPage::Live, SetPage::Memory, SetPage::Agents, SetPage::Keymap, SetPage::Formats, SetPage::Terminal];
+    pub const ALL: [SetPage; 9] = [SetPage::Appearance, SetPage::LogView, SetPage::Live, SetPage::Memory, SetPage::Agents, SetPage::Keymap, SetPage::Formats, SetPage::Plugins, SetPage::Terminal];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -31,6 +32,7 @@ impl SetPage {
             SetPage::Agents => "Agents",
             SetPage::Keymap => "Keymap",
             SetPage::Formats => "Log Formats",
+            SetPage::Plugins => "Plugins",
             SetPage::Terminal => "Terminal commands",
         }
     }
@@ -44,6 +46,7 @@ impl SetPage {
             SetPage::Agents => "Let an AI agent (Claude Code or another MCP client) see and read what this app has open, on this computer only. Off unless you turn it on.",
             SetPage::Keymap => return format!("Which shortcut runs which command. Same commands as the Command Palette ({}).", crate::palette_ui::key_label("mod+k")),
             SetPage::Formats => "Templates that turn a line into columns, and the Highlight Templates kept under each format. Shared by every Project.",
+            SetPage::Plugins => "Reader Plugins read a Log Format's lines as OpenTelemetry. You write or get them and install them here; a Log Format chooses which one reads it.",
             SetPage::Terminal => "The / commands of the Terminal and their shortcuts.",
         };
         text.to_string()
@@ -58,6 +61,7 @@ impl SetPage {
             SetPage::Agents => "agents",
             SetPage::Keymap => "keys",
             SetPage::Formats => "formats",
+            SetPage::Plugins => "plugins",
             SetPage::Terminal => "cmds",
         }
     }
@@ -450,6 +454,15 @@ mod tests {
         p.set("theme", "log_nsh Light".into());
         assert!(!p.is_changed("theme"));
         assert_eq!(search("theme").first().map(|d| d.key), Some("theme"));
+    }
+
+    #[test]
+    fn plugins_follows_log_formats_before_terminal_commands() {
+        let at = |p| SetPage::ALL.iter().position(|x| *x == p).unwrap();
+        assert_eq!(at(SetPage::Plugins), at(SetPage::Formats) + 1);
+        assert_eq!(at(SetPage::Terminal), at(SetPage::Plugins) + 1);
+        assert_eq!((SetPage::Plugins.label(), SetPage::Plugins.id()), ("Plugins", "plugins"));
+        assert!(!Prefs::default().page_changed(SetPage::Plugins));
     }
 
     #[test]
