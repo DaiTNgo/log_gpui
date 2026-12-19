@@ -115,6 +115,15 @@ Kept, unchanged, beside "Terminal…" in the Open picker. It serves programs tha
 
 ConPTY needs Windows 10 1809 or later **[From the research note, not stated on the Microsoft page read]**. The injected PowerShell script sets UTF-8 output; native programs writing another code page show as replaced characters, with a strip note the first time. Nothing is drawn with the GPU: the strip is text rows like the Terminal's console, so the Cloud PC (WARP) is not a concern beyond the usual.
 
+### D17. Libraries
+
+What the repo already has (checked in the `Cargo.toml` files and lock files on 2026-12-19):
+- `vte` 0.15 (direct dependency of `log_nsh`, used by `src/ansi.rs`): the escape-sequence parser. Its `Perform` trait gets every CSI, OSC and ESC, so the D6 filter (OSC 133, OSC 7, alternate screen, `\r`, stripping) is written on it. The filter lives in `log_core`, which adds `vte` at the same version: no new crate in the tree.
+- `nsh-base`'s `VtEmulator` (a full emulator for the Device Shell) handles the alternate screen but reports only the title among OSCs, and emulates a screen; not used here (no emulator, D3).
+- `tokio` for reading the pty off the UI thread; `libc` and `windows-sys` are in both lock files (through other crates) for `killpg` and Job Objects.
+
+What is new: **`portable-pty`** (from WezTerm) for the pty on Unix and, to confirm in spike 1.3, ConPTY on Windows. Its `Child::kill` stops the direct child only, so stopping the whole group uses `libc::killpg` on Unix and a Job Object (`windows-sys`, Job Object features) on Windows, both made direct dependencies of `log_core`. If the spike finds its Windows backend unfit, the fallback is calling ConPTY through `windows-sys` directly. Nothing else is added: no terminal emulator crate (`alacritty_terminal`, `vt100`, `termwiz`).
+
 ## Risks / Trade-offs
 
 - [Shell integration breaks on unusual rc files (prompt frameworks that overwrite `PROMPT_COMMAND`, Powerlevel10k instant prompt)] → fall back to D5's "each line on its own" with the note; spike tests oh-my-zsh, Powerlevel10k, Starship.
