@@ -23,19 +23,15 @@ Top bar của Terminal Log Space SHALL có nút "Terminal" ở chỗ mà Live Lo
 - **THEN** top bar có cả nút "Terminal" và nút Sources
 
 ### Requirement: Bảng Log Terminal nổi và không hiện log
-Bảng Log Terminal SHALL thả xuống ngay dưới nút Terminal và nổi trên phần trên của Main View, che các dòng nằm dưới nó. Bảng SHALL NOT kéo đi được, SHALL NOT đổi cỡ bằng cách kéo, SHALL NOT dời vào Bottom View hay mở thành cửa sổ riêng, và ⌘J SHALL NOT ảnh hưởng tới nó. Bảng SHALL có hai cỡ: cỡ thường (khoảng 560 px rộng, bốn hàng) và cỡ phóng to (rộng bằng Main View, cao bằng nửa Main View). Phóng to SHALL chỉ đổi kích thước, SHALL NOT hiện thêm nội dung. Một nút trên bảng, hoặc ⌃⇧`, SHALL đổi giữa hai cỡ, và app SHALL nhớ cỡ đã chọn cho mọi Terminal Log Space. Bảng SHALL chỉ hiện: prompt và ô nhập, trạng thái của lệnh đang chạy, dòng chờ, nút Stop, và các chip đã ghim. Bảng SHALL NOT hiện dòng output nào của lệnh. Prompt SHALL ghi tên của máy này và thư mục hiện tại, SHALL NOT ghi tên Device. Bấm vào Main View hoặc nhấn Esc SHALL NOT thu bảng lại.
+Bảng Log Terminal SHALL thả xuống ngay dưới nút Terminal và nổi trên phần trên của Main View, che các dòng nằm dưới nó. Bảng SHALL NOT kéo đi được, SHALL NOT đổi cỡ bằng cách kéo, SHALL NOT dời vào Bottom View hay mở thành cửa sổ riêng, và ⌘J SHALL NOT ảnh hưởng tới nó. Bảng SHALL có một cỡ duy nhất (khoảng 640 px rộng, màn hình ba hàng) và SHALL NOT có cỡ phóng to hay nút đổi cỡ. Bảng SHALL chỉ hiện: màn hình của shell (prompt và dòng đang sửa), trạng thái của lệnh đang chạy, và dòng chờ. Bảng SHALL NOT có nút Stop: người dùng dừng lệnh bằng ⌃C như trong mọi terminal. Bảng SHALL NOT hiện dòng output nào của lệnh. Bấm vào Main View SHALL NOT thu bảng lại.
 
 #### Scenario: Output vào Main View
 - **WHEN** người dùng gõ `npm run dev` và lệnh in 300 dòng
-- **THEN** 300 dòng hiện ở Main View, còn bảng chỉ hiện "npm run dev · running · 300 lines" và nút Stop
+- **THEN** 300 dòng hiện ở Main View, còn bảng chỉ hiện "npm run dev · running · 300 lines"
 
 #### Scenario: Che phần trên, không che dòng mới nhất
-- **WHEN** bảng đang mở ở cỡ thường, Main View đang Follow, và có dòng mới
+- **WHEN** bảng đang mở, Main View đang Follow, và có dòng mới
 - **THEN** bảng che vài dòng ở phía trên Main View, còn dòng mới nhất ở đáy vẫn thấy
-
-#### Scenario: Phóng to
-- **WHEN** người dùng nhấn ⌃⇧`
-- **THEN** bảng rộng bằng Main View và cao bằng nửa Main View, với cùng nội dung như ở cỡ thường
 
 #### Scenario: Bấm vào log
 - **WHEN** bảng đang mở và người dùng bấm vào một dòng trong Main View
@@ -149,7 +145,7 @@ Mỗi lệnh, tính từ mốc C tới mốc D, SHALL là một Run và SHALL b�
 
 #### Scenario: Đổi service
 - **WHEN** người dùng chạy `docker logs -f api`, nhấn ⌃C, rồi chạy `docker logs -f worker`
-- **THEN** Main View vẫn giữ mọi dòng của `api`, sau đó là Break "stopped · exit 130", Break "▶ docker logs -f worker · ~/app", rồi tới các dòng của `worker`, với số dòng bắt đầu từ 1
+- **THEN** Main View vẫn giữ mọi dòng của `api`, sau đó là Break "exit 130", Break "▶ docker logs -f worker · ~/app", rồi tới các dòng của `worker`, với số dòng bắt đầu từ 1
 
 ### Requirement: Thời gian của dòng
 Mỗi dòng SHALL nhận Arrival Time tại lúc dòng được hoàn tất. Quyết định này SHALL được đưa ra một lần cho mỗi Generation, ở lô đầu tiên của nó: một Generation có lô đầu chứa timestamp nhận ra được SHALL giữ timestamp đó, và một dòng không có timestamp trong Generation đó SHALL là Continuation Line. Row Order mặc định SHALL là Received.
@@ -163,15 +159,15 @@ Mỗi dòng SHALL nhận Arrival Time tại lúc dòng được hoàn tất. Quy
 - **THEN** mỗi dòng có Arrival Time, hiện mờ và nghiêng trong cột TIMESTAMP
 
 ### Requirement: Dừng không xoá, chỉ Clear mới xoá
-⌃C và nút Stop SHALL NOT xoá dòng nào. Nút Stop SHALL gửi ⌃C. Nếu sau 2 giây lệnh vẫn chạy, app SHALL giết nhóm tiến trình đang ở foreground (Unix), hoặc Job Object của shell (Windows), rồi khởi động lại shell ở cùng thư mục và báo trong Log Terminal. Clear SHALL xoá mọi dòng và Break của Terminal Log Space, không đụng tới shell hay lệnh đang chạy, và ⌘Z SHALL đưa chúng lại.
+⌃C SHALL NOT xoá dòng nào. App SHALL NOT giết lệnh bỏ qua ⌃C: người dùng tự xử lý trong shell, như trong mọi terminal. Clear SHALL xoá mọi dòng và Break của Terminal Log Space, không đụng tới shell hay lệnh đang chạy, và ⌘Z SHALL đưa chúng lại.
 
 #### Scenario: Ctrl+C giữ log
 - **WHEN** `npm run dev` đã in 500 dòng và người dùng nhấn ⌃C
-- **THEN** 500 dòng vẫn còn, và có thêm Break "stopped · exit 130"
+- **THEN** 500 dòng vẫn còn, và có thêm Break "exit 130"
 
 #### Scenario: Lệnh không chịu dừng
-- **WHEN** một lệnh bỏ qua ⌃C quá 2 giây sau khi nhấn Stop
-- **THEN** app giết nó, shell chạy lại ở cùng thư mục, và Log Terminal báo việc đó
+- **WHEN** một lệnh bỏ qua ⌃C
+- **THEN** app không giết nó; lệnh vẫn chạy cho tới khi người dùng dừng nó trong shell (⌃\, `kill`)
 
 #### Scenario: Clear và Undo
 - **WHEN** người dùng chọn Clear rồi nhấn ⌘Z

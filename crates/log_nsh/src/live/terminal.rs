@@ -33,7 +33,7 @@ pub const NAME: &str = "Terminal";
 /// focuses it, changes its size). None is for an agent: MCP never lists or
 /// runs one (`mcp::cmds`), and a test fails when a Command with the prefix
 /// is not in this list, or one in it is reachable (ADR-0039, decision D12).
-pub const COMMANDS: &[&str] = &["log_terminal.toggle", "log_terminal.maximize"];
+pub const COMMANDS: &[&str] = &["log_terminal.toggle"];
 
 /// What MCP answers to a Command that would reach a Log Terminal.
 pub const NOT_FOR_AGENTS: &str = "A Log Terminal is the user's: it runs what they type, and no Command, tool or agent reaches it.";
@@ -73,10 +73,9 @@ fn support_dir() -> PathBuf {
     crate::picker::cache_dir().join("terminal-shell")
 }
 
-/// The pty's size: 120 columns while normal, as wide as the maximized panel
-/// when maximized is a later resize (`Control::Resize`).
+/// The pty's size until the screen says its own (`Control::Resize`).
 const COLS: u16 = 100;
-const ROWS: u16 = 8;
+const ROWS: u16 = 3;
 
 /// A Log Terminal's source, starting in `folder` (the home folder when it is
 /// not there). `start_now`: false waits for the first line typed. Its link is
@@ -164,13 +163,6 @@ pub fn resize(w: Ws, cols: u32, rows: u32) {
     let Some((id, _)) = shown(w) else { return };
     if let (Some(link), true) = (link_of(id), cols > 0 && rows > 0) {
         link.send(Control::Resize(cols.min(u16::MAX as u32) as u16, rows.min(u16::MAX as u32) as u16));
-    }
-}
-
-/// Stop: ⌃C to what runs (killed after 2 s if it stays).
-pub fn stop(w: Ws) {
-    if let Some(link) = shown(w).and_then(|(id, _)| link_of(id)) {
-        link.send(Control::Stop);
     }
 }
 

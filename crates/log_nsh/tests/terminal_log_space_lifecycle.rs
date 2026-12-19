@@ -160,8 +160,8 @@ fn a_terminal_log_space_ends_with_its_tab_and_runs_while_a_command_runs() {
     assert!(shows(&app, &format!("id:tab-watch-{first}")), "the tab left shows the Watch sign");
     press(&mut app, &format!("tab-{first}"));
     until(&mut app, "ticks kept coming while it was left", |a| texts(a).iter().filter(|t| *t == "tick").count() > 3);
-    press(&mut app, "log-terminal-stop");
-    until(&mut app, "stopped", |a| !shows(a, "id:log-terminal-stop"));
+    app.press_key("ctrl+c").unwrap();
+    until(&mut app, "stopped", |a| !mentions(a, " · running · "));
 
     // ---- 4.7: a file followed on this computer joins the Terminal Log Space (Follow other files… on its tab).
     let file = root.join("app.log");
@@ -193,8 +193,8 @@ fn a_terminal_log_space_ends_with_its_tab_and_runs_while_a_command_runs() {
     until(&mut app, "it runs", |_| pid_in(&again).is_some());
     let sleeper = pid_in(&again).unwrap();
     until(&mut app, "its note is written (the shell's process id, then the line)", |_| notes().iter().any(|n| n.lines().nth(1).is_some_and(|l| l.contains("exec sleep 300")) && n.lines().next().and_then(|p| p.parse::<u32>().ok()).is_some_and(alive)));
-    press(&mut app, "log-terminal-stop");
-    until(&mut app, "stopped", |a| !shows(a, "id:log-terminal-stop"));
+    app.press_key("ctrl+c").unwrap();
+    until(&mut app, "stopped", |a| !mentions(a, " · running · "));
     until(&mut app, "its note is gone", |_| notes().is_empty());
     assert!(!alive(sleeper), "Stop ended it");
     // (The quit hook itself, `quit_caches`, is not driven by the headless platform: it runs the same `stop_now` as closing a tab.)

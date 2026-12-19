@@ -30,32 +30,23 @@ thread_local! {
 
 /// The button's width: as Sources' (the room is shared).
 pub const BUTTON_W: f32 = super::sources::BUTTON_W;
-/// The normal panel's width, the rows of its screen and the height of a row of the screen and of the status row.
+/// The panel's width, the rows of its screen and the height of a row of the screen and of the status row.
 const NORMAL_W: f32 = 640.0; // token-ok: the Log Terminal panel's own width
-const SCREEN_ROWS: f32 = 8.0; // token-ok: what the shell's prompt and its completion menu need
+const SCREEN_ROWS: f32 = 3.0; // token-ok: the prompt and two lines (a short completion list); the panel does not resize
 const LINE_H: f32 = 18.0; // token-ok: the Terminal's own row height
 const ROW_H: f32 = 26.0; // token-ok: the status row of the panel
-/// Before the Main View's size is known (maximized).
-const FALLBACK_MAIN: (f32, f32) = (900.0, 600.0); // token-ok: until the Main View has laid out
 /// The blink.
 const BLINK: Duration = Duration::from_millis(500);
-
-/// The file that keeps the chosen size, app-wide.
-const SIZE_FILE: &str = "log_terminal_size";
 
 /// The panel's and the button's signals: one field of `Live`.
 #[derive(Clone, Copy)]
 pub struct TerminalUi {
     /// The panel is open (its button is the Terminal button).
     pub open: Signal<bool>,
-    /// Maximized: as wide as the Main View, half its height. Kept app-wide.
-    pub maximized: Signal<bool>,
     /// The Terminal button, where the panel hangs from.
     pub anchor: ElementRef,
     /// An `ssh` line named a host no Device has: the chip offers to save it.
     pub ssh_hint: Signal<Option<SshTarget>>,
-    /// The Main View's size, for the maximized panel.
-    pub main: Signal<(f32, f32)>,
     /// Moved on while the button blinks.
     pub blink: Signal<bool>,
     /// The program waits for input and the panel is collapsed.
@@ -64,13 +55,10 @@ pub struct TerminalUi {
 
 impl TerminalUi {
     pub fn new() -> Self {
-        let maximized = crate::config_file::read(SIZE_FILE).is_some_and(|t| t.trim() == "maximized");
         TerminalUi {
             open: signal(false),
-            maximized: signal(maximized),
             anchor: element_ref(),
             ssh_hint: signal(None),
-            main: signal((0.0, 0.0)),
             blink: signal(false),
             alert: signal(false),
         }
@@ -135,14 +123,6 @@ pub fn press_button(w: Ws) {
 
 fn collapse(w: Ws) {
     w.live.terminal.open.set(false);
-}
-
-/// Normal ↔ maximized (⌃⇧` or the panel's button); kept app-wide.
-pub fn toggle_size(w: Ws) {
-    let t = w.live.terminal;
-    let now = !t.maximized.get_untracked();
-    t.maximized.set(now);
-    crate::config_file::write(SIZE_FILE, if now { "maximized" } else { "normal" });
 }
 
 // ----- the words ----------------------------------------------------------------
@@ -223,7 +203,6 @@ pub fn install(w: Ws) {
     let t = w.live.terminal;
     // The user's own: MCP neither lists nor runs them (`mcp::cmds`, task 5.3). ⌃` itself is `terminal.toggle`.
     w.palette.add(Command { log_only: true, ..Command::window("log_terminal.toggle", "Terminal", "Show / Hide the Log Terminal", toggle) });
-    w.palette.add(Command { key: "ctrl+shift+`".into(), log_only: true, ..Command::window("log_terminal.maximize", "Terminal", "Normal / Maximized Log Terminal", toggle_size) });
     fn tick(w: Ws) {
         let t = w.live.terminal;
         let waiting = logic::shown(w).is_some_and(|(id, s)| logic::waits(id, &s)) && !t.open.get_untracked();
@@ -255,13 +234,7 @@ fn panel_holder(w: Ws) -> View {
     let t = w.live.terminal;
     // The Open picker is a dialog of its own: the panel gives way to it (and is there again after).
     view().absolute().child(when(move || t.open.get() && is_here(w) && !w.pk.open.get(), move || {
-        // The width of what the Main View shows (its viewport), not of the rows
-        // (the rows are as wide as the columns: wider than the window when the
-        // log has wide columns, which made the maximized panel run off it).
-        let viewport = w.hscroll_w.get();
-        let mw = if viewport > 0.0 { viewport } else { FALLBACK_MAIN.0 };
-        let maximized = t.maximized.get();
-        let width = if maximized { mw } else { NORMAL_W };
+        let width = NORMAL_W;
         overlay()
             .anchor(&t.anchor)
             .placement(Placement::Bottom)
@@ -360,11 +333,7 @@ fn screen(w: Ws, id: u64) -> View {
         _ => {}
     });
     view()
-        .h(move || {
-            let (_, mh) = t.main.get();
-            let mh = if mh > 0.0 { mh } else { FALLBACK_MAIN.1 };
-            Length::from(px(if t.maximized.get() { (mh / 2.0).max(SCREEN_ROWS * LINE_H) } else { SCREEN_ROWS * LINE_H }))
-        })
+        .h(px(SCREEN_ROWS * LINE_H))
         .px(px(sp::SM))
         .py(px(sp::XS))
         .rounded(px(radius::MD))
@@ -374,11 +343,10 @@ fn screen(w: Ws, id: u64) -> View {
         .child(term.flex_1())
 }
 
-/// The status, the pending line, Stop and the size; the notes and the SSH hint: made again with every change of the shell's state.
+/// The status and the pending line; the notes and the SSH hint: made again with every change of the shell's state.
 fn body(w: Ws) -> View {
     let t = w.live.terminal;
     let Some((_, state)) = logic::shown(w) else { return view() };
-    let running = state.phase == Phase::Running;
     let mut v = view().gap(px(sp::SM));
     let status = status_text(&state);
     let mut row = view().flex_row().items_center().gap(px(sp::MD)).min_h(px(ROW_H)).px(px(sp::SM));
@@ -386,17 +354,6 @@ fn body(w: Ws) -> View {
     if !state.pending.is_empty() {
         row = row.child(mono(state.pending.clone()).text_size(px(font::SM)).text_color(rgb(pal::WARN_TEXT.get())).test_id("log-terminal-pending"));
     }
-    if running {
-        row = row.child(crate::term_input::stop_button("log-terminal-stop", move || logic::stop(w)));
-    }
-    row = row.child(
-        box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
-            .label("Normal or maximized size · ⌃⇧`")
-            .tooltip(crate::start::tip("Normal or maximized size · ⌃⇧`"))
-            .test_id("log-terminal-size")
-            .on_press(move || toggle_size(w))
-            .child(icon(ic::EXPAND, size::ICON_SM).text_color(rgb(pal::MUTED.get()))),
-    );
     v = v.child(row);
     if let Some(note) = note_text(&state) {
         v = v.child(ui(note).text_size(px(font::CAP)).text_color(rgb(pal::HINT.get())).px(px(sp::SM)).test_id("log-terminal-note"));

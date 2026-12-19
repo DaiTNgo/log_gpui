@@ -1131,15 +1131,6 @@ pub fn grid(w: Ws) -> impl IntoElement {
     .on_viewable_items_change(move |e: &nsh_core::element::ViewableItems| crate::live::viewed(w, e.viewable))
     .size_full()
     .element_ref(&list)
-    // The Log Terminal's panel is as wide as this view, half as high, when maximized.
-    .on_layout(move |b: &Bounds<Points>| {
-        let main = w.live.terminal.main;
-        let now = (b.size.width.0, b.size.height.0);
-        let (mw, mh) = main.get_untracked();
-        if (mw - now.0).abs() > 0.5 || (mh - now.1).abs() > 0.5 {
-            main.set(now);
-        }
-    })
     .test_id("grid")
 }
 

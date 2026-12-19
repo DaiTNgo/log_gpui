@@ -2,7 +2,7 @@
 //! the Open picker's "Terminal…" makes a Log Space whose source is a shell in
 //! a pty on this computer; its floating panel is a terminal that shows what
 //! the shell draws at its prompt and takes the keys straight to the shell;
-//! what a command prints is the log, never the panel's screen. Stop, the name,
+//! what a command prints is the log, never the panel's screen. ⌃C, the name,
 //! keys while a command runs, Tab (the shell's own), the panel's open and
 //! collapse, the ssh hint, and closing the tab ending what runs. Its own test
 //! binary: the config folder is per process. macOS or Linux with a `zsh` or
@@ -29,6 +29,11 @@ fn has(app: &Headless, t: &str) -> bool {
 
 fn mentions(app: &Headless, t: &str) -> bool {
     texts(app).iter().any(|x| x.contains(t))
+}
+
+/// A command runs: the status row says so ("<line> · running · N lines").
+fn running(app: &Headless) -> bool {
+    mentions(app, " · running · ")
 }
 
 fn shows(app: &Headless, sel: &str) -> bool {
@@ -100,27 +105,23 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     until(&mut app, "the output as a row", |a| has(a, "hello-from-the-pty"));
     until(&mut app, "named after the command", |a| has(a, "echo hello-from-the-pty"));
 
-    // ---- Stop: what runs ends, the Log Space keeps what it printed and says it stopped.
+    // ---- ⌃C on the screen ends what runs, as in any terminal (there is no Stop button): the
+    // Log Space keeps what it printed and a Break says how it ended (130: SIGINT).
     run_line(&mut app, "sleep 60");
-    until(&mut app, "Stop shows while it runs", |a| shows(a, "id:log-terminal-stop"));
-    press(&mut app, "log-terminal-stop");
-    until(&mut app, "Stop gone once it ended", |a| !shows(a, "id:log-terminal-stop"));
+    until(&mut app, "the status says it runs", |a| running(a));
+    app.press_key("ctrl+c").unwrap();
+    until(&mut app, "⌃C ended it", |a| !running(a));
     assert!(has(&app, "hello-from-the-pty"), "the lines of the first Run stay: {:?}", texts(&app));
-    until(&mut app, "a Break says it stopped", |a| mentions(a, "stopped"));
+    until(&mut app, "a Break says how it ended", |a| mentions(a, "exit 130"));
 
     // ---- A program that reads: what is typed goes to it as keys.
-    // ---- ⌃C on the screen interrupts like in any terminal (not only Stop).
-    run_line(&mut app, "sleep 60");
-    until(&mut app, "sleep runs", |a| shows(a, "id:log-terminal-stop"));
-    app.press_key("ctrl+c").unwrap();
-    until(&mut app, "⌃C ended it", |a| !shows(a, "id:log-terminal-stop"));
     run_line(&mut app, "cat");
-    until(&mut app, "cat runs", |a| shows(a, "id:log-terminal-stop"));
+    until(&mut app, "cat runs", |a| running(a));
     app.type_text("id:log-terminal-screen", "raw-words\n").unwrap();
     until(&mut app, "cat printed what it was sent", |a| has(a, "raw-words"));
     // ⌃D is the program's: end of input, cat leaves.
     app.press_key("ctrl+d").unwrap();
-    until(&mut app, "cat ended on ⌃D", |a| !shows(a, "id:log-terminal-stop"));
+    until(&mut app, "cat ended on ⌃D", |a| !running(a));
 
     // ---- What a command prints is the log, not the panel's screen: the line typed is on the screen, its output only once (the log's row).
     run_line(&mut app, "echo mark-$((1+2))");
@@ -134,20 +135,12 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     assert!(shows(&app, "id:live-terminal") && has(&app, "hello-from-the-pty"));
     press(&mut app, "live-terminal");
     assert!(shows(&app, "id:log-terminal"), "open again");
-    // Normal and maximized sizes: the same panel, kept.
-    let inside = |app: &Headless, what: &str| {
-        let b = app.screen().layout("id:log-terminal").unwrap().unwrap().bounds;
-        assert!(b.origin.x.0 >= 0.0 && b.origin.x.0 + b.size.width.0 <= 1400.0, "{what}: the panel stays inside the window: {b:?}");
-        assert!(b.origin.y.0 + b.size.height.0 <= 900.0, "{what}: and above its bottom: {b:?}");
-        b
-    };
-    let normal = inside(&app, "normal");
-    press(&mut app, "log-terminal-size");
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:log-terminal"));
-    let big = inside(&app, "maximized");
-    assert!(big.size.width.0 >= normal.size.width.0 && big.size.height.0 > normal.size.height.0, "maximized is bigger: {normal:?} {big:?}");
-    press(&mut app, "log-terminal-size");
+    // The panel keeps one size: inside the window, as wide as it is built, the screen three rows high.
+    let b = app.screen().layout("id:log-terminal").unwrap().unwrap().bounds;
+    assert!(b.origin.x.0 >= 0.0 && b.origin.x.0 + b.size.width.0 <= 1400.0, "the panel stays inside the window: {b:?}");
+    let screen = app.screen().layout("id:log-terminal-screen").unwrap().unwrap().bounds;
+    assert!(screen.size.height.0 <= 3.0 * 18.0 + 24.0, "the screen is about three rows: {screen:?}");
+    assert!(!shows(&app, "id:log-terminal-size") && !shows(&app, "id:log-terminal-stop"), "no size button and no Stop button");
 
     // ---- What is typed at the prompt is drawn by the shell on the screen (not yet run, so it is on no log row); ⌃U is the shell's: it clears the line.
     app.type_text("id:log-terminal-screen", "echo partial-typed").unwrap();
@@ -208,7 +201,7 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     run_line(&mut app, "ssh deploy@nosuch-host.invalid true");
     until(&mut app, "the hint chip", |a| shows(a, "id:log-terminal-ssh-hint"));
     assert!(has(&app, "Save nosuch-host.invalid as an SSH Device"), "{:?}", texts(&app));
-    until(&mut app, "ssh ended", |a| !shows(a, "id:log-terminal-stop"));
+    until(&mut app, "ssh ended", |a| !running(a));
     press(&mut app, "log-terminal-ssh-hint");
     until(&mut app, "Add Device opens", |a| shows(a, "id:add-dialog"));
     assert!(!shows(&app, "id:log-terminal-ssh-hint"), "the chip is gone once used");
