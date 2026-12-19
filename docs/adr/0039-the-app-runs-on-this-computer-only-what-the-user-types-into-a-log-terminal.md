@@ -1,6 +1,6 @@
 # 0039. The App Runs On This Computer Only What The User Types Into A Log Terminal
 
-> **Status: accepted (2026-12-19), spike partly done.** Decided with the OpenSpec change `terminal-log-space`; the spike ran on macOS only (see Spike results); the Windows and bash ≥ 4.4 parts are written and not yet run. Supersedes [ADR-0032](0032-the-app-runs-no-command-on-this-computer-program-output-is-followed-through-a-file.md) for commands typed into a Log Terminal; ADR-0032's "Follow output of a program…" and Arrival Time stay.
+> **Status: accepted (2026-12-19), spike partly done.** Decided with the OpenSpec change `terminal-log-space`; the spike ran on macOS only (see Spike results); the Windows and bash ≥ 4.4 parts are written and not yet run. Supersedes [ADR-0032](0032-the-app-runs-no-command-on-this-computer-program-output-is-followed-through-a-file.md) for commands typed into a Log Terminal; ADR-0032's Arrival Time stays; its "Follow output of a program…" was removed 2026-12-19.
 
 ## Context
 
