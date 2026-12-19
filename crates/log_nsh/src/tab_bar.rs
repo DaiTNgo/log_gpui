@@ -109,7 +109,8 @@ fn tabs_row(w: Ws, names: Memo<Vec<String>>) -> View {
     let all: Vec<(usize, TabRef)> = tabs.get().into_iter().enumerate().collect();
     let names = names.get();
     let name_of = |i: usize| names.get(i).cloned().unwrap_or_default();
-    let mut row = view().flex_row().items_stretch().overflow_hidden().min_w(px(0.0)).flex_shrink(1.0);
+    // Sized to its tabs (`flex_none`): the scroll view around it clips and scrolls them.
+    let mut row = view().flex_row().items_stretch().h_full().flex_none();
     // The user's tabs.
     for (i, t) in all.iter().filter(|(_, t)| t.is_user()) {
         row = row.child(log_tab(w, *i, *t, name_of(*i), shown == Some(*i), None));
@@ -167,7 +168,9 @@ fn tabs_row(w: Ws, names: Memo<Vec<String>>) -> View {
     }
     let msg = status.get();
     let loading = w.load_pct.get();
-    let mut bar = view().flex_1().min_w(px(0.0)).flex_row().items_stretch().child(row);
+    // The tabs scroll sideways when they are wider than the bar; the status and "Apply to my view" stay put.
+    let strip = scroll().horizontal().scrollbar(false).flex_shrink(1.0).min_w(px(0.0)).h_full().test_id("tabbar-scroll").child(row);
+    let mut bar = view().flex_1().min_w(px(0.0)).flex_row().items_stretch().child(strip);
     if (!msg.is_empty() && msg != "No Log Space") || loading.is_some() {
         let mut status_slot = view().flex_none().flex_row().items_center().gap(px(sp::SM)).px(px(sp::XL));
         if loading.is_some() {
