@@ -797,6 +797,7 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
     };
     let is_gone = move || on_column.as_ref().is_some_and(|(c, _)| w.column_gone(c));
     let on = r.on;
+    let pinned = r.pinned;
     let grip = view()
         .w(px(size::ICON_XS))
         .h(px(size::BTN_XS))
@@ -932,6 +933,13 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         .child(swatch)
         .child(condition)
         .child(view().cursor_pointer().test_id(&format!("hl-rule-{id}")).on_press(move || fh.flip_rule(w, id)).child(switch(r.on)))
+        .child(
+            box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
+                .label(if pinned { "Unpin from the ruler" } else { "Pin to the ruler: its rows show on the overview ruler" })
+                .test_id(&format!("hl-pin-{id}"))
+                .on_press(move || fh.pin_rule(w, id))
+                .child(icon(ic::PIN, size::ICON_XS).text_color(rgb(if pinned { pal::ACCENT.get() } else { pal::FAINT.get() }))),
+        )
         .child(
             box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
                 .label("Remove the rule")

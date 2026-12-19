@@ -3,8 +3,8 @@
 //! `.scratch/row-draw-cost`): headless (`nsh-testing`, over a `FakeRemote`),
 //! the engine thread's commits as nsh's trace (`nsh::perf`) logs them, with
 //! their mount items (what the platform gets to apply). Every stretch of the
-//! file holds an error (72 marks) and the Search holds a Match in every
-//! stretch (144 ticks). A probe, not a check: ignored, run by hand from
+//! file holds an error and the Search holds a Match in every
+//! stretch (the ruler has one stretch per 2 px of its height). A probe, not a check: ignored, run by hand from
 //! `crates/log_nsh`:
 //!
 //! ```sh
@@ -152,7 +152,7 @@ fn ruler_cost() {
     PHASE.store(usize::MAX, Relaxed);
 
     let commits = COMMITS.lock().unwrap().clone();
-    println!("ruler marks {}, ticks shown {}", 72, app.screen().count("id:ruler-match").unwrap_or(0));
+    println!("ticks shown {}", app.screen().count("id:ruler-match").unwrap_or(0));
     for (p, name) in PHASES.iter().enumerate() {
         let c: Vec<_> = commits.iter().filter(|c| c.0 == p).collect();
         let us: u64 = c.iter().map(|c| c.1).sum();

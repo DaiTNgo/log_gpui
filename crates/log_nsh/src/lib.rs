@@ -124,6 +124,8 @@ mod devices;
 pub use devices::edit as device_edit;
 mod picker_ui;
 mod right_dock;
+mod ruler;
+mod ruler_lens;
 mod saved;
 mod start;
 mod search;
@@ -288,13 +290,14 @@ pub fn App() -> impl IntoElement {
                                 }),
                             ))
                             // The overview ruler starts under the Column Header (whose band goes on
-                            // above it), beside the rows; the vertical bar lies over it.
+                            // above it), beside the rows; the vertical bar lies over it. The pointer
+                            // on it shows the Ruler Lens; a press on a Marker's stripe goes to it.
                             .child(
                                 view()
                                     .h_full()
                                     .flex_none()
                                     .child(view().h(px(size::COL_HEADER_H)).flex_none().bg(rgb(pal::DOCK.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())))
-                                    .child(view().flex_1().min_h(px(0.0)).relative().child(grid::ruler(w)).child(grid::bar(w.list, nsh_core::geometry::Axis::Vertical, "vbar", "Scroll lines"))),
+                                    .child(ruler_lens::Lens::new().attach(w, view().flex_1().min_h(px(0.0)).relative().child(grid::ruler(w)).child(grid::bar(w.list, nsh_core::geometry::Axis::Vertical, "vbar", "Scroll lines")).child(grid::ruler_marker_hits(w)))),
                             ),
                     )
                     .child(bottom::bottom_view(w))

@@ -456,10 +456,25 @@ pub fn jump_marked(cx: &Ctx, mark: u32, forward: bool) -> Result<Value, String> 
     let sp = v.file.get_untracked().ok_or(NO_LOG)?;
     let from = v.selected.get_untracked();
     let cx = cx.clone();
+    // With a Filter on, the next one is the next the Filter lets through (the count in the status bar is of those).
+    let pass = v.passing.get_untracked().filter(|p| p.space == sp.key()).and_then(|p| match p.rows {
+        log_core::filter::FilterPass::Rows(r) => Some(r),
+        log_core::filter::FilterPass::All { .. } => None,
+    });
     v.owner.run(|| spawn(async move {
         let f = sp.space.clone();
         let found = blocking(move || {
             const CHUNK: usize = 4096;
+            if let Some(rows) = pass {
+                let want = if mark == ERROR_MARK { 2 } else { 1 };
+                return if forward {
+                    let start = rows.partition_point(from.map_or(0, |n| n + 1));
+                    (start..rows.len()).filter_map(|i| rows.get(i)).find(|r| f.level_at(*r) == want)
+                } else {
+                    let end = rows.partition_point(from.unwrap_or(f.len()).min(f.len()));
+                    (0..end).rev().filter_map(|i| rows.get(i)).find(|r| f.level_at(*r) == want)
+                };
+            }
             if forward {
                 let mut at = from.map_or(0, |n| n + 1);
                 while at < f.len() {

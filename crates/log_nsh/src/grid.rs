@@ -1,4 +1,5 @@
-//! The Parsed View: its grid of rows, the column headers above it and the overview ruler beside it.
+//! The Parsed View: its grid of rows, the column headers above it and the overview ruler beside it
+//! (four lanes: Highlight, Level, Match, Marker; the Ruler Lens in `ruler_lens` shows over it).
 
 use crate::file::{Cell, ParsedRow};
 use std::borrow::Cow;
@@ -1225,39 +1226,124 @@ pub(crate) fn hbar_room(w: Ws, view_w: Signal<f32>) -> View {
     view().flex_none().h(move || Length::from(px(if wide.get() { HBAR_H } else { 0.0 }))).test_id("hbar-room")
 }
 
-/// The marks of the overview ruler, `(left, width)` inside its `size::RULER_W`
-/// strip: an error is long, a warning short and to the right (so an error
-/// reads first), a Match a tick at the left edge. Drawn to the pixel, so they
-/// are the ruler's own, not steps of a scale.
-const RULER_ERROR: (f32, f32) = (2.0, 9.0);
-const RULER_WARN: (f32, f32) = (6.0, 5.0);
-const RULER_MATCH: (f32, f32) = (1.0, 6.0);
-const RULER_MARK_H: f32 = 2.0;
-const RULER_MATCH_H: f32 = 3.0;
-
-/// What the ruler marks in one stretch of the file: 0 nothing, 1 a warning, 2 an error.
-fn bucket_mark(b: &crate::file::Bucket) -> u8 {
-    if b.errors > 0 {
-        2
-    } else if b.warns > 0 {
-        1
-    } else {
-        0
-    }
+/// `color` as a lane draws a stretch of `step` (1..=`STEPS`): laid over the
+/// ruler's ground at an alpha that grows with the step, so a stretch with one
+/// row is pale and the fullest is the lane's own color.
+pub(crate) fn lane_color(color: u32, step: u8) -> u32 {
+    use crate::ruler::STEPS;
+    let alpha = 0.30 + 0.70 * (step.clamp(1, STEPS) - 1) as f32 / (STEPS - 1) as f32;
+    pal::blend(pal::RULER.get(), color, alpha)
 }
 
-/// The overview ruler: where the errors and warnings are in the whole file, and the Matches of Search.
+/// A stripe of one lane: stretch `i` of `n`, `left`/`width` pixels in from the strip's left edge.
+fn lane_stripe(lane: (f32, f32), i: usize, n: usize, color: u32) -> View {
+    view().absolute().left(px(lane.0)).w(px(lane.1)).top(relative(i as f32 / n as f32)).h(relative(1.0 / n as f32)).bg(rgb(color))
+}
+
+/// The rows the Filter lets through, when there is a Filter on the Log Space
+/// shown (tracked: what draws from it is made again when the Filter's rows are).
+/// None: no Filter, or its rows are not worked out yet for this Log Space, so
+/// every row counts.
+pub(crate) fn passing_rows(w: Ws) -> Option<Arc<log_core::row_set::RowSet>> {
+    let key = w.file.with(|f| f.as_ref().map(|f| f.key()))?;
+    w.fh.passing.with(|p| match p {
+        Some(p) if p.space == key => match &p.rows {
+            log_core::filter::FilterPass::Rows(r) => Some(r.clone()),
+            log_core::filter::FilterPass::All { .. } => None,
+        },
+        _ => None,
+    })
+}
+
+/// Errors and warns of the shown Log Space: of the rows the Filter lets
+/// through when it has one (so a Filter on a MODULE says how many errors that
+/// module has), else of all rows, from the counts made when it was read.
+/// None while no Log Space is shown. Tracked.
+pub(crate) fn level_totals(w: Ws) -> Option<[usize; 2]> {
+    let rows = passing_rows(w);
+    let whole = w.stats.with(|s| s.as_ref().map(|s| [s.errors, s.warns]));
+    let Some(rows) = rows else { return whole };
+    let space = w.file.with(|f| f.as_ref().map(|f| f.space.clone()))?;
+    let total = space.len();
+    let (_, all) = crate::ruler::count_levels((0..rows.len()).filter_map(|i| rows.get(i)), total, 1, |r| space.level_at(r));
+    Some([all[0] as usize, all[1] as usize])
+}
+
+/// The rows of the shown Log Space that hold a Marker, ascending.
+fn marker_rows(w: Ws) -> impl Fn() -> Vec<usize> + Copy {
+    let rows = computed(move || {
+        let Some(space) = w.file.with(|f| f.as_ref().map(|f| f.key())) else { return Vec::new() };
+        let mut rows: Vec<usize> = w.marks.kept.with(|k| k.markers.iter().filter(|m| m.space == space).map(|m| m.row).collect());
+        rows.sort_unstable();
+        rows.dedup();
+        rows
+    });
+    move || rows.get()
+}
+
+/// The overview ruler: four lanes, left to right (spec `overview-ruler`).
+/// Highlight (the rules pinned to it, in gray), Level (Error red, Warn
+/// amber), Match (Search's, the accent) and Marker (a thin stripe in the text
+/// color). The first three are drawn by how much a stretch holds, in steps of
+/// darkness against the fullest stretch of the lane; a Marker is a point.
+/// The user's own colors (a rule's, a Marker's) are not on the ruler: dozens
+/// of them cannot mix in a few pixels, and the ruler says where, not which.
 ///
-/// Its two kinds of marks are made apart, each only when what it shows
-/// changed: the Error / Warn marks when a stretch's mark changes (a Live
-/// batch sets `stats` again with new counts, mostly the same marks), the
-/// Match ticks when Search's `marks` change (by value, not by build).
+/// The stretches follow the ruler's height (one per 2 px), counted from what
+/// the app keeps per row (levels, the paint of each row, Search's rows), so
+/// the cost is the pixels, not the lines. Each lane is its own View and is
+/// made again only when its own steps change.
 /// Views, not a canvas: a canvas drew no faster (`tests/ruler_cost.rs`)
 /// and has to draw again whenever the ruler's height changes.
 pub fn ruler(w: Ws) -> impl IntoElement {
+    use crate::ruler as rl;
     let Ws { stats, search, .. } = w;
-    let levels = computed(move || stats.with(|s| s.as_ref().map(|s| s.buckets.iter().map(bucket_mark).collect::<Vec<u8>>()).unwrap_or_default()));
-    let matches = computed(move || search.found.with(|m| m.marks.clone()));
+    let height = signal(0.0f32);
+    let stretches = computed(move || rl::stretches_for_height(height.get()));
+    // Level: (step, the stretch has more errors than warns).
+    let level = computed(move || {
+        let n = stretches.get();
+        // Counted again when the counts are (an open, a Live batch) and when the Filter's rows are.
+        stats.with(|_| ());
+        // The rows the Filter lets through, as the Matches are; else every row, from the levels kept.
+        let b: Vec<[u32; 2]> = match (passing_rows(w), w.file.with(|f| f.as_ref().map(|f| f.space.clone()))) {
+            (Some(rows), Some(space)) => rl::count_levels((0..rows.len()).filter_map(|i| rows.get(i)), space.len(), n, |r| space.level_at(r)).0,
+            (_, Some(space)) => space.level_stretches(n).iter().map(|x| [x.errors as u32, x.warns as u32]).collect(),
+            _ => Vec::new(),
+        };
+        let max = b.iter().map(|x| x[0] + x[1]).max().unwrap_or(0);
+        b.iter().map(|x| (rl::step(x[0] + x[1], max), x[0] >= x[1])).collect::<Vec<(u8, bool)>>()
+    });
+    let matches = computed(move || {
+        let n = stretches.get();
+        let total = w.line_count();
+        search.found.with(|m| rl::steps_of(&rl::count_by_prefix(0..total, n, |r| m.rows.partition_point(r))))
+    });
+    let highlight = computed(move || {
+        let n = stretches.get();
+        let pinned: Vec<u64> = w.fh.rules.with(|v| v.iter().filter(|r| r.on && r.pinned).map(|r| r.id).collect());
+        if pinned.is_empty() {
+            return Vec::new();
+        }
+        // Over the rows the Filter lets through when there is a Filter, as the other lanes.
+        let rows = passing_rows(w);
+        let total = w.line_count();
+        w.fh.paints.with(|p| {
+            p.as_ref()
+                .map(|p| {
+                    let places = p.places_of(&pinned);
+                    match &rows {
+                        Some(rows) => {
+                            let hit = (0..rows.len()).filter_map(|i| rows.get(i)).filter(|r| p.bytes().get(*r).is_some_and(|b| places.contains(b)));
+                            rl::steps_of(&rl::count_rows(hit, total, n))
+                        }
+                        None => rl::steps_of(&rl::count_pinned(p.bytes(), &places, 0..p.bytes().len(), n)),
+                    }
+                })
+                .unwrap_or_default()
+        })
+    });
+    let markers = marker_rows(w);
     view()
         .w(px(size::RULER_W))
         .h_full()
@@ -1266,35 +1352,80 @@ pub fn ruler(w: Ws) -> impl IntoElement {
         .bg(move || rgb(pal::RULER.get()))
         .border_l(px(1.0))
         .border_color(move || rgb(pal::LINE_SOFT.get()))
-        .test_id("ruler")
-        .child(dynamic(move || {
-            let levels = levels.get();
-            let n = levels.len().max(1) as f32;
-            let (error, warn) = (pal::ERROR.get(), pal::WARN.get());
-            let mut marks = Vec::new();
-            for (i, l) in levels.iter().enumerate().filter(|(_, l)| **l > 0) {
-                let ((left, width), color) = if *l == 2 { (RULER_ERROR, error) } else { (RULER_WARN, warn) };
-                marks.push(view().absolute().left(px(left)).w(px(width)).h(px(RULER_MARK_H)).top(relative(i as f32 / n)).rounded(px(1.0)).bg(rgb(color)));
+        .on_layout(move |b: &Bounds<Points>| {
+            if (height.get_untracked() - b.size.height.0).abs() > 0.5 {
+                height.set(b.size.height.0);
             }
+        })
+        .test_id("ruler")
+        // Highlight: the pinned rules, in gray.
+        .child(dynamic(move || {
+            let steps = highlight.get();
+            let n = steps.len().max(1);
+            steps.iter().enumerate().filter(|(_, s)| **s > 0).map(|(i, s)| lane_stripe(rl::LANE_HIGHLIGHT, i, n, lane_color(pal::MUTED.get(), *s))).collect::<Vec<View>>()
+        }))
+        // Level: errors and warns.
+        .child(dynamic(move || {
+            let levels = level.get();
+            let n = levels.len().max(1);
+            let (error, warn) = (pal::ERROR.get(), pal::WARN.get());
+            let marks: Vec<View> = levels.iter().enumerate().filter(|(_, (s, _))| *s > 0).map(|(i, (s, e))| lane_stripe(rl::LANE_LEVEL, i, n, lane_color(if *e { error } else { warn }, *s))).collect();
             #[cfg(any(test, feature = "testing"))]
             crate::probe::ruler_marks(marks.len());
             marks
         }))
-        // The Matches, over the errors: a short amber tick at the left edge.
+        // The Matches, over the errors.
         .child(dynamic(move || {
-            let on = matches.get();
-            let n = on.len().max(1) as f32;
+            let steps = matches.get();
+            let n = steps.len().max(1);
             let color = pal::RULER_MATCH.get();
-            let ticks: Vec<View> = on
-                .iter()
-                .enumerate()
-                .filter(|(_, on)| **on)
-                .map(|(i, _)| view().absolute().left(px(RULER_MATCH.0)).w(px(RULER_MATCH.1)).h(px(RULER_MATCH_H)).top(relative(i as f32 / n)).rounded(px(1.0)).bg(rgb(color)).test_id("ruler-match"))
-                .collect();
+            let ticks: Vec<View> = steps.iter().enumerate().filter(|(_, s)| **s > 0).map(|(i, s)| lane_stripe(rl::LANE_MATCH, i, n, lane_color(color, *s)).test_id("ruler-match")).collect();
             #[cfg(any(test, feature = "testing"))]
             crate::probe::ruler_matches(ticks.len());
             ticks
         }))
+        // The Markers: a stripe each, whole, on top.
+        .child(dynamic(move || {
+            let rows = markers();
+            let total = w.line_count();
+            let n = rl::MAX_STRETCHES;
+            let mut at: Vec<usize> = rows.iter().map(|r| rl::stretch_of(*r, total, n)).collect();
+            at.dedup();
+            let fg = pal::FG.get();
+            at.into_iter().map(|i| view().absolute().left(px(rl::LANE_MARKER.0)).w(px(rl::LANE_MARKER.1)).top(relative(i as f32 / n as f32)).h(px(rl::MARKER_H)).bg(rgb(fg)).test_id("ruler-marker")).collect::<Vec<View>>()
+        }))
+}
+
+/// Over the vertical bar (which takes presses on the ruler): a press on a
+/// Marker's stripe, or within 3 px above or below it, scrolls to the Marker's
+/// line; anywhere else the bar keeps the press (spec `overview-ruler`, "Bấm
+/// trên ruler").
+pub fn ruler_marker_hits(w: Ws) -> View {
+    use crate::ruler as rl;
+    let markers = marker_rows(w);
+    view().absolute().top(px(0.0)).bottom(px(0.0)).left(px(0.0)).right(px(0.0)).pointer_events(PointerEvents::BoxNone).child(dynamic(move || {
+        let rows = markers();
+        let total = w.line_count();
+        let n = rl::MAX_STRETCHES;
+        let mut seen = std::collections::BTreeSet::new();
+        rows.into_iter()
+            .filter(|r| seen.insert(rl::stretch_of(*r, total, n)))
+            .map(|row| {
+                let at = rl::stretch_of(row, total, n) as f32 / n as f32;
+                view().absolute().top(relative(at)).left(px(rl::LANE_MARKER.0 - 2.0)).w(px(rl::LANE_MARKER.1 + 4.0)).h(px(0.0)).pointer_events(PointerEvents::BoxNone).child(
+                    view()
+                        .absolute()
+                        .top(px(-rl::MARKER_SNAP_PX))
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .h(px(2.0 * rl::MARKER_SNAP_PX + rl::MARKER_H))
+                        .cursor_pointer()
+                        .test_id("ruler-marker-hit")
+                        .on_press(move || w.show_line(row)),
+                )
+            })
+            .collect::<Vec<View>>()
+    }))
 }
 
 #[cfg(test)]

@@ -215,7 +215,8 @@ fn file_keys(sources: impl Iterator<Item = SourceSpec>) -> std::collections::BTr
         .collect()
 }
 
-/// Stretches of the file the overview ruler marks, and clock labels of the Contents dock.
+/// Stretches of the file `Stats::buckets` counts, and clock labels of the Contents dock. (The overview
+/// ruler counts its own stretches, one per 2 px of its height: `ruler::stretches_for_height`.)
 pub const RULER_BUCKETS: usize = 72;
 pub const CONTENTS_LABELS: usize = 6;
 
