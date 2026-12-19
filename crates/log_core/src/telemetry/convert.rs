@@ -1,10 +1,8 @@
-//! The converters a Telemetry Mapping picks from: a closed list, no
-//! scripts. Each reads the text of one value and says why when it cannot.
+//! What the built-in OTLP reader reads values with, and why a value could
+//! not be used (`Reason`, shared by every reader and the Assembler). Each
+//! reads the text of one value and says why when it cannot.
 
 use super::model::*;
-use crate::parser::read_timestamp;
-use chrono::{DateTime, NaiveDateTime};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
@@ -52,40 +50,6 @@ impl fmt::Display for Reason {
             Reason::NumberNotString => f.write_str("64-bit integer written as a number"),
             Reason::NoStart => f.write_str("Span End without a Span Start"),
             Reason::Said(r) => f.write_str(r),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TimeUnit {
-    Ns,
-    Us,
-    Ms,
-    S,
-}
-
-impl TimeUnit {
-    pub fn ns(self) -> u64 {
-        match self {
-            TimeUnit::Ns => 1,
-            TimeUnit::Us => 1_000,
-            TimeUnit::Ms => 1_000_000,
-            TimeUnit::S => 1_000_000_000,
-        }
-    }
-
-    /// The unit of an epoch number, by its size: seconds until the year
-    /// 5138, then milli, micro and nanoseconds.
-    pub fn of_epoch(n: f64) -> Self {
-        if n < 1e11 {
-            TimeUnit::S
-        } else if n < 1e14 {
-            TimeUnit::Ms
-        } else if n < 1e17 {
-            TimeUnit::Us
-        } else {
-            TimeUnit::Ns
         }
     }
 }
@@ -158,65 +122,7 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     (t.len() % 4 != 1).then_some(out)
 }
 
-/// Reads a time as nanoseconds since 1970: an epoch number (its unit given,
-/// or told by its size), RFC 3339 with its zone, or any layout the log
-/// parser reads (on the file's own clock).
-pub fn parse_time(text: &str, unit: Option<TimeUnit>) -> Result<u64, Reason> {
-    let t = text.trim();
-    if t.is_empty() {
-        return Err(Reason::Missing);
-    }
-    if let Ok(n) = t.parse::<u64>() {
-        let unit = unit.unwrap_or_else(|| TimeUnit::of_epoch(n as f64));
-        return n.checked_mul(unit.ns()).ok_or(Reason::NotTime);
-    }
-    if let Ok(f) = t.parse::<f64>() {
-        if f.is_finite() && f >= 0.0 {
-            let unit = unit.unwrap_or_else(|| TimeUnit::of_epoch(f));
-            return Ok((f * unit.ns() as f64).round() as u64);
-        }
-        return Err(Reason::NotTime);
-    }
-    if let Ok(d) = DateTime::parse_from_rfc3339(t) {
-        if let Some(ns) = d.timestamp_nanos_opt().filter(|n| *n >= 0) {
-            return Ok(ns as u64);
-        }
-    }
-    for fmt in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S%.f"] {
-        if let Some(ns) = NaiveDateTime::parse_from_str(t, fmt).ok().and_then(|d| d.and_utc().timestamp_nanos_opt()).filter(|n| *n >= 0) {
-            return Ok(ns as u64);
-        }
-    }
-    match read_timestamp(t) {
-        Some(secs) if secs >= 0.0 => Ok((secs * 1e6).round() as u64 * 1_000),
-        _ => Err(Reason::NotTime),
-    }
-}
-
-/// Reads a duration as nanoseconds: a number with a unit (`412ms`, `1.2s`,
-/// `350us`, `2m`), or a bare number in `unit`.
-pub fn parse_duration(text: &str, unit: Option<TimeUnit>) -> Result<u64, Reason> {
-    let t = text.trim();
-    if t.is_empty() {
-        return Err(Reason::Missing);
-    }
-    let split = t.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(t.len());
-    let (num, suffix) = t.split_at(split);
-    let n: f64 = num.parse().map_err(|_| Reason::NotDuration)?;
-    let per = match suffix.trim() {
-        "" => unit.ok_or(Reason::NoUnit)?.ns() as f64,
-        "ns" => 1.0,
-        "us" | "µs" | "μs" => 1e3,
-        "ms" => 1e6,
-        "s" | "sec" => 1e9,
-        "m" | "min" => 60e9,
-        "h" => 3600e9,
-        _ => return Err(Reason::NotDuration),
-    };
-    Ok((n * per).round() as u64)
-}
-
-/// `text`, or what an override of the mapping turns it into.
+/// `text`, or what an override turns it into.
 fn overridden<'a>(text: &'a str, overrides: &'a [(String, String)]) -> &'a str {
     overrides.iter().find(|(from, _)| from.eq_ignore_ascii_case(text)).map(|(_, to)| to.as_str()).unwrap_or(text)
 }
@@ -252,98 +158,6 @@ pub fn parse_status(text: &str, overrides: &[(String, String)]) -> Result<Status
     })
 }
 
-pub fn parse_severity(text: &str, overrides: &[(String, String)]) -> Result<Severity, Reason> {
-    let t = overridden(text.trim(), overrides).to_ascii_lowercase();
-    if let Ok(n) = t.parse::<u8>() {
-        return if (1..=24).contains(&n) { Ok(Severity(n)) } else { Err(Reason::UnknownValue(text.trim().into())) };
-    }
-    Ok(match t.as_str() {
-        "trace" | "verbose" | "v" | "finest" | "finer" => Severity::TRACE,
-        "debug" | "d" | "fine" => Severity::DEBUG,
-        "info" | "information" | "i" | "notice" => Severity::INFO,
-        "warn" | "warning" | "w" => Severity::WARN,
-        "error" | "err" | "e" | "severe" => Severity::ERROR,
-        "fatal" | "critical" | "crit" | "f" | "a" | "assert" | "emerg" | "alert" | "panic" => Severity::FATAL,
-        _ => return Err(Reason::UnknownValue(text.trim().into())),
-    })
-}
-
-/// Reads `a=1 b="x y"` (pairs split by spaces or commas; `\"` inside quotes).
-pub fn parse_kv(text: &str) -> Result<Attrs, Reason> {
-    let mut out = Attrs::new();
-    let mut chars = text.chars().peekable();
-    loop {
-        while chars.peek().is_some_and(|c| c.is_whitespace() || *c == ',') {
-            chars.next();
-        }
-        if chars.peek().is_none() {
-            return Ok(out);
-        }
-        let mut key = String::new();
-        while let Some(&c) = chars.peek() {
-            if c == '=' || c.is_whitespace() {
-                break;
-            }
-            key.push(c);
-            chars.next();
-        }
-        if chars.next() != Some('=') || key.is_empty() {
-            return Err(Reason::NotKv);
-        }
-        let mut value = String::new();
-        if chars.peek() == Some(&'"') {
-            chars.next();
-            let mut closed = false;
-            while let Some(c) = chars.next() {
-                match c {
-                    '\\' => value.extend(chars.next()),
-                    '"' => {
-                        closed = true;
-                        break;
-                    }
-                    _ => value.push(c),
-                }
-            }
-            if !closed {
-                return Err(Reason::NotKv);
-            }
-        } else {
-            while let Some(&c) = chars.peek() {
-                if c.is_whitespace() || c == ',' {
-                    break;
-                }
-                value.push(c);
-                chars.next();
-            }
-        }
-        out.push((key, AttrValue::Str(value)));
-    }
-}
-
-/// Reads a JSON object as attributes; nested keys are joined with a dot.
-pub fn parse_json_attrs(text: &str) -> Result<Attrs, Reason> {
-    match serde_json::from_str::<Value>(text.trim()) {
-        Ok(Value::Object(map)) => {
-            let mut out = Attrs::new();
-            flatten("", &Value::Object(map), &mut out);
-            Ok(out)
-        }
-        _ => Err(Reason::NotJson),
-    }
-}
-
-fn flatten(prefix: &str, v: &Value, out: &mut Attrs) {
-    match v {
-        Value::Object(map) => {
-            for (k, v) in map {
-                let key = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
-                flatten(&key, v, out);
-            }
-        }
-        _ => out.push((prefix.to_string(), json_value(v))),
-    }
-}
-
 /// A JSON value as an attribute value (an object inside an array stays JSON text).
 pub fn json_value(v: &Value) -> AttrValue {
     match v {
@@ -354,12 +168,4 @@ pub fn json_value(v: &Value) -> AttrValue {
         Value::Null => AttrValue::Str(String::new()),
         Value::Object(_) => AttrValue::Str(v.to_string()),
     }
-}
-
-pub fn parse_number(text: &str) -> Result<AttrValue, Reason> {
-    let t = text.trim();
-    if let Ok(i) = t.parse::<i64>() {
-        return Ok(AttrValue::Int(i));
-    }
-    t.parse::<f64>().ok().filter(|f| f.is_finite()).map(AttrValue::Double).ok_or(Reason::NotNumber)
 }

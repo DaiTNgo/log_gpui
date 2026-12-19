@@ -10,8 +10,7 @@
 
 use log_core::log_format::{FormatChoice, LogFormat};
 use log_core::space_view::ParsedFile;
-use log_core::telemetry::Src;
-use log_core::telemetry::mapping::{PluginRef, TelemetrySpec};
+use log_core::telemetry::{PluginRef, ReaderRef, Src};
 use log_nsh::otel::{self, Model, Phase, Snapshot};
 use log_nsh::space::{Reading, Space, SpaceFile};
 use std::collections::BTreeMap;
@@ -75,7 +74,8 @@ fn format(id: &str, plugin: &str, mode: &str) -> LogFormat {
         name: id.into(),
         template: "%{GREEDY:message}".into(),
         globs: Vec::new(),
-        telemetry: Some(TelemetrySpec::Plugin(PluginRef { name: plugin.into(), settings })),
+        reader: Some(ReaderRef::Plugin(PluginRef { name: plugin.into(), settings })),
+        mapping_gone: false,
     }
 }
 
