@@ -1,0 +1,1 @@
+[[ -f "$__log_user_zdotdir/.zprofile" ]] && source "$__log_user_zdotdir/.zprofile"
