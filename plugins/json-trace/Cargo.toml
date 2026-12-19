@@ -1,0 +1,22 @@
+[package]
+name = "json-trace"
+version = "0.1.0"
+edition = "2024"
+description = "Sample Reader Plugin: JSON Lines with the usual trace id keys, Datadog's decimal ids too."
+publish = false
+
+# A workspace of its own: plugins stay out of the app's.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+logapp-plugin-sdk = { path = "../sdk" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
