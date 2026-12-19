@@ -5,24 +5,27 @@
 
 ## 2. Core: shared normalizer and pattern table (`log_core`)
 
-- [ ] 2.1 Move `normalize`, `Normalized`, `BLANK` from `compare.rs` to a new `log_core::pattern` module with a `NORMALIZER_VERSION`; Compare calls it there. `tests/compare_runs.rs` passes unchanged.
-- [ ] 2.1a Add the two rules of design D10 (`name=` values, quoted to the closing quote, empty kept; URLs and paths of two segments or more, trailing `.`/`,` outside) with their value ranges; `NORMALIZER_VERSION = 2`. Tests: `user=u41`/`user=u4` equal, `sessionId=null` equal to `sessionId=abc`, `msg="a b" end`, `name= x` kept, `/health` kept, `/api/v1/orders/52` blanked, `see https://x.io/a.` keeps the dot; `words_that_merely_hold_digits_are_not_merged` still passes; a Compare test where two lines differing only by a URL match with the URL yellow.
-- [ ] 2.2 Pattern table: 64-bit hash of the normalized text → pattern id; per pattern its `RowSet`, highest level, first line, module/file tallies (≤ 6); cap at 10 000 with an "Other messages" id. Unit tests: same pattern for different numbers/UUIDs/times; `5xx` vs `4xx` differ; empty message; cap.
-- [ ] 2.3 Parent Lines only: Continuation Lines take no pattern; lines before the first timestamp get one but are flagged not hideable; a Chunked Record uses the whole record text.
+- [ ] 2.1 Masking in a new `log_core::pattern` module: `compare::normalize` as it is, then `name=` values (quoted to the closing quote, empty kept) and URLs/paths of two segments or more (trailing `.`/`,` outside), keeping each masked value's byte range. Compare's code and `tests/compare_runs.rs` unchanged. Tests: `user=u41`/`user=u4` equal, `msg="a b" end`, `name= x` kept, `/health` kept, `/api/v1/orders/52` masked, `see https://x.io/a.` keeps the dot.
+- [ ] 2.2 Drain tree: tokenize on whitespace; route by token count then first token (`∅`/digit first token to a wildcard branch, ≤ 100 children); similarity = equal tokens ÷ count; join at ≥ threshold, else new template; differing positions become wildcards; cap at 10 000 with an "Other messages" id; per pattern its `RowSet`, highest level, first line, module/file tallies (≤ 6). Tests: the spec's scenarios (bob/alice joined, `login ok for bob` / `login failed: quota exceeded` apart, different token counts apart, same result for the same lines whatever the Row Order), empty message, cap.
+- [ ] 2.3 **Measure before accepting the design:** run masking + Drain on the samples of `measurements.md` and on `big-5m.log` for thresholds 0.4 / 0.5 / 0.6 and routing by 1 or 2 first tokens; record patterns per log, a sample of merged words, and lines per second of one consumer. Pick the constants; if one consumer is too slow, switch to one tree per block merged (design Open Question 10).
+- [ ] 2.3a Template matching for pattern conditions (same token count, constant tokens equal, wildcard takes any); fast path: clusters equal to or narrower than the condition taken whole, wider ones checked line by line in the background. Tests: the spec's "Mẫu tổng quát hơn sau khi ẩn".
+- [ ] 2.3b Values behind a wildcard: for one pattern, read up to 100 000 of its counted lines in the background, tally each wildcard's original text (masked value or token), top 10 with counts and share. Tests: `connection ∅ by peer` with closed ×12 / reset ×3.
+- [ ] 2.3c Parent Lines only: Continuation Lines take no pattern; lines before the first timestamp get one but are flagged not hideable; a Chunked Record uses the whole record text.
 - [ ] 2.4 Per-line pattern ids kept beside the Line Index while Patterns is in use; rebuild the per-pattern `RowSet`s from them on a view rebuild without reading text.
 - [ ] 2.5 Counts over a row set: count, share, first/last row, 32-bucket sparkline (by time, or by row position without timestamps), next/previous with rank/select. Tests on a small synthetic Log Space.
 
 ## 3. Background counting and Live
 
-- [ ] 3.1 A Scan consumer that normalizes Parent Lines' messages in blocks, nearest-first, progressive, cancellable; started lazily (group first shown, or a pattern condition to apply).
-- [ ] 3.2 Live: normalize each batch on the batch worker (ADR-0014) while patterns are kept; remove rows leaving the Live Window; drop empty patterns not named by a condition.
+- [ ] 3.1 A Scan that masks and tokenizes Parent Lines' messages in parallel blocks and feeds one Drain consumer in file order (Log Space file order, each file in line order), progressive, cancellable; started lazily (group first shown, or a pattern condition to apply).
+- [ ] 3.2 Live: mask and tokenize each batch on the batch worker (ADR-0014) and feed Drain in the order received while patterns are kept; templates may grow more general; remove rows leaving the Live Window; drop empty patterns not named by a condition.
 - [ ] 3.3 Recount on Scope/Filter/Search/switch changes on a worker after a 100 ms pause, at most 4 refreshes a second; no text read.
 - [ ] 3.4 Measure the first Scan and memory on the largest sample log (GB scale) and a 10M-line synthetic file; record in the change folder.
 
 ## 4. Patterns group UI (`log_nsh`)
 
 - [ ] 4.1 Add the Patterns group to the Bottom View: one tab, no `+`, not closable, min width 360, default after Bookmarks; `bottom_view.tsv` group id; an older file without it puts Patterns in the first column after Bookmarks; "Reset Panel Layout" order.
-- [ ] 4.2 The list: header (patterns, lines, counting progress, cap notice), columns Count · Level · Pattern · First · Last · When, `∅` chips, one line, sideways scroll, never cut; hover shows the first line as stored.
+- [ ] 4.2 The list: header (patterns, lines, counting progress, cap notice), columns Count · Level · Pattern · First · Last · When, the template with `∅` chips, one line, sideways scroll, never cut; hover shows the first line as stored.
+- [ ] 4.2a Values list under a row: opened from a `∅` chip or Show values; top 10 per wildcard with count and share, "+n more values", "from the first 100 000 of N lines"; a value's menu: Focus on this value, Copy value.
 - [ ] 4.3 Sort by Count / Level / First / Last; Find in patterns field; Main View | Focus switch (kept per Log Space for the run).
 - [ ] 4.4 Hidden section "Hidden from the Main View (n)" with Show again.
 - [ ] 4.5 Live: keep order while the pointer is over the list, "Re-sort" chip; Pause freezes the list.
@@ -35,17 +38,17 @@
 
 ## 6. Hide and Focus on
 
-- [ ] 6.1 Pattern conditions in the Scope: Hide pattern / Show again, one Undo step, toast, Scope chip count, kept across restarts by text, carried by Saved Scopes; "applying…" until counted.
-- [ ] 6.2 Pattern conditions in the Filter: Focus on pattern / Stop focusing, opens a Focus Tab when none is in sight, one Undo step, dropped on restart.
+- [ ] 6.1 Pattern conditions in the Scope: Hide pattern / Show again, one Undo step, toast, Scope chip count, kept across restarts as a template, carried by Saved Scopes; "applying…" until counted.
+- [ ] 6.2 Pattern conditions in the Filter: Focus on pattern / Stop focusing and Focus on this value (the template with that wildcard made constant), opens a Focus Tab when none is in sight, one Undo step, dropped on restart.
 - [ ] 6.3 Patterns card in the Scope and Filter sections listing pattern conditions, removable; Continuation Lines follow their Parent Line.
 - [ ] 6.4 Copy pattern and Copy first line in the row's menu.
 
 ## 7. New since
 
 - [ ] 7.1 New since field (Go to Time forms, red when unreadable), New badge, Only new; menu: Since this tab was opened (Live), Since the last Break, Since the current line.
-- [x] 7.2 Count patterns on the sample logs in `logs/` with the current normalizer and note how many come from words Compare does not blank (input for design Open Question 1). Done: `measurements.md`.
+- [x] 7.2 Count patterns on the sample logs with Compare's normalizer and extra masking rules (input for design Open Question 1). Done: `measurements.md`; led to masking + Drain.
 
 ## 8. Docs
 
-- [ ] 8.1 `CONTEXT.md`: add Pattern, Patterns (group), Pattern condition, New since; reword Bottom View (group list), Scope and Filter (pattern conditions), Compare (shared normalizer; its "message with … blanked out" now also names `name=` values and URLs/paths).
+- [ ] 8.1 `CONTEXT.md`: add Pattern, Patterns (group), Pattern condition, New since; reword Bottom View (group list), Scope and Filter (pattern conditions), Values behind a wildcard. Compare's definition does not change.
 - [ ] 8.2 Settle ADR-0042 (status Accepted) once the open questions are answered.

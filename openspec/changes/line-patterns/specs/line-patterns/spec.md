@@ -11,12 +11,32 @@ Bottom View SHALL có nhóm **Patterns** với đúng một tab, trong mọi Log
 - **WHEN** người dùng rê chuột lên tab Patterns
 - **THEN** tab không hiện ×, và menu chuột phải không có "Close tab"
 
-### Requirement: Khoá của một mẫu
-Một **Pattern** SHALL là MESSAGE của một Parent Line sau khi chuẩn hoá bằng đúng hàm chuẩn hoá Compare dùng (UUID, hex từ tám ký tự, số kèm đơn vị dính liền, ngày và giờ, giá trị sau `tên=`, URL và path từ hai đoạn trở lên được thay bằng một chỗ trống `∅`). Hai Parent Line SHALL cùng mẫu khi và chỉ khi MESSAGE chuẩn hoá của chúng bằng nhau. LEVEL, MODULE và Source File SHALL NOT nằm trong khoá. Continuation Line SHALL NOT là mẫu riêng và SHALL NOT được đếm; nó thuộc mẫu của Parent Line. MESSAGE SHALL được chuẩn hoá trọn vẹn, không cắt bớt ở bất kỳ độ dài nào. Một dòng trước timestamp đầu tiên SHALL được đếm theo chính văn bản chuẩn hoá của nó. MESSAGE rỗng SHALL là một mẫu "(empty message)".
+### Requirement: Một mẫu là gì
+Với mỗi Parent Line, MESSAGE SHALL được **che** trước: UUID, hex từ tám ký tự, số kèm đơn vị dính liền, ngày và giờ (đúng hàm chuẩn hoá của Compare, không đổi), cộng giá trị sau `tên=` (tới dấu ngoặc đóng nếu bắt đầu bằng ngoặc; giá trị rỗng giữ nguyên) và URL hoặc path từ hai đoạn trở lên, đều thay bằng `∅`. MESSAGE đã che SHALL được tách thành các từ theo khoảng trắng và đưa vào một cây **Drain**: dòng được dẫn theo số từ rồi theo từ đầu tiên (từ đầu chứa `∅` hoặc chữ số đi chung một nhánh), và SHALL nhập vào mẫu giống nhất trong lá khi tỉ lệ từ trùng vị trí đạt ngưỡng; nếu không, nó SHALL thành mẫu mới. Mọi vị trí khác nhau giữa dòng và mẫu SHALL thành chỗ thay đổi `∅`; một mẫu SHALL chỉ trở nên tổng quát hơn, không bao giờ tách ra. Ngưỡng và độ sâu SHALL là hằng số của ứng dụng. Trong Static Log Space, dòng SHALL được đưa vào theo từng file theo thứ tự file của Log Space, mỗi file theo thứ tự dòng, bất kể Row Order; trong Live Log Space theo thứ tự nhận. LEVEL, MODULE và Source File SHALL NOT quyết định mẫu. Continuation Line SHALL NOT là mẫu riêng và SHALL NOT được đếm. MESSAGE SHALL được che và tách trọn vẹn, không cắt ở bất kỳ độ dài nào. MESSAGE rỗng SHALL là một mẫu "(empty message)".
 
 #### Scenario: Khác số và UUID vẫn cùng mẫu
 - **WHEN** có hai dòng `retry 3/5 after 214ms for order 7f3a9c2e-1b4d-4e8a-9f00-2c1d3e4f5a6b` và `retry 4/5 after 1.5s for order 0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0`
 - **THEN** cả hai thuộc một mẫu `retry ∅/∅ after ∅ for order ∅` với số lần 2
+
+#### Scenario: Từ thay đổi được gộp
+- **WHEN** có hai dòng `user bob logged in` và `user alice logged in`
+- **THEN** cả hai thuộc một mẫu `user ∅ logged in` với số lần 2
+
+#### Scenario: Giá trị sau tên= và URL
+- **WHEN** ba dòng là `request user=u41 path=/api/v1/orders/52`, `request user=u4 path=/api/v1/orders/7` và `request user=bob path=/api/v1/cart/3`
+- **THEN** cả ba thuộc một mẫu `request user=∅ path=∅`
+
+#### Scenario: Câu khác nhau không gộp
+- **WHEN** có hai dòng `login ok for bob` và `login failed: quota exceeded`
+- **THEN** đó là hai mẫu khác nhau
+
+#### Scenario: Khác số từ không gộp
+- **WHEN** có hai dòng `args: a b` và `args: a b c`
+- **THEN** đó là hai mẫu khác nhau
+
+#### Scenario: Không phụ thuộc Row Order
+- **WHEN** người dùng đổi Row Order của một Static Log Space từ Auto sang Time
+- **THEN** danh sách mẫu và văn bản của từng mẫu không đổi
 
 #### Scenario: Khác LEVEL vẫn cùng mẫu
 - **WHEN** cùng văn bản `cache miss for key ∅` xuất hiện ở một dòng INFO và một dòng ERROR
@@ -26,20 +46,19 @@ Một **Pattern** SHALL là MESSAGE của một Parent Line sau khi chuẩn hoá
 - **WHEN** một dòng ERROR có 12 Continuation Line
 - **THEN** danh sách chỉ đếm 1 lần cho mẫu của dòng ERROR, không có mẫu nào cho các dòng `at …`
 
-#### Scenario: Giá trị sau tên= và URL
-- **WHEN** ba dòng là `request user=u41 path=/api/v1/orders/52`, `request user=u4 path=/api/v1/orders/7` và `request user=bob path=/api/v1/cart/3`
-- **THEN** cả ba thuộc một mẫu `request user=∅ path=∅`
+### Requirement: Xem giá trị sau chỗ thay đổi
+Bấm một chip `∅` trong hàng, hoặc **Show values** trong menu của hàng, SHALL mở danh sách giá trị dưới hàng: với mỗi chỗ thay đổi của mẫu, tối đa 10 giá trị gặp nhiều nhất kèm số lần và tỉ lệ, rồi "+n more values". Giá trị SHALL là văn bản thật ở vị trí đó của dòng (giá trị gốc cho chỗ đã che, từ gốc cho chỗ Drain gộp). Giá trị SHALL được đọc khi người dùng yêu cầu, chạy nền, từ các dòng của mẫu trong các dòng được đếm, tối đa 100 000 dòng; vượt quá thì danh sách SHALL ghi số dòng đã đọc trên tổng. Menu chuột phải của một giá trị SHALL có **Focus on this value** (thêm vào Filter điều kiện mẫu Show của chính mẫu đó với chỗ thay đổi ấy cố định bằng giá trị) và **Copy value**.
 
-#### Scenario: Path một đoạn được giữ
-- **WHEN** hai dòng là `GET /health 200` và `GET /ready 200`
-- **THEN** đó là hai mẫu `GET /health ∅` và `GET /ready ∅`
+#### Scenario: Thấy hai lỗi bị gộp
+- **WHEN** mẫu `connection ∅ by peer` gộp 12 dòng `closed` và 3 dòng `reset`, người dùng bấm chip `∅`
+- **THEN** danh sách ghi `closed · 12 · 80%` và `reset · 3 · 20%`
 
-#### Scenario: Từ chỉ chứa chữ số được giữ
-- **WHEN** hai dòng là `got 5xx from upstream` và `got 4xx from upstream`
-- **THEN** đó là hai mẫu khác nhau
+#### Scenario: Chỉ xem một giá trị
+- **WHEN** người dùng chọn Focus on this value trên `reset`
+- **THEN** Focus Tab chỉ liệt kê 3 dòng `connection reset by peer`
 
 ### Requirement: Danh sách mẫu
-Mỗi mẫu SHALL là một hàng gồm: số lần (kèm tỉ lệ trên số dòng được đếm), LEVEL cao nhất trong các dòng của nó (màu như Level Marker), văn bản mẫu, thời gian dòng đầu và dòng cuối, và một sparkline 32 cột theo thời gian. Văn bản mẫu SHALL là văn bản dòng đầu tiên của mẫu với mỗi giá trị bị thay hiện thành một chip `∅` mờ; nó SHALL nằm trên một dòng, SHALL NOT bị cắt và SHALL NOT xuống dòng: danh sách cuộn ngang. Sparkline SHALL trải trên khoảng thời gian của các dòng được đếm và SHALL được co theo giá trị lớn nhất của chính mẫu đó. Khi log không có timestamp, First và Last SHALL là số dòng và sparkline chia theo vị trí dòng. Đầu danh sách SHALL ghi số mẫu và số dòng được đếm. Danh sách SHALL được sắp theo số lần giảm dần mặc định, và người dùng SHALL sắp được theo Level (cao trước), First (mới nhất trước) hoặc Last (mới nhất trước) bằng cách bấm tiêu đề cột. Trường **Find in patterns** SHALL thu hẹp danh sách theo văn bản mẫu (chứa, không phân biệt hoa thường như Search) và SHALL NOT thu hẹp Main View hay Focus.
+Mỗi mẫu SHALL là một hàng gồm: số lần (kèm tỉ lệ trên số dòng được đếm), LEVEL cao nhất trong các dòng của nó (màu như Level Marker), văn bản mẫu, thời gian dòng đầu và dòng cuối, và một sparkline 32 cột theo thời gian. Văn bản mẫu SHALL là các từ cố định của mẫu, mỗi chỗ thay đổi hiện thành một chip `∅` mờ; nó SHALL nằm trên một dòng, SHALL NOT bị cắt và SHALL NOT xuống dòng: danh sách cuộn ngang. Sparkline SHALL trải trên khoảng thời gian của các dòng được đếm và SHALL được co theo giá trị lớn nhất của chính mẫu đó. Khi log không có timestamp, First và Last SHALL là số dòng và sparkline chia theo vị trí dòng. Đầu danh sách SHALL ghi số mẫu và số dòng được đếm. Danh sách SHALL được sắp theo số lần giảm dần mặc định, và người dùng SHALL sắp được theo Level (cao trước), First (mới nhất trước) hoặc Last (mới nhất trước) bằng cách bấm tiêu đề cột. Trường **Find in patterns** SHALL thu hẹp danh sách theo văn bản mẫu (chứa, không phân biệt hoa thường như Search) và SHALL NOT thu hẹp Main View hay Focus.
 
 #### Scenario: Hàng của một mẫu
 - **WHEN** mẫu `retry ∅/∅ after ∅` có 3 214 dòng trong 26 800 dòng được đếm, dòng đầu lúc 10:02:11, dòng cuối lúc 10:41:55, có một dòng ERROR
@@ -102,7 +121,7 @@ Menu chuột phải của một hàng SHALL có **Focus on pattern**: thêm vào
 - **THEN** Focus Tab chỉ liệt kê các dòng của mẫu đó, Main View không đổi
 
 ### Requirement: Điều kiện mẫu trong Scope và Filter
-Một **điều kiện mẫu** SHALL gồm văn bản mẫu chuẩn hoá và trạng thái Show hoặc Hide. Trong một Scope hoặc Filter, một dòng SHALL qua khi nó thuộc một mẫu đang Show (hoặc không có mẫu nào Show) và không thuộc mẫu nào đang Hide; các điều kiện mẫu SHALL kết hợp với điều kiện của các cột khác bằng AND. Một Continuation Line SHALL theo Parent Line của nó. Phần Scope và phần Filter SHALL có thẻ **Patterns** liệt kê các điều kiện mẫu, mỗi điều kiện gỡ được; điều kiện mẫu SHALL NOT gõ tay được. Mẫu SHALL NOT là Filterable Column và SHALL NOT bị giới hạn 1000 giá trị. Điều kiện mẫu của Scope SHALL được nhớ qua lần khởi động lại cùng Scope, theo văn bản, và SHALL được Saved Scope mang theo; điều kiện mẫu của Filter SHALL mất khi khởi động lại như phần còn lại của Filter. Một điều kiện mà mẫu chưa có dòng nào SHALL được giữ và không khớp dòng nào.
+Một **điều kiện mẫu** SHALL gồm một mẫu (các từ, có từ là chỗ thay đổi) và trạng thái Show hoặc Hide. Một dòng SHALL **khớp** điều kiện mẫu khi MESSAGE đã che của nó có cùng số từ và mọi từ cố định của điều kiện bằng từ ở cùng vị trí (chỗ thay đổi khớp mọi từ), bất kể dòng đang thuộc mẫu nào trong danh sách. Trong một Scope hoặc Filter, một dòng SHALL qua khi nó khớp một điều kiện đang Show (hoặc không có điều kiện nào Show) và không khớp điều kiện nào đang Hide; các điều kiện mẫu SHALL kết hợp với điều kiện của các cột khác bằng AND. Một Continuation Line SHALL theo Parent Line của nó. Phần Scope và phần Filter SHALL có thẻ **Patterns** liệt kê các điều kiện mẫu, mỗi điều kiện gỡ được; điều kiện mẫu SHALL NOT gõ tay được. Mẫu SHALL NOT là Filterable Column và SHALL NOT bị giới hạn 1000 giá trị. Điều kiện mẫu của Scope SHALL được nhớ qua lần khởi động lại cùng Scope, theo văn bản, và SHALL được Saved Scope mang theo; điều kiện mẫu của Filter SHALL mất khi khởi động lại như phần còn lại của Filter. Một điều kiện mà mẫu chưa có dòng nào SHALL được giữ và không khớp dòng nào.
 
 #### Scenario: Scope nhớ mẫu đã ẩn
 - **WHEN** người dùng ẩn một mẫu, thoát rồi mở lại ứng dụng và Log Space đó
@@ -111,6 +130,10 @@ Một **điều kiện mẫu** SHALL gồm văn bản mẫu chuẩn hoá và tr�
 #### Scenario: Filter quên mẫu
 - **WHEN** người dùng Focus on pattern, thoát rồi mở lại ứng dụng
 - **THEN** Filter không còn điều kiện mẫu nào
+
+#### Scenario: Mẫu tổng quát hơn sau khi ẩn
+- **WHEN** người dùng ẩn `user bob logged in` khi nó còn là một mẫu riêng, rồi dòng `user alice logged in` đến và mẫu thành `user ∅ logged in`
+- **THEN** dòng của bob vẫn bị ẩn, dòng của alice vẫn hiện trong Main View
 
 #### Scenario: Mẫu xuất hiện sau
 - **WHEN** Scope có điều kiện Hide cho một mẫu chưa có dòng nào trong Live Log Space, rồi một dòng của mẫu đó đến
@@ -128,14 +151,14 @@ Một **điều kiện mẫu** SHALL gồm văn bản mẫu chuẩn hoá và tr�
 - **THEN** các mẫu có dòng đầu đến sau lúc tab bắt đầu đọc mang nhãn New
 
 ### Requirement: Đếm chạy nền và có giới hạn
-Patterns SHALL NOT tính gì cho tới khi nhóm Patterns được hiện lần đầu trong Log Space, hoặc tới khi phải áp một điều kiện mẫu. Khi đó hệ thống SHALL đọc lại MESSAGE của các Parent Line bằng một Scan chạy nền, ưu tiên quanh dòng hiện tại, có tiến độ ("counting… 38%"), cho kết quả dần dần và SHALL NOT chặn việc đọc, cuộn hay gõ. Hệ thống SHALL NOT giữ văn bản của mẫu hay của dòng trong bộ nhớ; văn bản mẫu SHALL được đọc lại từ dòng đầu của nó khi hàng được vẽ. Một Log Space SHALL có tối đa 10 000 mẫu; dòng của mẫu mới sau giới hạn SHALL được đếm vào một hàng "Other messages", và đầu danh sách SHALL báo đã dừng ở 10 000 mẫu. Khi Scope đã lưu có điều kiện mẫu mà việc đếm chưa xong, Main View SHALL giữ các dòng như trước và chip Scope SHALL ghi "applying…" tới khi áp xong.
+Patterns SHALL NOT tính gì cho tới khi nhóm Patterns được hiện lần đầu trong Log Space, hoặc tới khi phải áp một điều kiện mẫu. Khi đó hệ thống SHALL đọc lại MESSAGE của các Parent Line bằng một Scan chạy nền, đưa vào cây Drain theo thứ tự file, có tiến độ ("counting… 38%"), cho kết quả dần dần và SHALL NOT chặn việc đọc, cuộn hay gõ. Hệ thống SHALL NOT giữ văn bản của dòng trong bộ nhớ; chỉ các mẫu được giữ. Một Log Space SHALL có tối đa 10 000 mẫu; dòng của mẫu mới sau giới hạn SHALL được đếm vào một hàng "Other messages", và đầu danh sách SHALL báo đã dừng ở 10 000 mẫu. Khi Scope đã lưu có điều kiện mẫu mà việc đếm chưa xong, Main View SHALL giữ các dòng như trước và chip Scope SHALL ghi "applying…" tới khi áp xong.
 
 #### Scenario: File lớn
 - **WHEN** người dùng mở nhóm Patterns trên một file 4 GB lần đầu
 - **THEN** danh sách hiện dần với tiến độ, và Main View vẫn cuộn được trong lúc đó
 
 #### Scenario: Quá nhiều mẫu
-- **WHEN** log có hơn 10 000 MESSAGE chuẩn hoá khác nhau
+- **WHEN** log cho ra hơn 10 000 mẫu
 - **THEN** danh sách có 10 000 mẫu cộng hàng "Other messages", và đầu danh sách báo đã dừng ở 10 000 mẫu
 
 #### Scenario: Chưa mở thì không tốn gì
@@ -143,7 +166,7 @@ Patterns SHALL NOT tính gì cho tới khi nhóm Patterns được hiện lần 
 - **THEN** không có Scan nào cho Patterns chạy
 
 ### Requirement: Live cập nhật dần
-Trong Live Log Space, các dòng mới SHALL được chuẩn hoá ngoài UI thread cùng lúc lô dòng được đọc, và danh sách SHALL cập nhật số lần, Last, sparkline và mẫu mới tối đa bốn lần mỗi giây. Dòng rời Live Window SHALL bị trừ khỏi mẫu của nó; mẫu không còn dòng nào SHALL rời danh sách trừ khi một điều kiện mẫu nêu nó. Khi con trỏ đang ở trên danh sách, thứ tự hàng SHALL giữ nguyên và một chip "Re-sort" SHALL hiện. Khi Log Space bị Pause, danh sách SHALL NOT đổi.
+Trong Live Log Space, các dòng mới SHALL được che, tách từ và đưa vào cây Drain ngoài UI thread cùng lúc lô dòng được đọc, và danh sách SHALL cập nhật số lần, Last, sparkline, văn bản mẫu và mẫu mới tối đa bốn lần mỗi giây. Dòng rời Live Window SHALL bị trừ khỏi mẫu của nó; mẫu không còn dòng nào SHALL rời danh sách trừ khi một điều kiện mẫu nêu nó. Khi con trỏ đang ở trên danh sách, thứ tự hàng SHALL giữ nguyên và một chip "Re-sort" SHALL hiện. Khi Log Space bị Pause, danh sách SHALL NOT đổi.
 
 #### Scenario: Dòng mới tăng số lần
 - **WHEN** 50 dòng mới của mẫu `GET /api/cart/∅ ∅` đến
@@ -156,10 +179,3 @@ Trong Live Log Space, các dòng mới SHALL được chuẩn hoá ngoài UI thr
 #### Scenario: Giữ thứ tự khi đang trỏ
 - **WHEN** con trỏ ở trên danh sách và một mẫu bên dưới vượt số lần của mẫu bên trên
 - **THEN** thứ tự không đổi và chip "Re-sort" hiện; bấm chip thì sắp lại
-
-### Requirement: Compare và Patterns dùng chung một cách chuẩn hoá
-Compare và Patterns SHALL dùng đúng một hàm chuẩn hoá MESSAGE; mọi quy tắc của nó SHALL áp cho cả hai.
-
-#### Scenario: Cùng một dòng ở cả hai
-- **WHEN** hai dòng được Compare coi là cùng dòng (cùng Source File)
-- **THEN** Patterns xếp chúng vào cùng một mẫu

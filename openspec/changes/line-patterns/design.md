@@ -6,6 +6,7 @@ What exists (main, 2026-12-19) and what this change leans on:
 - **Bottom View** (ADR-0034, spec `bottom-view-layout`): a row of columns, each a tab row of groups (Focus Tabs, Bookmarks, Terminal, Inspector, OpenTelemetry). A group moves whole; per-group minimum widths.
 - **Scope / Filter** (change `main-view-scope`, ADR-0040, *not in main*): the Scope narrows the Main View and is kept across restarts; the Filter and Search narrow only the Focus, inside the Scope. Both are `FilterState`-shaped; results are Roaring `RowSet`s; the Focus is `scope ∧ filter ∧ search ∨ bookmarks`.
 - **Line Index / Scan** (`index::line_index`, `index::scan`): the app keeps offsets, not text (rule 43); anything that needs the text again runs a Scan, in parallel blocks of 10 000 lines, progressive, cancellable.
+- **Drain** (He et al., 2017; used by Grafana Loki's pattern ingester, `pkg/pattern/drain`, and by Drain3): an online log-template miner. Lines go down a fixed-depth tree by their token count and first tokens, are compared with the templates in that leaf, and join the most similar one when enough tokens are equal; the positions that differ become a wildcard (`<_>` in Loki). Datadog's Pattern Inspector shows the values behind each wildcard with their counts.
 - **ADR-0014**: Live and Search work is incremental and off the UI thread; Live batches of 1 500+ lines are read on a worker.
 - **Rule 19 / Continuation Line**: a Continuation Line takes its Parent Line's values; Filter counts only Parent Lines; lines before the first timestamp have no Parent Line and are always shown.
 - **No MESSAGE cut** (user, 2026-12-13): rows never truncate MESSAGE to go faster.
@@ -17,11 +18,12 @@ Marked *(inferred)* below: choices the user has not stated, made here to keep th
 **Goals:**
 - One list that says, for each kind of message, how often, since when, until when and in what rhythm.
 - From that list, remove noise from the overview, or look only at one kind, in one press each, with Undo.
-- Same answer as Compare would give about "is this the same line": one normalizer, extended once for both (D10).
+- Group messages whose variable parts are words too (`user bob logged in` / `user alice logged in`), not only numbers and ids, without hiding which values were grouped (D3, D11).
 - Work on a multi-GB file and on a busy Live Log Space without blocking the UI or holding text.
 
 **Non-Goals:**
-- Clustering similar patterns (Drain, edit distance), blanking quoted strings, or blanking words that merely hold a digit (`u41`, `conn#7`, `ttys001`). Measured and set aside (`measurements.md`).
+- Changing Compare. Compare keeps its own normalizer and behaviour (ADR-0036); how Compare should show differences is its own change (D10).
+- A user setting for how hard to group (Open Question 9).
 - Patterns across Log Spaces, or "new compared to another run" (Compare does that).
 - Alerts, thresholds, notifications on a new pattern.
 - A pattern as a Highlight Rule, a Search Term or an Overview Ruler lane.
@@ -40,15 +42,34 @@ A new group **Patterns**, one tab, no `+` (there is one list per Log Space), alw
 - Changing the Scope, Filter or Search recounts from the per-pattern row sets (D7) without reading text.
 - **Hidden patterns** (Hide pattern) are not in the Main View's rows, so they would vanish from the list; they are listed in a folded section at the end, "Hidden from the Main View (n)", counted over every held line, each with **Show again**. Otherwise the user could not see or undo them from here.
 
-### D3. The key of a pattern
-- The key is **the normalized MESSAGE of the Parent Line**, with the normalizer Compare uses, extended by two rules for both (D10): the value after `name=` and URLs/paths. One normalizer means Compare and Patterns agree on what "the same line" is.
-- `normalize` moves from `compare.rs` to `log_core::pattern::normalize` (Compare calls it there). A version number goes with it; a Scope or Filter that holds pattern conditions written by another version still applies them by text (D6), and a change of version is called out in the ADR.
-- **Not in the key:** LEVEL, MODULE, Source File *(inferred)*. The same text at INFO and at ERROR is rare, and the user asked for "this error appears 3 214 times", which is about the message. The row shows the **highest LEVEL** among its lines (so an ERROR pattern stands out and can be sorted first), and its tooltip lists the MODULEs and Source Files it comes from with their counts (at most 5, "+n more"). Compare keeps (Source File, message): it pairs lines of one file; Patterns groups across files on purpose. See Open Question 2.
-- **Continuation Lines** are never a pattern of their own and are not counted: a stack trace is part of its Parent Line's message (rule 19). Hiding or focusing a pattern takes its Continuation Lines with it, as the Scope and Filter do (rule 19).
-- **Lines before the first timestamp** (no Parent Line) are counted under their own normalized text but cannot be hidden: they are always in the Scope (rule 19). Their row says so instead of offering Hide.
-- **A Chunked Record** is keyed by the whole record text the Reader Plugin gives (ADR-0037), on its first Chunk's line.
+### D3. What makes two lines one pattern: mask, then Drain
+Two steps, in this order, on the MESSAGE of each Parent Line (decided 2026-12-19: Drain in this change, not later).
+
+**1. Mask.** Values that are values whatever the log are replaced by `∅` first, so Drain never spends its similarity on them:
+- Compare's normalizer as it is (UUIDs, hex of eight characters or more and `0x…`, numbers with their unit, dates and times; `log_core::compare::normalize`, called, not changed).
+- Plus two rules for Patterns only, measured in `measurements.md` (option B): the value after `name=` (letters, digits, `_`, `.`, `-`, starting with a letter or `_`; the value runs to whitespace or one of `, ; & ) ] }`, or to the closing quote when it starts with `"` or `'`; an empty value is left as it is), and URLs (`scheme://…`) and paths of two segments or more (`/api/v1/orders/52`, `~/x/y`, `./a/b`), a trailing `.` or `,` outside. A single segment (`/health`) is left.
+- Words that merely hold a digit and quoted strings are not masked: Drain decides for them from the data.
+
+**2. Drain.** The masked message is split into tokens on whitespace and fed to a Drain tree:
+- The tree routes a line by its **token count**, then by its **first token** only *(inferred; Drain3's default routes by the first two, which would keep `user bob logged in` and `user alice logged in` apart because their second tokens differ)*. A first token holding `∅` or a digit goes down a shared wildcard branch, as in Drain. At most 100 children per node; more go down the wildcard branch. The depth is measured with the threshold (task 2.3).
+- In the leaf, the line is compared with each template there: **similarity** = equal tokens at the same position ÷ token count, a wildcard counting as equal. It joins the most similar template when the similarity is at least the **threshold** (0.5 to start *(inferred)*; set by measurement, task 2.3); else it starts a new template.
+- Joining makes every position where the line and the template differ a wildcard. A template only ever becomes more general; it never splits.
+- Wildcards from masking (`∅`) and from Drain are drawn alike, as one `∅` chip: for the user both are "a value that changes here".
+- The threshold and depth are constants of the app, not settings (Open Question 9).
+
+**Order and determinism.** Drain's result depends on the order lines come in. In a Static Log Space, Parent Lines are fed **file by file in the Log Space's file order, each file in its own line order**, whatever the Row Order, so the same files always give the same patterns. A Live Log Space feeds lines in the order received; its templates may grow more general as lines come (Loki behaves the same).
+
+**What the key is not:** LEVEL, MODULE and Source File are not part of it *(inferred)*. The row shows the **highest LEVEL** among its lines, and its tooltip lists the MODULEs and Source Files it comes from with their counts (at most 5, "+n more"). See Open Question 2.
+
+**Lines that are not Parent Lines.**
+- **Continuation Lines** are never a pattern of their own and are not counted: a stack trace is part of its Parent Line's message (rule 19). Hiding or focusing a pattern takes its Continuation Lines with it, as the Scope and Filter do.
+- **Lines before the first timestamp** (no Parent Line) are grouped like the others but cannot be hidden: they are always in the Scope (rule 19). Their row says so instead of offering Hide.
+- **A Chunked Record** is the whole record text the Reader Plugin gives (ADR-0037), on its first Chunk's line.
 - **An empty message** is one pattern "(empty message)".
-- The message is normalized **whole**, however long; nothing is cut to go faster (user, 2026-12-13). The cost is linear in its length.
+
+The message is masked and tokenized **whole**, however long; nothing is cut to go faster (user, 2026-12-13). A very long message makes a long token list, compared only with templates of exactly that length.
+
+*Alternatives:* Compare's normalizer alone (measured: one request repeated with 50 user names made 50 rows; words like `bob`/`alice` are never grouped); masking alone with more fixed rules (every new kind of value would need a new rule, and the app cannot know which values matter); Drain without masking (it spends its similarity on numbers and ids, so short messages with two numbers fall under the threshold and split).
 
 ### D4. What the list shows
 One row per pattern, virtualized:
@@ -59,7 +80,7 @@ One row per pattern, virtualized:
 
 - **Count** over what D2 counts, with its share of those lines (one decimal under 1%, "<0.1%").
 - **Level**: the highest, colored like the Level Marker.
-- **Pattern**: the text of the first line of the pattern in the counted rows, with each blank drawn as a muted `∅` chip over the value's place *(inferred: show `∅` rather than the first value, so the row reads as a template)*; the stored text is the same characters plus the chips, never rewritten (rule 30 is about the Main View; the pattern is a new thing, not a row). It is one line, never wrapped and **never cut**: the list scrolls sideways under a fixed Count/Level, as the views do. Hover shows the first line as stored.
+- **Pattern**: the template, its constant tokens as written and each wildcard drawn as a muted `∅` chip *(inferred: show `∅` rather than the first value, so the row reads as a template)*; pressing a chip opens its values (D11). Tokens are joined by one space; the spacing of the stored lines is shown when hovering (the first line as stored). It is one line, never wrapped and **never cut**: the list scrolls sideways under a fixed Count/Level, as the views do.
 - **First / Last**: the time of the first and last Parent Line of the pattern in the counted rows, in the Log Space's time form; with no timestamps, the line numbers.
 - **When**: a sparkline of 32 buckets over the time span of the counted rows (Static: first to last line; Live: the Live Window's span, which moves). Bars are scaled per row (each pattern's own maximum), so its rhythm shows whatever its count; the tooltip says the bucket's time and count. Without timestamps the buckets are by row position.
 - **Sort** by clicking a header: Count (default, most first), Level (highest first, then count), First (newest first, for "what started late"), Last (newest first, for "what is still happening"). Kept for the run of the app.
@@ -73,30 +94,33 @@ One row per pattern, virtualized:
   - **Hide pattern** → a pattern condition **Hide** in the **Scope**: its lines (and their Continuation Lines) leave the Main View. Toast "Hidden from the Main View: retry ∅/∅ after ∅…", ⌘Z undoes. `Show again` when hidden.
   - **Focus on pattern** → a pattern condition **Show** in the **Filter**: the Focus lists only its lines (opens the Bottom View's Focus Tab if no Focus Tab is in sight, as a first Filter condition does). `Stop focusing` when set.
   - **Go to first**, **Go to last**.
-  - **Copy pattern** (the text with `∅`), **Copy first line** (as stored).
+  - **Show values** (D11).
+  - **Copy pattern** (the template with `∅`), **Copy first line** (as stored).
 - The verbs match the Scope's (D4 of `main-view-scope`): **Hide** writes the Scope, **Focus on** writes the Filter.
 - No "Search for this pattern": a Search Expression cannot say "any value here" without regex, and a generated regex would be a surprise in the Search field *(inferred)*.
 
 ### D6. Pattern conditions in the Scope and the Filter
-- A **pattern condition** is a normalized text (with `∅`) and a Value State: **Hide** or **Show** (ADR-0024: a row passes when it meets one shown pattern, or none is shown, and no hidden one). Pattern conditions combine with the other columns' conditions by AND, as one more column would (rule 13).
+- A **pattern condition** is a template (tokens, some of them wildcards) and a Value State: **Hide** or **Show** (ADR-0024: a row passes when it meets one shown pattern, or none is shown, and no hidden one). Pattern conditions combine with the other columns' conditions by AND, as one more column would (rule 13).
 - They appear in the Scope and Filter sections as one card, **Patterns**, listing each condition's text (one line, sideways scroll in the card's tooltip) with its state; a condition can be removed there. Patterns are not typed by hand: they come from the Patterns group.
 - A pattern is **not a Filterable Column**: it may have far more than 1000 values, and its values are not listed as checkboxes. Only the patterns the user acted on are in the card.
-- **Persistence:** the Scope keeps its pattern conditions across restarts with the rest of it; the Filter drops them on restart as it drops everything else. A condition is kept by its text, so it still applies after the file grows or the app restarts; a condition whose pattern has no line yet stays and matches nothing. Saved Scopes (per Log Format) can carry pattern conditions: noise like a heartbeat is the same in every log of that format.
+- **A condition matches lines, not a cluster.** A line meets a pattern condition when its masked message has the same token count and every constant token of the condition is equal at its position (a wildcard takes any token), as Loki's pattern match does. So a condition means the same thing whatever Drain does later: a template that grows more general, another order of lines, a restart, another version of the threshold. Fast path: a cluster whose template is equal to or more specific than the condition is taken whole from its `RowSet`; only a cluster more general than the condition (it grew after the condition was made) has its lines checked one by one, in the background.
+- **Persistence:** the Scope keeps its pattern conditions across restarts with the rest of it; the Filter drops them on restart as it drops everything else. A condition is kept as its template, so it still applies after the file grows or the app restarts; a condition no line meets yet stays and matches nothing. Saved Scopes (per Log Format) can carry pattern conditions: noise like a heartbeat is the same in every log of that format.
 - **Scope chip:** a hidden pattern counts as one hidden condition ("Scope · 3 hidden").
 
 ### D7. How it is counted (performance)
-- **Lazy.** Nothing is computed until the Patterns group is first shown in a Log Space, or a pattern condition must be applied (a Scope restored with one). Then a **Scan** (`index::scan`) reads the Parent Lines' messages again, in parallel blocks, nearest the current line first, and normalizes them. Indexing is not slowed for users who never open Patterns *(inferred: the alternative of normalizing during Indexing costs every open)*.
-- **Model per Log Space:** a pattern table (hash of the normalized text → pattern id), and per pattern: a `RowSet` of its Parent Lines' rows, the highest level, the first line (for the text), and module/file tallies capped at 6 entries. **No message or normalized text is kept** per pattern beyond the first line's place: the text is read again when the row is drawn, as every view does (rule 43). The hash is 64-bit; a collision would merge two patterns and is accepted (about 1 in 10⁹ at 10 000 patterns).
+- **Lazy.** Nothing is computed until the Patterns group is first shown in a Log Space, or a pattern condition must be applied (a Scope restored with one). Then a **Scan** (`index::scan`) reads the Parent Lines' messages again in parallel blocks, masks and tokenizes them in parallel, and one consumer feeds them to the Drain tree **in file order** (D3; not nearest-first, which would change the result). Each line gets its cluster id. Indexing is not slowed for users who never open Patterns *(inferred: the alternative of normalizing during Indexing costs every open)*.
+- **Model per Log Space:** the Drain tree, and per pattern (cluster): its template tokens, a `RowSet` of its Parent Lines' rows, the highest level, the first line, and module/file tallies capped at 6 entries. Templates are the only text kept (at most 10 000 of them, each as long as its message); **no line's text is kept** (rule 43).
+- **Throughput:** Drain's cost per line is the leaf's templates of the same length, bounded by the tree; the single consumer is the likely limit on a multi-GB file. Not measured yet: task 2.3 measures lines per second on `big-5m.log` and the real samples before the design is accepted, and falls back to one tree per block merged afterwards if one consumer is too slow (Open Question 10).
 - **Counting over the Scope or the Focus** is `|pattern_rows ∧ counted_rows|` per pattern, Roaring AND with cardinality only — no text read. First/Last are the first and last row of the intersection; the sparkline walks the intersection's rows and reads their time from the Line Index. Done on a worker, at most 4 times a second, after a 100 ms pause after a Scope/Filter/Search change (as ADR-0014's pause).
 - **Next / previous** use `RowSet` rank/select on the intersection: O(log n).
-- **Hide / Focus on** need no Scan: the Scope's or Filter's row set is AND-NOT / AND with the union of the conditions' `RowSet`s. A restored condition whose pattern is not counted yet waits for the Scan; until then the Scope chip says "applying…" and the Main View shows the rows as before (no flash), as the Scope does for MESSAGE texts.
+- **Hide / Focus on** need no Scan in the common case (the condition's cluster is taken whole, D6): the Scope's or Filter's row set is AND-NOT / AND with the union of the matching `RowSet`s. A restored condition whose pattern is not counted yet waits for the Scan; until then the Scope chip says "applying…" and the Main View shows the rows as before (no flash), as the Scope does for MESSAGE texts.
 - **Cap:** at most **10 000 patterns** per Log Space *(inferred number)*. Lines of a pattern not seen before the cap go to one row **"Other messages"** (not hideable), and the header says "Stopped at 10 000 patterns: this log has too many distinct messages". The cap bounds the table and the list; the per-row cost stays ~2–4 bytes per Parent Line in Roaring sets.
-- **Rows renumbered** (Row Order switch, a rebuild): the per-pattern sets are rebuilt from a per-line pattern id kept beside the Line Index for each file (u32 per Parent Line while Patterns is in use, dropped with the Warm Tab), without reading text. *(inferred: to be checked against how `filter_index` maps file lines to view rows, task 2.4.)*
-- **Index Cache:** pattern ids are not written to the Index Cache in this change (Open Question 5).
+- **Rows renumbered** (Row Order switch, a rebuild): the per-pattern sets are rebuilt from a per-line cluster id kept beside the Line Index for each file (u32 per Parent Line while Patterns is in use, dropped with the Warm Tab), without reading text. *(inferred: to be checked against how `filter_index` maps file lines to view rows, task 2.4.)*
+- **Index Cache:** cluster ids and templates are not written to the Index Cache in this change (Open Question 5).
 - **Memory budget:** the per-line ids and sets count in the tab's memory like the Filter's sets, and go when the tab goes Dormant.
 
 ### D8. Live Log Spaces
-- Lines of a Live batch are normalized on the worker that reads the batch (ADR-0014), only while the Log Space's patterns are being kept (D7 lazy). New patterns are added; counts, Last and the sparkline update with the next refresh (≤ 4/s). The list keeps its selection and scroll; a row moving because of the sort does not move the selected row out of sight *(inferred)*: while the pointer is over the list, the order holds and a "Re-sort" chip shows.
+- Lines of a Live batch are masked and tokenized on the worker that reads the batch (ADR-0014) and fed to the Drain tree in the order received (Drain is online by design), only while the Log Space's patterns are being kept (D7 lazy). New patterns are added and templates may grow more general; counts, Last and the sparkline update with the next refresh (≤ 4/s). The list keeps its selection and scroll; a row moving because of the sort does not move the selected row out of sight *(inferred)*: while the pointer is over the list, the order holds and a "Re-sort" chip shows.
 - Lines leaving the Live Window are removed from their pattern's set; a pattern with no line left is removed from the list unless a condition names it. First moves forward.
 - **Pause** stops the list as it stops the Bottom View.
 - After a **Break**, nothing special: the sparkline shows the gap.
@@ -107,25 +131,26 @@ One row per pattern, virtualized:
 - Not kept across restarts *(inferred)*.
 - *Why:* "what started after the deploy" is the second question after "what is noisy"; the first-seen time is already known per pattern, so it costs a comparison. *Alternatives:* compare against a Run (rejected: Compare does that); highlight new patterns in the Main View (rejected: a new paint layer; the user can Focus on the pattern).
 
-### D10. The shared normalizer gains two rules, for Compare too (decided 2026-12-19, option B)
-Measured on 1.2 M messages (`measurements.md`), Compare's list alone left one message split into many patterns in two cases, both values by construction. The user chose to add both to the shared normalizer:
-- **`name=` values.** After a word made of letters, digits, `_`, `.` or `-` that starts with a letter or `_`, followed by `=`, the value is blanked up to whitespace or one of `, ; & ) ] }`: `user=u41` → `user=∅`, `sessionId=null` → `sessionId=∅`. A value that starts with `"` or `'` is blanked to its closing quote (`msg="a b"` → `msg=∅`). An empty value (`name=` then a space or the end) is left as it is. The key name always stays.
-- **URLs and paths.** `scheme://…` up to whitespace, and a path of two segments or more (`/api/v1/orders/52`, `~/x/y`, `./a/b`, `../a/b`) up to whitespace or one of `: , ; ) ] } ' "`, are blanked whole; a trailing `.` or `,` stays outside. A single segment (`/health`, `/`) is left as it is: it names an endpoint more often than a value.
-- **Kept as before:** words that merely hold digits (`md5`, `5xx`, `v2`, `u41` outside a `name=`), quoted strings outside a `name=`, and every existing rule. Measured, these over-merge names (queue names, tool names, ttys).
-- Both rules add value ranges to `Normalized.values` like the others, so Compare paints a differing `user=` or URL yellow and never counts it as a difference (ADR-0036).
-- **What this changes in Compare:** two lines that differ only by a `name=` value or a URL/path now match and show the value yellow, where they were a red block on each side. That is ADR-0036's own rule ("a value that differs is never a difference") applied to more values. `NORMALIZER_VERSION` goes to 2.
-- Measured with both rules together (`measurements.md`, option B): synthetic requests 50 → 1 pattern; the web console 111 → 95, its preload warnings becoming one pattern of 11 573 lines; macOS install.log 1 220 → 833; the desktop app's log 7 088 → 6 186; wifi 57 → 53.
+### D10. Compare is not changed
+Patterns groups on purpose and shows what it grouped (the `∅` chips, D11, Focus on pattern); Compare must show every difference. Measured option B and Drain are therefore Patterns-only: Compare keeps `compare::normalize` and its matching exactly as ADR-0036 says, and its spec does not change in this change. The user also questioned Compare's own fixed list (2026-12-19): diff tools ignore nothing unless the user turns on a visible option (`git diff -w`, `-I <regex>`, WinMerge line filters). That is a separate change for Compare: pair similar lines, highlight every changed word, count every change as a difference, and ignore values only through visible switches.
+
+### D11. Values behind a wildcard
+- Pressing a `∅` chip, or **Show values** in the row's menu, opens a small list under the row: for each wildcard of the template, its most frequent values with their counts and share (at most 10, then "+n more values"), like Datadog's Pattern Inspector. Values are what the wildcard covers in the line's masked or unmasked text: for a masked `∅` the original value (`214ms`), for a Drain wildcard the token (`bob`).
+- They are read on demand, in the background, from the pattern's lines in the counted rows (D2): up to 100 000 lines, then "from the first 100 000 of 3 214 000 lines" *(inferred limit)*. Nothing is kept once the list closes.
+- A value's right-click menu has **Focus on this value** (a Filter condition: the pattern with that wildcard fixed to the value, as a pattern condition of the same template with the token constant) and **Copy value**.
+- *Why:* grouping hides which values were grouped (`connection closed by peer` and `connection reset by peer` become `connection ∅ by peer`); the values list shows them at once (`closed · 12`, `reset · 3`), so grouping hard is safe.
 
 ## Risks / Trade-offs
 
-- [Words that are values but not numbers, outside `name=` (bare user names, quoted strings, generated ids like `local_…`) still make many patterns of one message] → the 10 000 cap and "Other messages" keep it bounded and say so; Find in patterns helps.
-- [A `name=` value that carries meaning (`status=ok` / `status=failed`, `result=hit` / `result=miss`) is blanked, so success and failure lines become one pattern, and one Compare row painted yellow] → the row's Level column still shows the highest level; Focus on pattern lists the lines; in Compare a LEVEL change is still a difference. If this hurts in use, a short list of keys never blanked is the remedy (Open Question 8).
-- [Normalizing makes two different messages one pattern (`took 5ms` vs `took 5s`)] → the same trade-off Compare accepted; hover shows the first line as stored, Focus on pattern lists every line.
+- [Drain merges messages that differ by a word with meaning (`connection closed by peer` / `connection reset by peer`, `status=ok` / `status=failed`)] → the values list (D11) shows them with counts; Focus on this value splits them; the Level column shows the highest level.
+- [Templates change as lines come (Live), so a row's text can become more general while the user reads it] → the row keeps its place and id; pattern conditions match lines, not clusters (D6), so they never change meaning.
+- [Messages of different token counts never group (`args: a b` / `args: a b c`)] → accepted, as in Drain; masking already folds the common cases (paths, `name=` values).
+- [The threshold is a guess until measured] → task 2.3 measures it on `measurements.md`'s samples before the design is accepted; it is one constant.
+- [One Drain consumer is too slow on a multi-GB file] → measured in task 2.3; fallback: one tree per block, merged (Open Question 10).
 - [A hidden pattern hides an ERROR the user needs] → the Level column shows the highest level before hiding; the hidden section stays listed with its count; Undo; the Scope chip.
-- [First Scan on a multi-GB file takes seconds] → progressive (counts grow, "counting… 38%"), nearest-first, cancellable when the tab is left (as any Scan); a Live Log Space only scans its Live Window.
+- [First Scan on a multi-GB file takes seconds] → progressive in file order (counts grow, "counting… 38%"), cancellable when the tab is left (as any Scan); a Live Log Space only scans its Live Window.
 - [Memory on 100M-line files] → ~2–4 bytes per Parent Line plus u32 ids while in use; dropped with the Warm Tab; Open Question 5 for persistence.
 - [Depends on an unmerged change] → Hide pattern needs the Scope; task 1.1 orders the work.
-- [Hash collision merges patterns] → accepted at 64 bits.
 
 ## Migration Plan
 
@@ -135,11 +160,13 @@ Measured on 1.2 M messages (`measurements.md`), Compare's list alone left one me
 
 ## Open Questions
 
-1. ~~Blank more than Compare does?~~ Decided 2026-12-19 (option B): add `name=` values and URLs/paths to the shared normalizer, for Compare too; keep quoted strings and words with digits. See D10 and `measurements.md`.
+1. ~~Blank more than Compare does?~~ Decided 2026-12-19: mask with Compare's normalizer plus `name=` values and URLs/paths (Patterns only), then Drain (D3). Compare unchanged (D10).
 2. **LEVEL (or MODULE) in the key?** Proposed: no; the row shows the highest level and the modules in the tooltip. Alternative: key by (LEVEL, message) so an INFO and an ERROR of the same text are two rows that can be hidden apart.
 3. **Default counted lines**: Main View (proposed) or Focus? And should the switch be kept across restarts?
-4. **Show the first value instead of `∅`** in the pattern text? `∅` reads as a template; values read as a real line.
+4. **Show the first value instead of `∅`** in the pattern text? `∅` reads as a template; values read as a real line. The values list (D11) makes `∅` cheap to open.
 5. **Keep pattern ids in the Index Cache** so a second open of a GB file does not Scan again? Needs a cache format bump; proposed later, after measuring the first Scan.
 6. **MCP**: an agent tool `list_patterns` (count, level, first/last, text) would let agents triage noise. Proposed as a follow-up (ADR-0025 lets agents do what the user can; Hide pattern would follow the Scope's rule there).
 7. **Overview Ruler**: show the selected pattern's lines in a lane while a row is selected? Proposed no (the sparkline and N / ⇧N cover it, the ruler keeps four lanes).
-8. **Keys never blanked?** `status=`, `state=`, `result=`, `level=` often carry an enum whose values are the point. Proposed: none in this change; add a fixed short list if users report merged success/failure patterns.
+8. ~~Keys never blanked?~~ Dropped: the app cannot know which keys matter; the values list (D11) shows them instead.
+9. **How hard to group as a user choice?** Grafana's dedup offers None / Exact / Numbers / Signature. Proposed: one fixed threshold in this change; a "Grouping: strict · normal · loose" switch only if users ask.
+10. **One Drain tree or one per block?** One tree in file order is deterministic and simple; one per block merged is faster but needs a merge rule. Decided by task 2.3's numbers.

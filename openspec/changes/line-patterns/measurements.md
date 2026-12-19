@@ -49,7 +49,11 @@ Same samples, the two rules together on top of Compare's normalizer (quoted valu
 - **The long tail stays**: even with all four rules, 22–45% of patterns are seen once. Sorting by count keeps them at the end; they are the "unusual" lines a user may want (sort by First, New since).
 - **Cap**: the real app log reaches 7 088 patterns in 171 k lines with Compare's normalizer. A log of a few million such lines may reach the 10 000 cap; with `key=` + path/url it is 13% lower (6 186).
 
-## Recommendation (user chose option B = 1 + 2 + 3 on 2026-12-19)
+## Outcome (2026-12-19)
+
+Option B became the **masking step** for Patterns only, followed by **Drain** (design D3); Compare does not change (design D10). Drain was not measured here: task 2.3 measures it on these samples.
+
+## Recommendation at the time (option B = 1 + 2 + 3)
 
 1. Add **`key=` values** and **URLs/paths** to the shared normalizer: both are values by construction, both help Compare too (a different URL or `user=` already shows as a yellow value), the over-merge risk is low.
 2. Do **not** blank quoted strings: they hold names as often as values.
