@@ -91,6 +91,8 @@ nsh-platform-windows = { version = "=0.10.0", default-features = false, features
 log_nsh = { path = ".", features = ["testing"] }
 nsh-testing = "=0.10.0"
 nsh-engine = { version = "=0.10.0", default-features = false }
+# Makes the Reader Plugin of `tests/otel_plugin.rs` a component.
+wit-component = "0.264"
 
 # A build without optimization cannot hold a frame: reading, parsing and
 # laying out a screen of rows is many times slower. So the dependencies

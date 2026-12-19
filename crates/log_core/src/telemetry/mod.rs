@@ -17,5 +17,5 @@ pub mod otlp;
 pub mod pvec;
 
 pub use assemble::{Assembler, SpanKey, TraceSummary, TraceTree};
-pub use mapping::{ColumnsSpec, LineInput, MapOut, TelemetrySpec, map_line};
+pub use mapping::{ColumnsSpec, LineInput, MapOut, PluginRef, TelemetrySpec, map_line};
 pub use model::*;

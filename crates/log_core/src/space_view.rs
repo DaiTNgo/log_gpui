@@ -97,6 +97,18 @@ impl ParsedFile {
         }
     }
 
+    /// The bytes of lines `lines` as one block (`IndexedFile::raw_block`).
+    pub fn raw_block(&self, lines: std::ops::Range<usize>, buf: &mut Vec<u8>, lens: &mut Vec<u32>) -> usize {
+        match &self.indexed {
+            Some(file) => file.raw_block(lines, buf, lens),
+            None => {
+                buf.clear();
+                lens.clear();
+                0
+            }
+        }
+    }
+
     /// The text of lines `lines` and whether each is a Continuation Line,
     /// read with no parsing and no Row Cache (`IndexedFile::raw_lines`).
     pub fn raw_lines(&self, lines: std::ops::Range<usize>, each: &mut dyn FnMut(usize, &str, bool)) {

@@ -38,7 +38,10 @@ use log_core::space_view::ParsedFile;
 use arc_swap::ArcSwap;
 use log_core::telemetry::assemble::{SpanCore, SrcLookup, Summaries};
 use log_core::telemetry::diag::{DiagGroup, Level};
-use log_core::telemetry::mapping::{ColumnsSpec, LineInput, TelemetrySpec, map_line};
+use log_core::plugin::{Batch as PluginBatch, LoadedPlugin, Session as PluginSession, to_model};
+use log_core::telemetry::convert::Reason;
+use log_core::telemetry::mapping::{ColumnsSpec, LineInput, PluginRef, TelemetrySpec, map_line};
+use log_core::telemetry::model::{Lines, ReadDiag};
 use log_core::telemetry::{Assembler, FullOut, LogRec, ReadOut, ReadOutBuilder, Record, SpanId, SpanKey, SpanRec, Src, StatusCode, TraceId, TraceSummary, TraceTree, attr, otlp};
 use std::cell::RefCell;
 use std::cmp::Ordering as CmpOrdering;
@@ -69,6 +72,21 @@ const DRAIN_MAX: usize = 64;
 enum Way {
     Otlp,
     Columns(Arc<ColumnsSpec>),
+    /// The Reader Plugin the Log Format names, with the settings JSON it is given.
+    Plugin(Arc<LoadedPlugin>, Arc<str>),
+    /// The Log Format names a plugin that cannot be used: why (one diagnostic of the file).
+    Missing(Arc<str>),
+}
+
+/// How a file is read by the plugin `p` names: loaded, or why it cannot be.
+fn plugin_way(p: &PluginRef) -> Way {
+    match crate::plugins::load(&p.name) {
+        Ok(l) => {
+            let settings = l.manifest.settings_json(Some(&p.settings));
+            Way::Plugin(l, Arc::from(settings))
+        }
+        Err(why) => Way::Missing(Arc::from(why)),
+    }
 }
 
 /// The Log Format file `i` is read with for its telemetry: its own (the one it
@@ -122,19 +140,17 @@ fn first_line_is_otlp_of(space: &Space, i: usize) -> Option<bool> {
 }
 
 /// How file `i` is read: `Some(None)` it has no telemetry, `None` not known
-/// yet (a Live file with no non-blank line, and no OTLP Log Format).
+/// yet (a Live file with no non-blank line, and a Log Format that names no
+/// reader). The reader its Log Format names wins; only a Log Format that
+/// names none lets an OTLP first line choose the OTLP reader (change
+/// `reader-plugins`, task 7.6).
 fn decide(space: &Space, i: usize) -> Option<Option<Way>> {
-    let spec = file_format(space, i).0.and_then(|f| f.telemetry.as_ref());
-    if matches!(spec, Some(TelemetrySpec::Otlp)) {
-        return Some(Some(Way::Otlp));
+    match file_format(space, i).0.and_then(|f| f.telemetry.as_ref()) {
+        Some(TelemetrySpec::Plugin(p)) => Some(Some(plugin_way(p))),
+        Some(TelemetrySpec::Otlp) => Some(Some(Way::Otlp)),
+        Some(TelemetrySpec::Columns(c)) => Some(Some(Way::Columns(Arc::new(c.clone())))),
+        None => Some(first_line_is_otlp_of(space, i)?.then_some(Way::Otlp)),
     }
-    if first_line_is_otlp_of(space, i)? {
-        return Some(Some(Way::Otlp));
-    }
-    Some(match spec {
-        Some(TelemetrySpec::Columns(c)) => Some(Way::Columns(Arc::new(c.clone()))),
-        _ => None,
-    })
 }
 
 /// Whether the Log Space has telemetry, so the OpenTelemetry group of the
@@ -213,6 +229,10 @@ struct FileRead {
     name: Arc<str>,
     /// The next line to read: lines before it are in the model.
     done: usize,
+    /// The next line to give the Reader Plugin (it may hold lines before it: `done`).
+    fed: usize,
+    /// The plugin's session on this file, kept between the builds of a Live Log Space.
+    session: Option<PluginSession>,
 }
 
 /// The cache of spans read whole: those of one trace, the one last asked for.
@@ -421,7 +441,8 @@ impl Model {
             })
         };
         let Some((way, parsed, name)) = got else { return FullOut::default() };
-        read_line(&way, &parsed, &name, src)
+        let lines = matches!(way, Way::Plugin(..)).then(|| self.snapshot().lines_of(src)).flatten();
+        read_line(&way, &parsed, &name, src, lines)
     }
 
     /// The log record of line `src`, read whole (its body and attributes).
@@ -507,8 +528,15 @@ fn joined(mut start: SpanRec, end: SpanRec) -> SpanRec {
 }
 
 /// Line `at` of `parsed` and its Continuation Lines, read through the Row
-/// Cache (as the Inspector reads them), mapped.
-fn read_line(way: &Way, parsed: &ParsedFile, name: &str, at: Src) -> FullOut {
+/// Cache (as the Inspector reads them), mapped. A Reader Plugin reads again
+/// the lines of the record at `at` (`lines`, as the model has them; else that
+/// line alone), at most [`CONT_MAX`].
+fn read_line(way: &Way, parsed: &ParsedFile, name: &str, at: Src, lines: Option<Lines>) -> FullOut {
+    match way {
+        Way::Plugin(p, settings) => return reread_plugin(p, settings, parsed, at, lines),
+        Way::Missing(_) => return FullOut::default(),
+        _ => {}
+    }
     let line = at.line as usize;
     let Some(first) = parsed.entries_in(line..line + 1).into_iter().next().flatten() else { return FullOut::default() };
     match way {
@@ -534,6 +562,22 @@ fn read_line(way: &Way, parsed: &ParsedFile, name: &str, at: Src) -> FullOut {
             map_group(spec, name, at, &first, &texts, &mut out);
             out
         }
+        Way::Plugin(..) | Way::Missing(_) => FullOut::default(),
+    }
+}
+
+/// The record at `at` read again whole by the plugin (task 7.5).
+fn reread_plugin(p: &LoadedPlugin, settings: &str, parsed: &ParsedFile, at: Src, lines: Option<Lines>) -> FullOut {
+    let l = lines.unwrap_or(Lines::one(at.line));
+    let first = l.first as usize;
+    let n = (l.len() as usize).min(CONT_MAX);
+    let (mut bytes, mut lens) = (Vec::new(), Vec::new());
+    if parsed.raw_block(first..first + n, &mut bytes, &mut lens) == 0 {
+        return FullOut::default();
+    }
+    match log_core::plugin::reread(p, &PluginBatch { first_line: first as u64, bytes, lens }, settings) {
+        Ok(full) => to_model::full_out(full, at.file),
+        Err(e) => FullOut { records: Vec::new(), hits: vec![ReadDiag::error("plugin", Reason::Said(e.0), first as u64).hit(at.file)] },
     }
 }
 
@@ -616,6 +660,7 @@ fn read_space(sh: &Shared, space: &Space, to_asm: &mpsc::SyncSender<ToAsm>) {
         }
     }
     sh.total.store(plan.iter().map(|(.., p)| p.len() as u64).sum(), Ordering::Relaxed);
+    let mut by_plugin = Vec::new();
     for (i, way, name, done, parsed) in plan {
         if sh.stop.load(Ordering::Relaxed) {
             return;
@@ -623,8 +668,144 @@ fn read_space(sh: &Shared, space: &Space, to_asm: &mpsc::SyncSender<ToAsm>) {
         match way {
             Way::Otlp => read_otlp(sh, to_asm, i, &parsed, done),
             Way::Columns(spec) => read_columns(sh, to_asm, i, &spec, &name, &parsed, done),
+            Way::Missing(why) => read_missing(sh, to_asm, i, &why, &parsed, done),
+            Way::Plugin(p, settings) => by_plugin.push(PluginJob { i, plugin: p, settings, name, parsed }),
         }
     }
+    read_plugins(sh, to_asm, by_plugin);
+}
+
+/// A file whose Log Format names a plugin that cannot be used: one diagnostic,
+/// at its first line, and its lines counted as read.
+fn read_missing(sh: &Shared, to_asm: &mpsc::SyncSender<ToAsm>, i: usize, why: &str, parsed: &ParsedFile, done: usize) {
+    if done == 0 {
+        let out = ReadOut { diags: vec![ReadDiag::error("plugin", Reason::Said(why.to_string()), 0)], ..ReadOut::default() };
+        deliver(to_asm, i, out);
+    }
+    advance(sh, i, parsed.len());
+}
+
+/// A file to read with a Reader Plugin.
+struct PluginJob {
+    i: usize,
+    plugin: Arc<LoadedPlugin>,
+    settings: Arc<str>,
+    name: Arc<str>,
+    parsed: ParsedFile,
+}
+
+/// Reads the files of `jobs`, several at once (task 7.2): at most one worker
+/// per core but one, each file in its own session.
+fn read_plugins(sh: &Shared, to_asm: &mpsc::SyncSender<ToAsm>, jobs: Vec<PluginJob>) {
+    if jobs.is_empty() {
+        return;
+    }
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let workers = cores.saturating_sub(1).clamp(1, jobs.len());
+    let queue = Mutex::new(jobs);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                while let Some(job) = queue.lock().unwrap().pop() {
+                    if sh.stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    read_plugin(sh, to_asm, &job);
+                }
+            });
+        }
+    });
+}
+
+/// Cuts a block of lines to at most [`log_core::plugin::BATCH_BYTES`] (one
+/// longer line stays a batch alone); returns how many lines are left.
+fn cut_to_bytes(bytes: &mut Vec<u8>, lens: &mut Vec<u32>) -> usize {
+    let mut sum = 0usize;
+    let mut keep = 0usize;
+    for &l in lens.iter() {
+        if keep > 0 && sum + l as usize > log_core::plugin::BATCH_BYTES {
+            break;
+        }
+        sum += l as usize;
+        keep += 1;
+    }
+    lens.truncate(keep);
+    bytes.truncate(sum);
+    keep
+}
+
+/// Reads the lines of `job`'s file the plugin has not had, a batch at a time
+/// (tasks 7.2–7.4): the next batch is read from the file while the plugin
+/// reads this one, and the two buffers go back and forth. In a Live Log Space
+/// the session stays open for the next build; the lines the plugin holds (a
+/// Chunked Record not finished) are not counted as read.
+fn read_plugin(sh: &Shared, to_asm: &mpsc::SyncSender<ToAsm>, job: &PluginJob) {
+    let i = job.i;
+    let (session, from) = {
+        let mut files = sh.files.lock().unwrap();
+        let f = &mut files[i];
+        (f.session.take(), f.fed)
+    };
+    let mut session = match session {
+        Some(s) => s,
+        None => match PluginSession::new(&job.plugin, &job.name, &job.settings) {
+            Ok(s) => s,
+            Err(e) => {
+                deliver(to_asm, i, ReadOut { diags: vec![ReadDiag::error("plugin", Reason::Said(e.0), 0)], ..ReadOut::default() });
+                advance(sh, i, job.parsed.len());
+                return;
+            }
+        },
+    };
+    let to = job.parsed.len();
+    if session.stopped() || from >= to {
+        sh.files.lock().unwrap()[i].session = Some(session);
+        if session_stopped_now(sh, i) {
+            advance(sh, i, to);
+        }
+        return;
+    }
+    let (block_tx, block_rx) = mpsc::sync_channel::<(u64, Vec<u8>, Vec<u32>)>(1);
+    let (back_tx, back_rx) = mpsc::channel::<(Vec<u8>, Vec<u32>)>();
+    std::thread::scope(|s| {
+        let parsed = &job.parsed;
+        s.spawn(move || {
+            let mut at = from;
+            while at < to && !sh.stop.load(Ordering::Relaxed) {
+                let (mut bytes, mut lens) = back_rx.try_recv().unwrap_or_default();
+                if parsed.raw_block(at..(at + log_core::plugin::BATCH_LINES).min(to), &mut bytes, &mut lens) == 0 {
+                    // The file no longer has these lines (it shrank).
+                    return;
+                }
+                let n = cut_to_bytes(&mut bytes, &mut lens);
+                if block_tx.send((at as u64, bytes, lens)).is_err() {
+                    return;
+                }
+                at += n;
+            }
+        });
+        while let Ok((first, bytes, lens)) = block_rx.recv() {
+            let end = first as usize + lens.len();
+            let last = !sh.live && end >= to;
+            let batch = PluginBatch { first_line: first, bytes, lens };
+            let out = session.feed(&batch, last);
+            let _ = back_tx.send((batch.bytes, batch.lens));
+            let stopped = out.stopped;
+            let progress = out.held_from.map_or(end, |h| h as usize);
+            deliver(to_asm, i, to_model::read_out(out));
+            sh.files.lock().unwrap()[i].fed = end;
+            advance(sh, i, if stopped { to } else { progress });
+            if stopped || sh.stop.load(Ordering::Relaxed) {
+                break;
+            }
+        }
+    });
+    sh.files.lock().unwrap()[i].session = Some(session);
+}
+
+/// Whether file `i`'s session has stopped (its lines then count as read).
+fn session_stopped_now(sh: &Shared, i: usize) -> bool {
+    sh.files.lock().unwrap()[i].session.as_ref().is_some_and(|s| s.stopped())
 }
 
 /// Reads OTLP lines `from..` of file `i`. In a Live Log Space the last line
@@ -846,6 +1027,11 @@ impl Snapshot {
     /// The trace (and span) the record holding line `src` was read into.
     pub fn lookup(&self, src: Src) -> Option<SpanKey> {
         self.by_src.lookup(src)
+    }
+
+    /// The lines of the record at `src` (its Chunks, its Continuation Lines).
+    pub fn lines_of(&self, src: Src) -> Option<Lines> {
+        self.by_src.lines_of(src)
     }
 
     pub fn diagnostic_count(&self, level: Level) -> u64 {

@@ -8,13 +8,28 @@ use super::model::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// A Log Format's telemetry: the OTLP reader built in, or a mapping of its columns.
+/// A Log Format's telemetry: the OTLP reader built in, a Reader Plugin
+/// (ADR-0037), or a mapping of its columns (retired: removed in task group 12
+/// of change `reader-plugins`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TelemetrySpec {
     Otlp,
+    Plugin(PluginRef),
     Columns(ColumnsSpec),
 }
+
+/// The Reader Plugin a Log Format names, and the values it gives the plugin's
+/// settings (`[config]` of its manifest; a key not set takes the default).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PluginRef {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub settings: serde_json::Map<String, Value>,
+}
+
+// JSON values of settings are never NaN, so equality is total.
+impl Eq for PluginRef {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ColumnsSpec {

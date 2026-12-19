@@ -68,6 +68,7 @@ pub mod mcp;
 pub mod otel;
 pub mod otel_tab;
 pub mod picker;
+pub mod plugins;
 pub mod prefs;
 #[doc(hidden)]
 pub mod probe;

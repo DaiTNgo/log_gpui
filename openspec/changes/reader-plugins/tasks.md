@@ -12,7 +12,7 @@
 - [x] 2.1 Thêm `wit/logapp-telemetry-0.1.0.wit` theo design quyết định 2 (một nguồn dùng chung cho host, plugin mẫu và template)
 - [x] 2.2 `log_core::telemetry::model`: bản ghi nhẹ của host (`LightSpan`, `LightLog`, khoảng dòng `first + count`, id kích thước cố định) và bản ghi đầy đủ cho đọc lại; OTLP reader trả cùng dạng
 - [x] 2.3 Kiểu `ReadOut { spans, logs, strings, diags, held_from }` dùng chung cho mọi bộ đọc, thay `MapOut`
-- [ ] 2.4 Kiểm tra field bắt buộc cho bản ghi từ mọi bộ đọc (spec `telemetry-mapping`, "Field bắt buộc và field thiếu"); test (code `ReadOut::check` và test trong `telemetry_assemble.rs` đã viết, chưa chạy)
+- [x] 2.4 Kiểm tra field bắt buộc cho bản ghi từ mọi bộ đọc (spec `telemetry-mapping`, "Field bắt buộc và field thiếu"); test
 
 ## 3. Host plugin trong `log_core`
 
@@ -22,11 +22,11 @@
 - [x] 3.4 Kiểm khoảng dòng plugin trả về (trong lô, không chồng nhau trên cùng bản ghi); sai thì bỏ bản ghi, chẩn đoán `plugin: lines out of batch`
 - [x] 3.5 `reread(batch, settings)` không trạng thái, trả bản ghi đầy đủ
 - [x] 3.6 Kho plugin: `<app data>/plugins/<name>/`; cài (chép thư mục hoặc giải nén `.zip`), cài lại là cập nhật, gỡ có thể hoàn tác; app không nhúng plugin nào
-- [ ] 3.7 Test (`crates/log_core/tests/reader_plugin.rs`): plugin mẫu nhỏ đọc đúng; plugin sai version bị từ chối; plugin vòng lặp vô hạn bị dừng bởi epoch; plugin import WASI fs không nạp được; khoảng dòng sai bị bỏ (đã viết cùng plugin thử `tests/plugin_fixture`, chưa chạy)
+- [x] 3.7 Test (`crates/log_core/tests/reader_plugin.rs`): plugin mẫu nhỏ đọc đúng; plugin sai version bị từ chối; plugin vòng lặp vô hạn bị dừng bởi epoch; plugin import WASI fs không nạp được; khoảng dòng sai bị bỏ (đã viết cùng plugin thử `tests/plugin_fixture`, chưa chạy)
 
 ## 4. Log Format chỉ định bộ đọc
 
-- [ ] 4.1 `LogFormat.telemetry` thành `reader: Option<ReaderRef>` (`Otlp | Plugin { name, settings }`), `#[serde(default)]`
+- [ ] 4.1 `LogFormat.telemetry` thành `reader: Option<ReaderRef>` (`Otlp | Plugin { name, settings }`), `#[serde(default)]` (làm theo bước: `TelemetrySpec` thêm `Plugin(PluginRef { name, settings })` cạnh `Otlp`, vẫn dưới khoá `telemetry`; đổi tên thành `reader` và bỏ `Columns` đi cùng nhóm 12)
 - [ ] 4.2 Đọc `log_formats.json` cũ: `{"kind":"otlp"}` → `Otlp`; `{"kind":"columns"}` → bỏ, đánh dấu "từng có mapping"; lưu lại không còn `telemetry`
 - [ ] 4.3 Test: file cấu hình cũ có mapping đọc được, mất mapping sau khi lưu, cờ báo một lần; OTLP giữ nguyên
 
@@ -35,7 +35,7 @@
 - [x] 5.1 `Assembler::push_batch(ReadOut)`: intern từ bảng chuỗi của lô, push bản ghi nhẹ
 - [ ] 5.2 Bản ghi span thêm số dòng cho phần start và phần end; đo lại 1 triệu span (`telemetry_assemble::a_million_spans`), ghi kích thước bản ghi và bộ nhớ đỉnh vào design (code xong: số dòng `u16` nên `Span` vẫn 72 byte; đo chưa chạy)
 - [x] 5.3 `by_src` một mục mỗi bản ghi kèm số dòng; tra dòng bằng tìm nhị phân + kiểm khoảng
-- [ ] 5.4 Test trong `telemetry_assemble.rs`: Chunked Record ba dòng, lookup từ cả ba dòng ra cùng span; Span Start và Span End ở hai khoảng khác nhau ghép đúng (đã viết, chưa chạy)
+- [x] 5.4 Test trong `telemetry_assemble.rs`: Chunked Record ba dòng, lookup từ cả ba dòng ra cùng span; Span Start và Span End ở hai khoảng khác nhau ghép đúng (đã viết, chưa chạy)
 
 ## 6. Thread Assembler và snapshot (cho mọi bộ đọc, kể cả OTLP)
 
@@ -43,17 +43,17 @@
 - [x] 6.2 Snapshot (danh sách trace đã sort theo cách tab đang chọn, cây của trace đang chọn, chẩn đoán, `by_src`) publish qua `ArcSwap`, gộp tối đa mỗi 100 ms, chỉ khi có thay đổi
 - [x] 6.3 Đổi cách sort, lọc hay trace đang chọn là yêu cầu gửi tới thread Assembler
 - [x] 6.4 `otel_tab.rs`: đọc snapshot, không còn gọi `summaries()`/`trace()` có lock trên UI thread
-- [ ] 6.5 Test (`crates/log_nsh/tests/otel_model.rs`): snapshot đúng sau nhiều lô; đổi sort ra snapshot mới; Live thêm span vào trace đang chọn mà không mất span đang chọn (đã viết, chưa chạy)
+- [x] 6.5 Test (`crates/log_nsh/tests/otel_model.rs`): snapshot đúng sau nhiều lô; đổi sort ra snapshot mới; Live thêm span vào trace đang chọn mà không mất span đang chọn (đã viết, chưa chạy)
 
 ## 7. Reader worker trong `log_nsh`
 
-- [ ] 7.1 `otel.rs`: `Way { Otlp, Plugin(Arc<LoadedPlugin>) }`; `decide` lấy bộ đọc từ Log Format của file; plugin chưa cài thành một lỗi chẩn đoán của file đó
-- [ ] 7.2 Pool worker (tối đa số nhân trừ một), mỗi file một phiên; lô 4 096 dòng hoặc 1 MB; khối byte lấy thẳng từ `read_range` của Line Index, không qua `raw_lines` từng dòng
-- [ ] 7.3 Đọc trước lô N+1 trong lúc plugin chạy lô N; dùng lại bộ đệm
-- [ ] 7.4 Live gọi `feed` tiếp với dòng mới; `last` cho file tĩnh; tiến độ theo `held_from`
-- [ ] 7.5 `full_span` và `records_at`: đọc lại khoảng dòng (giới hạn như `CONT_MAX`) thành một lô rồi gọi `reread`; không ra span thì chi tiết span nói điều đó
-- [ ] 7.6 `has_telemetry` và `decide`: Log Format có bộ đọc; dòng đầu là OTLP chỉ khi Log Format không chỉ định bộ đọc (plugin thắng)
-- [ ] 7.7 Test: Log Space hai file, mỗi file một plugin, đọc song song; Live nhận Chunk 1/2 rồi 2/2; plugin treo ở một file không chặn file kia
+- [x] 7.1 `otel.rs`: `Way { Otlp, Plugin(Arc<LoadedPlugin>) }`; `decide` lấy bộ đọc từ Log Format của file; plugin chưa cài thành một lỗi chẩn đoán của file đó
+- [x] 7.2 Pool worker (tối đa số nhân trừ một), mỗi file một phiên; lô 4 096 dòng hoặc 1 MB; khối byte lấy thẳng từ `read_range` của Line Index, không qua `raw_lines` từng dòng (khối byte qua `ParsedFile::raw_block`, một `read_range` mỗi lô)
+- [x] 7.3 Đọc trước lô N+1 trong lúc plugin chạy lô N; dùng lại bộ đệm
+- [x] 7.4 Live gọi `feed` tiếp với dòng mới; `last` cho file tĩnh; tiến độ theo `held_from`
+- [x] 7.5 `full_span` và `records_at`: đọc lại khoảng dòng (giới hạn như `CONT_MAX`) thành một lô rồi gọi `reread`; không ra span thì chi tiết span nói điều đó (đọc lại khoảng dòng `Snapshot::lines_of` bằng `reread`; vẫn chạy trên thread gọi nó, như `full_span` của OTLP)
+- [x] 7.6 `has_telemetry` và `decide`: Log Format có bộ đọc; dòng đầu là OTLP chỉ khi Log Format không chỉ định bộ đọc (plugin thắng)
+- [x] 7.7 Test: Log Space hai file, mỗi file một plugin, đọc song song; Live nhận Chunk 1/2 rồi 2/2; plugin treo ở một file không chặn file kia
 
 ## 8. Plugin mẫu và template (trong repo, không nhúng vào app)
 

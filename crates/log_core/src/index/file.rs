@@ -364,6 +364,33 @@ impl IndexedFile {
         block.read(&*self.source, &mut parser).unwrap_or_default()
     }
 
+    /// The bytes of lines `lines` (0-based) as one block, in one read: `buf` gets the
+    /// bytes (line endings kept), `lens` each line's length with its ending. Both are
+    /// cleared first, so a reader reuses them batch after batch (a Reader Plugin's
+    /// input, change `reader-plugins` design 5). Returns how many lines it gave: fewer
+    /// past the file's end, 0 when the file no longer has them.
+    pub fn raw_block(&self, lines: std::ops::Range<usize>, buf: &mut Vec<u8>, lens: &mut Vec<u32>) -> usize {
+        buf.clear();
+        lens.clear();
+        let got = {
+            let data = self.indexed.data.read();
+            let end = lines.end.min(data.file.len());
+            if lines.start >= end {
+                return 0;
+            }
+            data.file.lines.spans(lines.start, end)
+        };
+        let Some((offset, got_lens)) = got else { return 0 };
+        let Ok(want) = usize::try_from(got_lens.iter().sum::<u64>()) else { return 0 };
+        let Ok(bytes) = self.source.read_range(offset, want) else { return 0 };
+        if bytes.len() < want {
+            return 0;
+        }
+        buf.extend_from_slice(&bytes[..want]);
+        lens.extend(got_lens.iter().map(|&l| u32::try_from(l).unwrap_or(u32::MAX)));
+        lens.len()
+    }
+
     /// The text of lines `lines` (0-based) and whether each is a
     /// Continuation Line, read in one read with no parsing and no Row Cache
     /// (as [`Self::scan_raw`]), given to `each` in order with its line number.

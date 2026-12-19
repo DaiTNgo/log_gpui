@@ -1763,6 +1763,7 @@ pub(crate) fn telemetry_title(t: Option<&TelemetrySpec>) -> String {
     match t {
         None => "Telemetry: none".to_string(),
         Some(TelemetrySpec::Otlp) => "Telemetry: OTLP (built-in)".to_string(),
+        Some(TelemetrySpec::Plugin(p)) => format!("Telemetry: {} (plugin)", p.name),
         Some(TelemetrySpec::Columns(c)) => {
             let kinds: Vec<&str> = [BindSet::Span, BindSet::Log].into_iter().filter(|s| s.in_use(c)).map(BindSet::key).collect();
             if kinds.is_empty() { format!("Telemetry: {}", plural(c.rules.len(), "rule")) } else { format!("Telemetry: {} · {}", plural(c.rules.len(), "rule"), kinds.join(", ")) }
@@ -1865,6 +1866,9 @@ impl TelPreview {
 /// Telemetry Mapping.
 pub(crate) fn preview_telemetry(c: &CompiledFormat, spec: Option<&TelemetrySpec>, lines: &[String], source_file: &str) -> Option<TelPreview> {
     let spec = spec?;
+    if let TelemetrySpec::Plugin(p) = spec {
+        return Some(preview_plugin(p, lines));
+    }
     let cont = |i: usize, l: &str| i > 0 && l.starts_with(|c: char| c.is_whitespace());
     let parents: Vec<(usize, &str)> = lines.iter().enumerate().filter(|(i, l)| !cont(*i, l)).map(|(i, l)| (i, l.as_str())).collect();
     let preview = preview_format(c, &parents, parents.iter().map(|(i, l)| (*i, *l)));
@@ -1881,6 +1885,7 @@ pub(crate) fn preview_telemetry(c: &CompiledFormat, spec: Option<&TelemetrySpec>
                 };
                 (kind, m)
             }
+            TelemetrySpec::Plugin(_) => unreachable!("read above"),
             TelemetrySpec::Columns(spec) => {
                 let pl = &preview.lines[k];
                 let columns: Vec<(&str, &str)> = if pl.matched {
@@ -1899,6 +1904,60 @@ pub(crate) fn preview_telemetry(c: &CompiledFormat, spec: Option<&TelemetrySpec>
         out[*i] = Some(LineTel { kind, spans, logs, errors });
     }
     Some(TelPreview { lines: out })
+}
+
+/// The Preview's lines read by the Reader Plugin `p` names, in one batch read
+/// whole: each record labelled at its first line (the Chunks of a Chunked
+/// Record share it). A plugin that cannot be used, or fails, says so on the
+/// first line; the editor never waits on it past the plugin's time limit.
+fn preview_plugin(p: &log_core::telemetry::PluginRef, lines: &[String]) -> TelPreview {
+    let mut out: Vec<Option<LineTel>> = vec![None; lines.len()];
+    let fail = |out: &mut Vec<Option<LineTel>>, why: String| {
+        if let Some(first) = out.first_mut() {
+            *first = Some(LineTel { kind: RecordKind::Skip, spans: 0, logs: 0, errors: vec![format!("plugin: {why}")] });
+        }
+    };
+    let plugin = match crate::plugins::load(&p.name) {
+        Ok(l) => l,
+        Err(why) => {
+            fail(&mut out, why);
+            return TelPreview { lines: out };
+        }
+    };
+    let settings = plugin.manifest.settings_json(Some(&p.settings));
+    let mut bytes = Vec::new();
+    let mut lens = Vec::new();
+    for l in lines {
+        bytes.extend_from_slice(l.as_bytes());
+        bytes.push(b'\n');
+        lens.push(l.len() as u32 + 1);
+    }
+    let batch = log_core::plugin::Batch { first_line: 0, bytes, lens };
+    let full = match log_core::plugin::reread(&plugin, &batch, &settings) {
+        Ok(f) => log_core::plugin::to_model::full_out(f, 0),
+        Err(e) => {
+            fail(&mut out, e.0);
+            return TelPreview { lines: out };
+        }
+    };
+    let at = |line: u64| (line as usize).min(lines.len().saturating_sub(1));
+    for r in &full.records {
+        let (line, kind) = match r {
+            Record::Span(s) => (s.src.line, RecordKind::Span),
+            Record::SpanStart(s) => (s.src.line, RecordKind::SpanStart),
+            Record::SpanEnd(s) => (s.src.line, RecordKind::SpanEnd),
+            Record::Log(l) => (l.src.line, RecordKind::Log),
+        };
+        let Some(slot) = out.get_mut(at(line)) else { continue };
+        let t = slot.get_or_insert(LineTel { kind, spans: 0, logs: 0, errors: Vec::new() });
+        if kind == RecordKind::Log { t.logs += 1 } else { t.spans += 1 }
+    }
+    for h in full.hits.iter().filter(|h| h.level == Level::Error) {
+        let Some(slot) = out.get_mut(at(h.src.line)) else { continue };
+        let t = slot.get_or_insert(LineTel { kind: RecordKind::Skip, spans: 0, logs: 0, errors: Vec::new() });
+        t.errors.push(format!("{}: {}", h.field, h.reason));
+    }
+    TelPreview { lines: out }
 }
 
 /// The record-kind label at the end of a Preview line; on a line with an

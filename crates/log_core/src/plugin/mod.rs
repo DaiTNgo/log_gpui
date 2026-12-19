@@ -14,6 +14,7 @@
 pub mod host;
 pub mod manifest;
 pub mod store;
+pub mod to_model;
 
 pub use host::{Batch, HostError, LoadError, LoadedPlugin, Session, reread};
 pub use manifest::{Manifest, ManifestError, Setting, SettingKind};

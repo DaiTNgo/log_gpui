@@ -249,7 +249,7 @@ fn a_panic_stops_the_session() {
 #[test]
 fn wasi_imports_do_not_load() {
     let wasi =
-        wat::parse_str(r#"(component (import "wasi:filesystem/types@0.2.6" (instance)))"#).unwrap();
+        wat::parse_str(r#"(component (import "wasi:filesystem/types@0.2.6" (instance (export "open" (func)))))"#).unwrap();
     let dir = plugin_dir(MANIFEST, &wasi);
     match LoadedPlugin::load(dir.path(), None) {
         Err(LoadError::Imports(e)) => assert!(e.contains("wasi:filesystem"), "{e}"),
