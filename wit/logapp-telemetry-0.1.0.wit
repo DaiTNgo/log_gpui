@@ -1,0 +1,121 @@
+// The contract between the app and a Reader Plugin (ADR-0037, change `reader-plugins`
+// design decision 2). One source for the host (`crates/log_core/src/plugin`), the SDK
+// (`plugins/sdk`), the sample plugins and the template.
+//
+// The app hands the plugin a file's lines in batches, as one block of bytes; the plugin
+// gives back the light part of its records, each with the lines that made it. The whole
+// record (attributes, events, resource, body) comes out only when one is read again.
+package logapp:telemetry@0.1.0;
+
+interface types {
+    /// The lines of one record, next to each other: the first (line number in the file,
+    /// from 0) and how many (at least 1). The first is the record's own line, the one a
+    /// jump goes to. A Chunked Record's Chunks are always next to each other.
+    record lines { first: u64, count: u32 }
+
+    /// A trace id as two halves: `(high, low)`, each the big-endian value of 8 of the
+    /// 16 bytes. `(0, n)` for a 64-bit id (such as a decimal `dd.trace_id`).
+    type trace-id = tuple<u64, u64>;
+    /// A span id: the big-endian value of its 8 bytes. 0 is not a span id.
+    type span-id = u64;
+
+    enum span-kind { unspecified, internal, server, client, producer, consumer }
+    enum status-code { unset, ok, error }
+    /// A span written as one record (`whole`), or as a start and an end written apart.
+    enum span-part { whole, start, end }
+
+    /// The light part of a span: what the Telemetry Model keeps.
+    /// `name` and `service` index the batch's `strings`.
+    record light-span {
+        lines: lines,
+        part: span-part,
+        trace-id: trace-id,
+        span-id: span-id,
+        parent: option<span-id>,
+        name: u32,
+        service: u32,
+        kind: span-kind,
+        status: status-code,
+        start-ns: option<u64>,
+        end-ns: option<u64>,
+    }
+
+    /// The light part of a Log Record. `severity` is the OTel severity number (1–24, 0 unset).
+    record light-log {
+        lines: lines,
+        time-ns: u64,
+        severity: u8,
+        trace-id: option<trace-id>,
+        span-id: option<span-id>,
+        service: u32,
+    }
+
+    enum level { error, warning }
+
+    /// Something the plugin could not read. `field` and `reason` also index `strings`:
+    /// 120 000 times the same problem sends the text once. `line` is the line it is about.
+    record diag { field: u32, reason: u32, level: level, line: u64 }
+
+    /// What one batch gave.
+    record batch-out {
+        spans: list<light-span>,
+        logs: list<light-log>,
+        /// The batch's string table: every `u32` above indexes it.
+        strings: list<string>,
+        diags: list<diag>,
+        /// The first line the plugin still holds, waiting for lines after it (a Chunked
+        /// Record not yet whole). A later batch may give records starting there.
+        held-from: option<u64>,
+    }
+
+    /// A value of an attribute.
+    variant attr-value { str(string), int(s64), float(f64), boolean(bool) }
+    type attrs = list<tuple<string, attr-value>>;
+    record event { time-ns: u64, name: string, attrs: attrs }
+
+    /// The whole span: only when one is read again (`reread`).
+    record full-span {
+        light: light-span,
+        status-message: string,
+        attrs: attrs,
+        %resource: attrs,
+        events: list<event>,
+    }
+    /// The whole Log Record: only when one is read again.
+    record full-log { light: light-log, body: string, attrs: attrs }
+    record full-out {
+        spans: list<full-span>,
+        logs: list<full-log>,
+        strings: list<string>,
+        diags: list<diag>,
+    }
+
+    /// Lines `first-line ..` of a file next to each other, as bytes on disk (one block,
+    /// no copy per line). `lens[i]` is the length of line `first-line + i` with its line
+    /// ending; the SDK cuts the lines and drops `\n` or `\r\n`. Bytes need not be UTF-8.
+    record batch { first-line: u64, bytes: list<u8>, lens: list<u32> }
+}
+
+interface reader {
+    use types.{batch, batch-out, full-out};
+
+    /// Reading one file, for as long as its Telemetry Model lives. A session keeps its
+    /// state between batches (Chunks waiting for the next ones).
+    resource session {
+        /// `file-name` is the file's name (no folder); `settings` is a JSON object, the
+        /// values of the manifest's `[config]` for the Log Format that chose the plugin.
+        constructor(file-name: string, settings: string);
+        /// The next batch of the file. `last` is true on a file that is not live, with its
+        /// last batch: a record still held then is dropped, with a diagnostic.
+        feed: func(batch: batch, last: bool) -> batch-out;
+    }
+
+    /// Reads the lines of one or a few records again, whole. It keeps no state: the same
+    /// lines SHALL give the same records.
+    reread: func(batch: batch, settings: string) -> full-out;
+}
+
+/// A plugin imports nothing: no files, no network, no commands, no clock.
+world reader-plugin {
+    export reader;
+}

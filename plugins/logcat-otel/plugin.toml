@@ -1,0 +1,13 @@
+name    = "logcat-otel"
+kind    = "reader"
+version = "0.1.0"
+api     = "logapp:telemetry@0.1.0"
+wasm    = "logcat_otel.wasm"
+description = "Spans and logs an app writes to logcat under one tag; spans cut into Chunks are joined."
+# logcat `threadtime` (with or without the year), the built-in Log Format.
+suggest = ["builtin-logcat"]
+
+[config]
+tag     = { type = "string", default = "OTel", label = "Log tag" }
+service = { type = "string", default = "android", label = "Service when a span names none" }
+year    = { type = "number", default = 2026, label = "Year of lines that have none" }

@@ -1,0 +1,17 @@
+# Folder name in <app data>/plugins and how a Log Format names the plugin.
+name    = "my-reader"
+kind    = "reader"
+version = "0.1.0"
+# The contract it is built for; the app refuses versions it does not have.
+api     = "logapp:telemetry@0.1.0"
+# The component next to this file (plugins/build.sh makes it).
+wasm    = "my_reader.wasm"
+description = "Spans written as `span trace=… span=… name=\"…\" start=… dur=…` lines."
+# Ids of Log Formats to offer the plugin to when it is installed (optional).
+suggest = []
+
+# Settings each Log Format using the plugin keeps its own values of; the plugin gets
+# them as a JSON object. Types: "string", "number", "bool".
+[config]
+marker  = { type = "string", default = "span", label = "First word of span lines" }
+service = { type = "string", default = "my-service", label = "Service" }

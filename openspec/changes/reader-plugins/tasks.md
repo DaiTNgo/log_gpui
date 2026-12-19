@@ -9,20 +9,20 @@
 
 ## 2. Hợp đồng và model
 
-- [ ] 2.1 Thêm `wit/logapp-telemetry-0.1.0.wit` theo design quyết định 2 (một nguồn dùng chung cho host, plugin mẫu và template)
+- [x] 2.1 Thêm `wit/logapp-telemetry-0.1.0.wit` theo design quyết định 2 (một nguồn dùng chung cho host, plugin mẫu và template)
 - [x] 2.2 `log_core::telemetry::model`: bản ghi nhẹ của host (`LightSpan`, `LightLog`, khoảng dòng `first + count`, id kích thước cố định) và bản ghi đầy đủ cho đọc lại; OTLP reader trả cùng dạng
 - [x] 2.3 Kiểu `ReadOut { spans, logs, strings, diags, held_from }` dùng chung cho mọi bộ đọc, thay `MapOut`
 - [ ] 2.4 Kiểm tra field bắt buộc cho bản ghi từ mọi bộ đọc (spec `telemetry-mapping`, "Field bắt buộc và field thiếu"); test (code `ReadOut::check` và test trong `telemetry_assemble.rs` đã viết, chưa chạy)
 
 ## 3. Host plugin trong `log_core`
 
-- [ ] 3.1 `log_core::plugin::manifest`: đọc `plugin.toml` (name, kind, version, api, wasm, suggest, config); từ chối `api` không có; không chấp nhận glob hay mẫu dòng đầu
-- [ ] 3.2 `log_core::plugin::host`: wasmtime có Cranelift, cache module đã biên dịch theo hash `.wasm` và version wasmtime, `InstancePre`; không cấp WASI fs/net/process (plugin import ngoài hợp đồng thì không nạp được); giới hạn bộ nhớ bằng `ResourceLimiter`, thời gian bằng epoch interruption
-- [ ] 3.3 `Session`: `new(file_name, settings)`, `feed(batch, last)` với khối byte và `lens` dùng lại bộ đệm giữa các lô; trap, quá giờ, quá bộ nhớ thành chẩn đoán `plugin: <lý do>` và phiên dừng
-- [ ] 3.4 Kiểm khoảng dòng plugin trả về (trong lô, không chồng nhau trên cùng bản ghi); sai thì bỏ bản ghi, chẩn đoán `plugin: lines out of batch`
-- [ ] 3.5 `reread(batch, settings)` không trạng thái, trả bản ghi đầy đủ
-- [ ] 3.6 Kho plugin: `<app data>/plugins/<name>/`; cài (chép thư mục hoặc giải nén `.zip`), cài lại là cập nhật, gỡ có thể hoàn tác; app không nhúng plugin nào
-- [ ] 3.7 Test (`crates/log_core/tests/reader_plugin.rs`): plugin mẫu nhỏ đọc đúng; plugin sai version bị từ chối; plugin vòng lặp vô hạn bị dừng bởi epoch; plugin import WASI fs không nạp được; khoảng dòng sai bị bỏ
+- [x] 3.1 `log_core::plugin::manifest`: đọc `plugin.toml` (name, kind, version, api, wasm, suggest, config); từ chối `api` không có; không chấp nhận glob hay mẫu dòng đầu
+- [x] 3.2 `log_core::plugin::host`: wasmtime có Cranelift, cache module đã biên dịch theo hash `.wasm` và version wasmtime, `InstancePre`; không cấp WASI fs/net/process (plugin import ngoài hợp đồng thì không nạp được); giới hạn bộ nhớ bằng `ResourceLimiter`, thời gian bằng epoch interruption
+- [x] 3.3 `Session`: `new(file_name, settings)`, `feed(batch, last)` với khối byte và `lens` dùng lại bộ đệm giữa các lô; trap, quá giờ, quá bộ nhớ thành chẩn đoán `plugin: <lý do>` và phiên dừng
+- [x] 3.4 Kiểm khoảng dòng plugin trả về (trong lô, không chồng nhau trên cùng bản ghi); sai thì bỏ bản ghi, chẩn đoán `plugin: lines out of batch`
+- [x] 3.5 `reread(batch, settings)` không trạng thái, trả bản ghi đầy đủ
+- [x] 3.6 Kho plugin: `<app data>/plugins/<name>/`; cài (chép thư mục hoặc giải nén `.zip`), cài lại là cập nhật, gỡ có thể hoàn tác; app không nhúng plugin nào
+- [ ] 3.7 Test (`crates/log_core/tests/reader_plugin.rs`): plugin mẫu nhỏ đọc đúng; plugin sai version bị từ chối; plugin vòng lặp vô hạn bị dừng bởi epoch; plugin import WASI fs không nạp được; khoảng dòng sai bị bỏ (đã viết cùng plugin thử `tests/plugin_fixture`, chưa chạy)
 
 ## 4. Log Format chỉ định bộ đọc
 
@@ -57,11 +57,11 @@
 
 ## 8. Plugin mẫu và template (trong repo, không nhúng vào app)
 
-- [ ] 8.1 `plugins/sdk/` (Rust): bindings WIT, cắt khối byte thành dòng (bỏ `\r\n`), bảng chuỗi của lô, và hàm tiện ích (id hex/UUID/base64/thập phân, thời gian epoch/RFC 3339, duration có đơn vị, `k=v`, ghép Chunk liền nhau)
-- [ ] 8.2 `plugins/json-trace/`: plugin mẫu "JSON Lines (trace id)" với các key `trace_id`, `traceId`, `trace.id`, `dd.trace_id` (thập phân), `span_id`, `spanId`, `span.id`, `dd.span_id`; settings cho tên key; test kể cả `dd.trace_id` thập phân
-- [ ] 8.3 `plugins/logcat-otel/`: plugin mẫu "logcat (OTel tag)" có ghép Chunk; settings tag; manifest gợi ý các Log Format logcat built-in; test Chunk thiếu, sai thứ tự, hết file giữa chừng
-- [ ] 8.4 `plugins/template/`: template plugin Rust có README ngắn (build, cài, Reload)
-- [ ] 8.5 Script build plugin mẫu ra thư mục cài được (`plugin.toml` + `.wasm`)
+- [x] 8.1 `plugins/sdk/` (Rust): bindings WIT, cắt khối byte thành dòng (bỏ `\r\n`), bảng chuỗi của lô, và hàm tiện ích (id hex/UUID/base64/thập phân, thời gian epoch/RFC 3339, duration có đơn vị, `k=v`, ghép Chunk liền nhau)
+- [x] 8.2 `plugins/json-trace/`: plugin mẫu "JSON Lines (trace id)" với các key `trace_id`, `traceId`, `trace.id`, `dd.trace_id` (thập phân), `span_id`, `spanId`, `span.id`, `dd.span_id`; settings cho tên key; test kể cả `dd.trace_id` thập phân (test viết, chưa chạy)
+- [x] 8.3 `plugins/logcat-otel/`: plugin mẫu "logcat (OTel tag)" có ghép Chunk; settings tag; manifest gợi ý các Log Format logcat built-in; test Chunk thiếu, sai thứ tự, hết file giữa chừng (test viết, chưa chạy)
+- [x] 8.4 `plugins/template/`: template plugin Rust có README ngắn (build, cài, Reload)
+- [x] 8.5 Script build plugin mẫu ra thư mục cài được (`plugin.toml` + `.wasm`) (`plugins/build.sh`, `plugins/build.ps1`; chưa chạy)
 
 ## 9. UI: Settings › Plugins
 
