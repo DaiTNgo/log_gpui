@@ -99,6 +99,13 @@ pub(crate) mod pal {
         blend(ground, FG.get(), super::alpha::ROW_HOVER_BLEND)
     }
 
+    /// A button's ground under the pointer when it sits on a row or tab
+    /// that already shows HOVER: HOVER a step darker (lighter on a dark
+    /// Theme), so the button stands out from the row around it.
+    pub fn hover_in_hover() -> u32 {
+        blend(HOVER.get(), FG.get(), super::alpha::HOVER_STRONG)
+    }
+
     /// `color` laid over BG at `alpha` (0..1): a lighter ground of the same hue.
     pub fn tint(color: u32, alpha: f32) -> u32 {
         blend(BG.get(), color, alpha)
@@ -481,6 +488,13 @@ pub(crate) fn icon(path: &'static str, size: f32) -> nsh_core::element::Svg {
     svg(ImageSrc::svg_markup(&markup)).w(px(size)).h(px(size)).flex_none()
 }
 
+/// The "more" mark (⋯): three filled dots, `size` points square, larger and
+/// clearer than a stroked path would draw them.
+pub(crate) fn more_dots(size: f32) -> nsh_core::element::Svg {
+    const MARKUP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g fill="currentColor"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></g></svg>"#;
+    svg(ImageSrc::svg_markup(MARKUP)).w(px(size)).h(px(size)).flex_none()
+}
+
 pub(crate) fn mono(s: impl IntoReactive<SharedString>) -> Text {
     text(s).font_family(mono_family()).text_size(px(data_font::size())).whitespace_nowrap()
 }
@@ -736,6 +750,22 @@ pub(crate) trait HoverBg: Interactive {
 }
 
 impl<T: Interactive> HoverBg for T {}
+
+/// The stronger ground under the pointer, for a button inside a row or tab
+/// that already shows HOVER (`pal::hover_in_hover`).
+pub(crate) trait HoverInHoverBg: Interactive {
+    fn hover_in_hover_bg(self) -> Self {
+        self.hover(|s| s.bg(rgb(pal::hover_in_hover())))
+    }
+}
+
+impl<T: Interactive> HoverInHoverBg for T {}
+
+/// A `w`×`h` button inside a row or tab: the pointer cursor, and the
+/// stronger hover ground, so it shows over the row's own HOVER.
+pub(crate) fn inner_box_btn(w: f32, h: f32, radius: f32) -> View {
+    view().cursor_pointer().hover_in_hover_bg().w(px(w)).h(px(h)).rounded(px(radius)).items_center().justify_center()
+}
 
 /// Something to press: the pointer cursor, and the HOVER ground under it.
 pub(crate) fn pressable() -> View {

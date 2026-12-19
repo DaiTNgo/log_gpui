@@ -219,7 +219,8 @@ fn close_box(label: &'static str, id: String, press: impl Fn() + 'static) -> Vie
         .rounded(px(radius::MD))
         .items_center()
         .justify_center()
-        .hover_bg()
+        .cursor_pointer()
+        .hover_in_hover_bg()
         .label(label)
         .test_id(&id)
         .on_press(press)
@@ -452,12 +453,12 @@ fn group_chip(w: Ws, g: &AgentGroup, count: usize, color: u32, lit: bool) -> Vie
         .child(ui(g.name.clone()).max_w(px(CHIP_NAME_MAX_W)).truncate().text_color(rgb(pal::FG2.get())))
         .child(busy_mark(n, busy, color))
         .child(
-            box_btn(size::BADGE_H, size::BADGE_H, radius::MD)
+            inner_box_btn(size::BADGE_H, size::BADGE_H, radius::MD)
                 .flex_none()
                 .label("Agent Group menu")
                 .test_id(&format!("group-menu-{n}"))
                 .on_press(move || group_menu(w, id))
-                .child(icon(ic::DOTS, size::ICON_SM).text_color(rgb(pal::MUTED.get()))),
+                .child(more_dots(size::ICON).text_color(rgb(pal::FG2.get()))),
         )
 }
 
