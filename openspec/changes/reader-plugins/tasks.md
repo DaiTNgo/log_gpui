@@ -39,11 +39,11 @@
 
 ## 6. Thread Assembler và snapshot (cho mọi bộ đọc, kể cả OTLP)
 
-- [ ] 6.1 Thread Assembler nhận `ReadOut` qua channel; chỉ tính lại `TraceSummary` của trace bị đổi trong lô
-- [ ] 6.2 Snapshot (danh sách trace đã sort theo cách tab đang chọn, cây của trace đang chọn, chẩn đoán, `by_src`) publish qua `ArcSwap`, gộp tối đa mỗi 100 ms, chỉ khi có thay đổi
-- [ ] 6.3 Đổi cách sort, lọc hay trace đang chọn là yêu cầu gửi tới thread Assembler
-- [ ] 6.4 `otel_tab.rs`: đọc snapshot, không còn gọi `summaries()`/`trace()` có lock trên UI thread
-- [ ] 6.5 Test (`crates/log_nsh/tests/otel_model.rs`): snapshot đúng sau nhiều lô; đổi sort ra snapshot mới; Live thêm span vào trace đang chọn mà không mất span đang chọn
+- [x] 6.1 Thread Assembler nhận `ReadOut` qua channel; chỉ tính lại `TraceSummary` của trace bị đổi trong lô
+- [x] 6.2 Snapshot (danh sách trace đã sort theo cách tab đang chọn, cây của trace đang chọn, chẩn đoán, `by_src`) publish qua `ArcSwap`, gộp tối đa mỗi 100 ms, chỉ khi có thay đổi
+- [x] 6.3 Đổi cách sort, lọc hay trace đang chọn là yêu cầu gửi tới thread Assembler
+- [x] 6.4 `otel_tab.rs`: đọc snapshot, không còn gọi `summaries()`/`trace()` có lock trên UI thread
+- [ ] 6.5 Test (`crates/log_nsh/tests/otel_model.rs`): snapshot đúng sau nhiều lô; đổi sort ra snapshot mới; Live thêm span vào trace đang chọn mà không mất span đang chọn (đã viết, chưa chạy)
 
 ## 7. Reader worker trong `log_nsh`
 
