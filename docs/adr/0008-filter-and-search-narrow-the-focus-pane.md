@@ -1,3 +1,5 @@
+> Partly superseded by [ADR-0040](0040-the-scope-decides-which-lines-are-kept-filter-and-search-narrow-only-the-focus.md): the view shows every **kept** line; the Scope decides which lines are kept when they are read. Filter and Search still narrow only the Focus.
+
 > Partly superseded by [ADR-0012](0012-search-matches-the-whole-view.md): Matches in the view no longer depend on Filter.
 
 > Partly superseded by [ADR-0018](0018-parsed-view-only-logs-come-from-files-or-servers.md): there is no Raw View; the Inspector is a strip under the view. The Focus Pane also has a Bookmarks tab ([ADR-0020](0020-bookmarks-collect-lines-markers-stay-in-one-line.md)).

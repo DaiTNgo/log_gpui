@@ -472,7 +472,7 @@ fn column_row(w: Ws, key: String) -> View {
             row = row.border_b(px(1.0)).border_color(rgb(pal::CELL_LINE.get()));
         }
         row.child(
-            box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
+            inner_box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
                 .flex_none()
                 .label("Remove the column from the Filter")
                 .test_id(&format!("fremove-{key}"))
@@ -695,7 +695,7 @@ fn highlights(w: Ws) -> View {
                         .child(mono(h.text.clone()).flex_1().truncate().text_color(rgb(pal::FG.get())))
                         .child(view().cursor_pointer().test_id(&format!("hl-text-{key}")).on_press(move || w.flip_text_highlight(&k1)).child(switch(on)))
                         .child(
-                            box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
+                            inner_box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
                                 .label("Remove the highlight everywhere")
                                 .test_id(&format!("hl-text-remove-{key}"))
                                 .on_press(move || w.remove_text_highlight(&k2))
@@ -934,14 +934,14 @@ fn rule_row(w: Ws, r: Rule, editing: bool) -> View {
         .child(condition)
         .child(view().cursor_pointer().test_id(&format!("hl-rule-{id}")).on_press(move || fh.flip_rule(w, id)).child(switch(r.on)))
         .child(
-            box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
+            inner_box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
                 .label(if pinned { "Unpin from the ruler" } else { "Pin to the ruler: its rows show on the overview ruler" })
                 .test_id(&format!("hl-pin-{id}"))
                 .on_press(move || fh.pin_rule(w, id))
                 .child(icon(ic::PIN, size::ICON_XS).text_color(rgb(if pinned { pal::ACCENT.get() } else { pal::FAINT.get() }))),
         )
         .child(
-            box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
+            inner_box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
                 .label("Remove the rule")
                 .test_id(&format!("hl-remove-{id}"))
                 .on_press(move || fh.remove_rule(w, id))

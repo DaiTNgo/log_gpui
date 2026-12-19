@@ -603,7 +603,7 @@ pub fn left_dock(w: Ws) -> View {
                     .border_color(rgb(pal::LINE.get()))
                     .cursor_pointer()
                     .bg(move || if open_menu.get() { rgb(pal::ACCENT_SOFT.get()) } else { no_ground() })
-                    .hover_bg()
+                    .hover(move |s| s.bg(move || rgb(if open_menu.get() { pal::hovered(pal::ACCENT_SOFT.get()) } else { pal::HOVER.get() })))
                     .label("More ways to open logs")
                     .element_ref(&more)
                     .test_id("open-more")

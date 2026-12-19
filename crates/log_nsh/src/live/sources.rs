@@ -356,7 +356,7 @@ pub fn button(w: Ws) -> View {
             .rounded(px(radius::MD))
             .cursor_pointer()
             .bg(move || soft_ground(st.open.get()))
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
+            .hover_bg()
             .label(label)
             .test_id("live-sources")
             .element_ref(&st.anchor)
@@ -421,7 +421,7 @@ fn body(w: Ws, p: Panel) -> View {
                 .h(px(size::ROW_H))
                 .px(px(sp::LG))
                 .gap(px(sp::MD))
-                .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
+                .hover_soft()
                 .label("Giờ như trong file — show and order the rows by the time in the files; the Clock Offsets are kept")
                 .test_id("live-sources-raw")
                 .on_press(move || {
@@ -437,7 +437,7 @@ fn body(w: Ws, p: Panel) -> View {
                 .h(px(size::ROW_H))
                 .px(px(sp::LG))
                 .gap(px(sp::MD))
-                .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
+                .hover_soft()
                 .test_id("live-sources-add")
                 .on_press(move || {
                     w.live.sources.open.set(false);
@@ -461,7 +461,7 @@ fn group(w: Ws, id: u64, g: Group, raw: bool, time: bool) -> View {
     let step = |label: &'static str, id_: String, tip: &'static str, up: bool, k: String, off: bool| {
         box_btn(size::BTN_SM, size::BTN_SM, radius::MD)
             .opacity(if off { alpha::DISABLED } else { 1.0 })
-            .hover(|s| s.bg(rgb(pal::HOVER.get())))
+            .hover_bg()
             .label(tip)
             .test_id(&id_)
             .on_press(move || {
@@ -514,7 +514,7 @@ fn group(w: Ws, id: u64, g: Group, raw: bool, time: bool) -> View {
                 .h(px(size::ROW_H))
                 .px(px(sp::LG))
                 .gap(px(sp::MD))
-                .hover(|s| s.bg(rgb(pal::ROW_HOVER.get())))
+                .hover_soft()
                 .label(format!("{name} — {label}"))
                 .test_id(&format!("live-source-{name}"))
                 .on_press(move || {

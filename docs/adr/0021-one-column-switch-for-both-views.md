@@ -1,5 +1,7 @@
 # 0021. One Column Switch For Both Views; TIMESTAMP And MESSAGE Always Show
 
+_Partly superseded by ADR-0040: the Parsed View always shows every kept line (every line inside the Scope)._
+
 _Partly supersedes ADR-0015: its "The Columns section only shows and hides columns of the Focus Pane" and "The Unified Canvas shows every column". Its "Log Format is the only way to define columns" stands._
 
 ## Context

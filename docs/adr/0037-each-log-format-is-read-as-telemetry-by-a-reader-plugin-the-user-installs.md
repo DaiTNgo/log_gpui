@@ -8,7 +8,7 @@ The user's logs come in many formats the app will never know: logcat, syslog, th
 
 ## Decision
 
-**A Reader Plugin turns the lines of a file into records.** It is a WebAssembly component the user installs into the app, with a manifest. The app hands it batches of lines with where each comes from (`Src`); it gives back spans, span starts and ends, and log records, each with **every** line it was read from, plus what went wrong (field, reason, line) and the lines it still holds waiting for the next ones (a Chunked Record not yet whole, in a Live Log Space). It keeps its own state across batches for as long as the Telemetry Model lives. Given the same lines again, it gives the same records: that is how a span is read whole when chosen.
+**A Reader Plugin turns the lines of a file into records.** It is a WebAssembly component the user installs into the app, with a manifest. The app hands it batches of lines as one block of bytes, as on disk, with each line's length and the number of the first; it gives back the light part of spans, span starts and ends, and log records (what the Telemetry Model keeps), each with the run of lines it was read from (a Chunked Record's Chunks are always next to each other), plus what went wrong (field, reason, line) and the lines it still holds waiting for the next ones (a Chunked Record not yet whole, in a Live Log Space). It keeps its own state across batches for as long as the Telemetry Model lives. Given the same lines again, it gives the same records: that is how a span is read whole when chosen.
 
 **A plugin is chosen through a Log Format, never by itself.** A Log Format names the Reader Plugin that reads its lines as telemetry (with that plugin's settings). Which file reads with which Log Format is already settled (the Log Space's, a Source File's, the File's Own, a glob: ADR-0022, ADR-0029), so the user picks a plugin once per format, not each time a file is opened, and there is one answer to "what reads this file". A plugin's manifest has no globs and does not look at a file's first line; it may only suggest Log Formats to use it with, offered when it is installed.
 
@@ -18,7 +18,7 @@ The user's logs come in many formats the app will never know: logcat, syslog, th
 
 **What comes after is unchanged.** The Assembler, the Telemetry Model and the OpenTelemetry group read records as they do now, whatever read them; going from a span to its line in the Main View and back works because every record names its lines.
 
-**The OTLP JSON Lines reader stays built in**, as the reader of the one format every plugin may also produce.
+**The OTLP JSON Lines reader stays built in**, as the reader of the one format every plugin may also produce. A file whose first line is OTLP is read as OTLP only when its Log Format names no reader; a Log Format that names a Reader Plugin wins.
 
 ## Considered Options
 
@@ -31,8 +31,9 @@ The user's logs come in many formats the app will never know: logcat, syslog, th
 ## Consequences
 
 - The app takes on wasmtime with Cranelift, always built in: the fastest runtime, chosen for speed (2026-12-19); the larger build is accepted. Interpreters (`wasmi`, wasmtime's Pulley) and a runtime downloaded on demand were set aside: slower, or a library that must match each app version and be signed per platform. Code that never runs costs no memory, and the Telemetry Model starts only when needed.
-- Calls cross into the plugin once per batch (as many lines as a batch of the model, 4096), never once per line.
-- A span read from more than two lines needs its lines kept; they go in a table beside the span store, so a span of one or two lines costs nothing more.
+- Calls cross into the plugin once per batch (about 4096 lines or 1 MB), never once per line, with one copy of the bytes in and light records out; attributes, events and bodies cross only when a record is chosen and read again.
+- A record names its lines as a first line and a count, so a span of any number of Chunks costs a few bytes more, not a table of lines.
+- Files are read in parallel, one plugin session each; the Assembler runs on a thread of its own and the OpenTelemetry group reads a snapshot it publishes, so the UI never walks every span.
 - **The Telemetry Mapping is retired** (2026-12-19). It read only the shapes its authors foresaw, and two ways to extend reading would overlap. The app's users are developers, so writing a plugin is the one way to extend reading; example plugins (logcat with Chunks, JSON Lines with the usual trace id keys) live in the repository, not in the app. A mapping saved in `log_formats.json` by an older version is ignored, dropped on the next save, and a Log Format that had one says so once, pointing to "Read with".
 - **Only the user installs or removes a plugin.** An agent reads telemetry as before but cannot install code into the app (ADR-0025 does not reach this far).
 - Left for later changes: Transform Plugins (records in, records out, in a chain), a contract taking bytes instead of lines (OTLP protobuf, compressed files), and showing traces that have log records but no span.
