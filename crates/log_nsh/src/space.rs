@@ -191,6 +191,16 @@ impl Levels {
         self.marks.truncate(n.div_ceil(LEVEL_MARK));
     }
 
+    /// The level of row `row` (0 other, 1 warn, 2 error).
+    pub fn at(&self, row: usize) -> u8 {
+        self.levels.get(row).copied().unwrap_or(0)
+    }
+
+    /// (errors, warns) of the rows before row `n`.
+    pub fn prefix(&self, n: usize) -> [u32; 2] {
+        self.before(n)
+    }
+
     /// The rows in `buckets` equal stretches: row `r` of `n` is in stretch
     /// `r * buckets / n`.
     fn buckets(&self, buckets: usize) -> Vec<crate::file::Bucket> {
@@ -1027,6 +1037,22 @@ impl Space {
         self.view.len()
     }
 
+    /// The level of row `row`: 0 other, 1 warn, 2 error.
+    pub fn level_at(&self, row: usize) -> u8 {
+        self.levels.at(row)
+    }
+
+    /// (errors, warns) of the rows before row `n`.
+    pub fn level_prefix(&self, n: usize) -> [u32; 2] {
+        self.levels.prefix(n)
+    }
+
+    /// The rows in `stretches` equal stretches, with the errors and warns of each (the overview ruler's Level lane).
+    /// Counted from the levels kept, not by reading rows, so any number of stretches costs the same.
+    pub fn level_stretches(&self, stretches: usize) -> Vec<crate::file::Bucket> {
+        self.levels.buckets(stretches.max(1))
+    }
+
     /// The same for this build and every build `appended` made from it:
     /// their rows are the same at the same places, a later one has more at
     /// the end. Another build (from scratch, another space) has another.
@@ -1120,6 +1146,12 @@ impl Space {
         let m = self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?;
         let own = (m.has_time() && m.flags & OWN_TS != 0).then_some(m.ts_us.saturating_add(self.offset_of(f)));
         Some((own, m.parent_dist > 0))
+    }
+
+    /// Row `n`'s level as the Line Index has it: nothing is read.
+    pub fn row_level(&self, n: usize) -> Option<log_core::model::LogLevel> {
+        let (f, line) = self.at(n)?;
+        Some(self.files.get(f)?.parsed.indexed.as_ref()?.meta(line)?.level())
     }
 
     /// Row `n`'s text as stored, not copied (what Search matches).

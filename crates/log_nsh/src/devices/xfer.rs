@@ -444,11 +444,6 @@ fn folder(w: Ws, name: &str, up: bool, what: String, root: PathBuf, files: Vec<(
     queue(w, name, jobs);
 }
 
-/// Whether the Device `name` copies files now.
-pub fn busy(name: &str) -> bool {
-    QUEUES.with(|q| q.borrow().get(name).is_some_and(|q| q.running > 0 || !q.waiting.is_empty()))
-}
-
 // ----- name clashes -----------------------------------------------------------
 
 /// A file whose name is already taken where it goes.

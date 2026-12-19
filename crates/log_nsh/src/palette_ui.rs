@@ -287,6 +287,10 @@ pub fn builtin() -> Vec<Command> {
             }
         }),
         win("workspace.close_all_tabs", "Close All Tabs", None, |w| w.close_all_tabs()),
+        // Compare: two Runs of a Log Space side by side. New… asks (the picker) unless it is given arguments.
+        Command { asks: true, args: crate::compare::cmds::NEW_ARGS, ..Command::view("compare.new", "Compare", "New…", crate::compare::cmds::new) },
+        Command::view("compare.next", "Compare", "Next Difference", crate::compare::cmds::next),
+        Command::view("compare.previous", "Compare", "Previous Difference", crate::compare::cmds::previous),
         // The Log Space of the View (or whose File View it is): no question, Undo instead.
         Command { log_only: true, ..Command::view("workspace.remove_log_space", "Workspace", "Remove Log Space", remove_log_space) },
         all("dock.log_spaces", "Dock", "Log Spaces", None, Some(|w| w.left.get() == Some(LeftPanel::Spaces)), |w| toggle_left(w, LeftPanel::Spaces)),
@@ -323,8 +327,8 @@ pub fn builtin() -> Vec<Command> {
         // Rows and Level Markers (agent-group-mcp 5.4, 5.6).
         vc::agent("navigate.go_to_row", "Navigate", "Go to Row", vc::GO_TO_ROW, vc::go_to_row),
         vc::agent("navigate.select_rows", "Navigate", "Select Rows", vc::SELECT_ROWS, vc::select_rows),
-        nav("navigate.next_warning", "Next Warning", None, |cx| vc::jump_warning(cx, true)),
-        nav("navigate.prev_warning", "Previous Warning", None, |cx| vc::jump_warning(cx, false)),
+        nav("navigate.next_warning", "Next Warning", Some(K::GoNextWarning), |cx| vc::jump_warning(cx, true)),
+        nav("navigate.prev_warning", "Previous Warning", Some(K::GoPrevWarning), |cx| vc::jump_warning(cx, false)),
         // The Bottom View is the window's (`bottom::install` puts in the one that also hides it).
         Command { keymap: Some(K::ToggleInspector), log_only: true, on: Some(|w| crate::bottom::in_sight(w, FpTab::Inspector)), ..Command::window("inspector.toggle", "Inspector", "Show / Hide", |w| crate::bottom::open_on(w, FpTab::Inspector)) },
         // Bookmarks, Markers, Highlight Rules, Focus Tabs with `args` (agent-group-mcp 5.5–5.7).
@@ -456,10 +460,25 @@ pub fn jump_marked(cx: &Ctx, mark: u32, forward: bool) -> Result<Value, String> 
     let sp = v.file.get_untracked().ok_or(NO_LOG)?;
     let from = v.selected.get_untracked();
     let cx = cx.clone();
+    // With a Filter on, the next one is the next the Filter lets through (the count in the status bar is of those).
+    let pass = v.passing.get_untracked().filter(|p| p.space == sp.key()).and_then(|p| match p.rows {
+        log_core::filter::FilterPass::Rows(r) => Some(r),
+        log_core::filter::FilterPass::All { .. } => None,
+    });
     v.owner.run(|| spawn(async move {
         let f = sp.space.clone();
         let found = blocking(move || {
             const CHUNK: usize = 4096;
+            if let Some(rows) = pass {
+                let want = if mark == ERROR_MARK { 2 } else { 1 };
+                return if forward {
+                    let start = rows.partition_point(from.map_or(0, |n| n + 1));
+                    (start..rows.len()).filter_map(|i| rows.get(i)).find(|r| f.level_at(*r) == want)
+                } else {
+                    let end = rows.partition_point(from.unwrap_or(f.len()).min(f.len()));
+                    (0..end).rev().filter_map(|i| rows.get(i)).find(|r| f.level_at(*r) == want)
+                };
+            }
             if forward {
                 let mut at = from.map_or(0, |n| n + 1);
                 while at < f.len() {

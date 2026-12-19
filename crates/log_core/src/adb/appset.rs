@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use super::advanced::LogcatLayout;
 use crate::live::splitter::LineSplitter;
 
 /// The uid the system server logs under.
@@ -314,17 +315,23 @@ fn word(s: &str, from: usize) -> Option<(usize, usize)> {
     Some((start, i))
 }
 
-/// Cut a line `2026-12-18 00:01:06.205 +0700 10145  5019  5019 I tag: text`
-/// (`-v threadtime -v year -v zone -v uid`; the year and the zone are absent
-/// on the oldest Androids, the uid column when `uid_column` is false) into
-/// what the filter reads. `None` for a line that is not a log line
-/// (`--------- beginning of main`).
-fn cut(line: &str, uid_column: bool) -> Option<Cut<'_>> {
-    let (s, e) = word(line, 0)?;
+/// Seconds since boot as `-v monotonic` writes them in place of a date:
+/// `1234.567`.
+fn is_uptime(word: &str) -> bool {
+    word.split_once('.')
+        .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && b.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// Where the time of a line ends, reading from byte `from`: after `2026-12-18
+/// 00:01:06.205` and its zone (`+0700`) when it has one, after `12-18
+/// 00:01:06.205` on the oldest Androids, or after the seconds since boot of
+/// `-v monotonic`. `None` when the line does not start with a time.
+fn head_end(line: &str, from: usize) -> Option<usize> {
+    let (s, e) = word(line, from)?;
     let date = &line[s..e];
     let dated = (date.len() == 10 && date.as_bytes()[4] == b'-') || (date.len() == 5 && date.as_bytes()[2] == b'-');
     if !dated {
-        return None;
+        return is_uptime(date).then_some(e);
     }
     let (s, mut at) = word(line, e)?;
     if !line[s..at].contains(':') {
@@ -336,6 +343,16 @@ fn cut(line: &str, uid_column: bool) -> Option<Cut<'_>> {
             at = e;
         }
     }
+    Some(at)
+}
+
+/// Cut a line `2026-12-18 00:01:06.205 +0700 10145  5019  5019 I tag: text`
+/// (`-v threadtime -v year -v zone -v uid`; the year and the zone are absent
+/// on the oldest Androids, the uid column when `uid_column` is false) into
+/// what the filter reads. `None` for a line that is not a log line
+/// (`--------- beginning of main`).
+fn cut(line: &str, uid_column: bool) -> Option<Cut<'_>> {
+    let mut at = head_end(line, 0)?;
     let header_end = at;
     let (mut uid, mut uid_span) = (u32::MAX, None);
     if uid_column {
@@ -355,16 +372,197 @@ fn cut(line: &str, uid_column: bool) -> Option<Cut<'_>> {
     Some(Cut { uid, pid, message: line[e..].trim_start(), uid_span })
 }
 
+/// The pid group of `-v time`, `brief`, `process` and `thread` lines, as in
+/// `I/tag( 5019): text` or `I( 5019: 5019) text`; with `-v uid` the uid comes
+/// first (`(10145: 5019)`, `(u0_a145: 5019)`).
+struct PidGroup {
+    uid: u32,
+    pid: u32,
+    /// The uid with the colon after it, to cut out; the group is then the
+    /// plain one.
+    uid_span: Option<(usize, usize)>,
+    /// The byte of the closing parenthesis.
+    close: usize,
+}
+
+/// The group opening at byte `open` of `line` (which must be a `(`): `tid`
+/// says it holds a tid too (layout thread). `None` when what is inside is not
+/// a pid group.
+fn pid_group(line: &str, open: usize, uid_column: bool, tid: bool) -> Option<PidGroup> {
+    let close = open + 1 + line[open + 1..].find(')')?;
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    let mut start = open + 1;
+    for piece in line[open + 1..close].split(':') {
+        parts.push((start, start + piece.len()));
+        start += piece.len() + 1;
+    }
+    if parts.len() != usize::from(uid_column) + 1 + usize::from(tid) {
+        return None;
+    }
+    let (mut uid, mut uid_span, mut i) = (u32::MAX, None, 0);
+    if uid_column {
+        let (s, e) = parts[0];
+        let name = line[s..e].trim();
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            return None;
+        }
+        uid = parse_uid(name).unwrap_or(u32::MAX);
+        // Through the colon after it.
+        uid_span = Some((s, e + 1));
+        i = 1;
+    }
+    let number = |(s, e): (usize, usize)| line[s..e].trim().parse::<u32>().ok();
+    let pid = number(parts[i])?;
+    if tid {
+        number(parts[i + 1])?;
+    }
+    Some(PidGroup { uid, pid, uid_span, close })
+}
+
+/// Cut a line of `-v time` (`2026-12-18 00:01:06.205 +0700 I/tag( 5019):
+/// text`), `brief` (`I/tag( 5019): text`), `process` (`I( 5019) text
+/// (tag)`) or `thread` (`I( 5019: 5019) text`) into what the filter reads.
+/// `None` for a line that is not a log line, and for the layouts with no pid
+/// (`tag`, `raw`) and the multi-line `long`.
+fn cut_paren(line: &str, uid_column: bool, layout: LogcatLayout) -> Option<Cut<'_>> {
+    let (tagged, tid) = match layout {
+        LogcatLayout::Time | LogcatLayout::Brief => (true, false),
+        LogcatLayout::Process => (false, false),
+        LogcatLayout::Thread => (false, true),
+        _ => return None,
+    };
+    let from = if layout == LogcatLayout::Time { head_end(line, 0)? } else { 0 };
+    let (level, _) = word(line, from)?;
+    let b = line.as_bytes();
+    if !b[level].is_ascii_uppercase() {
+        return None;
+    }
+    let next = *b.get(level + 1)?;
+    if tagged {
+        if next != b'/' {
+            return None;
+        }
+        // The tag may hold parentheses itself: the group is the first that
+        // reads as one and is followed by the colon.
+        let mut at = level + 2;
+        while let Some(found) = line[at..].find('(') {
+            let open = at + found;
+            if let Some(g) = pid_group(line, open, uid_column, false) {
+                if line[g.close + 1..].starts_with(':') {
+                    return Some(Cut { uid: g.uid, pid: g.pid, message: line[g.close + 2..].trim_start(), uid_span: g.uid_span });
+                }
+            }
+            at = open + 1;
+        }
+        None
+    } else {
+        if next != b'(' {
+            return None;
+        }
+        let g = pid_group(line, level + 1, uid_column, tid)?;
+        Some(Cut { uid: g.uid, pid: g.pid, message: line[g.close + 1..].trim_start(), uid_span: g.uid_span })
+    }
+}
+
+/// The header of a `-v long` record, `[ 2026-12-18 00:01:06.205 +0700 10145
+/// 5019: 5019 I/tag      ]`, which is followed by the message lines and a
+/// blank line.
+struct LongHeader {
+    uid: u32,
+    pid: u32,
+    uid_span: Option<(usize, usize)>,
+}
+
+/// Read a header line of `-v long`; `None` when `line` is not one.
+fn long_header(line: &str, uid_column: bool) -> Option<LongHeader> {
+    let t = line.trim_end();
+    if !t.starts_with('[') || !t.ends_with(']') {
+        return None;
+    }
+    let head = head_end(t, 1)?;
+    // The level and tag (`I/tag`) end the numbers.
+    let mut at = head;
+    let level = loop {
+        let (s, e) = word(t, at)?;
+        let w = t.as_bytes();
+        if e - s >= 2 && w[s].is_ascii_uppercase() && w[s + 1] == b'/' {
+            break s;
+        }
+        at = e;
+    };
+    // The uid (when asked for), the pid and the tid: numbers and names split
+    // by blanks and colons.
+    let b = t.as_bytes();
+    let separator = |i: usize| b[i].is_ascii_whitespace() || b[i] == b':';
+    let mut tokens: Vec<(usize, usize)> = Vec::new();
+    let mut i = head;
+    while i < level {
+        while i < level && separator(i) {
+            i += 1;
+        }
+        if i >= level {
+            break;
+        }
+        let s = i;
+        while i < level && !separator(i) {
+            i += 1;
+        }
+        tokens.push((s, i));
+    }
+    let k = usize::from(uid_column);
+    if tokens.len() != k + 2 {
+        return None;
+    }
+    let pid: u32 = t[tokens[k].0..tokens[k].1].parse().ok()?;
+    t[tokens[k + 1].0..tokens[k + 1].1].parse::<u32>().ok()?;
+    let (mut uid, mut uid_span) = (u32::MAX, None);
+    if uid_column {
+        let (s, e) = tokens[0];
+        uid = parse_uid(&t[s..e]).unwrap_or(u32::MAX);
+        uid_span = Some((s, if b.get(e) == Some(&b':') { e + 1 } else { e }));
+    }
+    Some(LongHeader { uid, pid, uid_span })
+}
+
+/// `line` without the uid column (`span`, when it has one).
+fn without_uid(line: &str, span: Option<(usize, usize)>) -> Cow<'_, str> {
+    match span {
+        Some((from, to)) => Cow::Owned(format!("{}{}", &line[..from], &line[to..])),
+        None => Cow::Borrowed(line),
+    }
+}
+
+/// Where a `-v long` stream is: in a record, and what the filter decided.
+enum Record {
+    /// Between records (after a blank line, or at the start).
+    Between,
+    /// The header was read, not yet the first message line, which the apps'
+    /// system lines are told by.
+    Header(String, LongHeader),
+    /// The record is the apps': its lines go on until the blank one.
+    Keep,
+    /// The record is not: its lines are dropped up to the blank one.
+    Drop,
+}
+
 /// Keeps the lines of the apps out of a whole-device logcat of one Run, and
 /// learns their processes as it reads. Lines go in as bytes as the device
 /// writes them; what comes out is the kept lines, each with its line end,
-/// with the uid column cut out so that they have the `-v threadtime` shape
-/// the rest of the app reads.
+/// with the uid column cut out so that they have the plain shape of the
+/// layout (`-v threadtime` by default) the rest of the app reads.
+///
+/// It reads every layout that has a pid: threadtime, time, brief, process,
+/// thread and long. Lines of the layouts that have none (tag, raw) are all
+/// passed on.
 pub(crate) struct LogcatFilter {
     apps: AppSet,
     /// The stream has the `-v uid` column (not on Android 6 and older, which
     /// keeps lines by pid only).
     uid_column: bool,
+    /// The line layout of the stream (`-v <layout>`).
+    layout: LogcatLayout,
+    /// `-v long` only: the record being read.
+    record: Record,
     /// The processes changed since they were last taken.
     changed: bool,
     splitter: LineSplitter,
@@ -372,32 +570,86 @@ pub(crate) struct LogcatFilter {
 
 impl LogcatFilter {
     pub(crate) fn new(apps: AppSet, uid_column: bool) -> Self {
-        // The first `take_processes` gives the set as seeded.
-        Self { apps, uid_column, changed: true, splitter: LineSplitter::new() }
+        Self::with_layout(apps, uid_column, LogcatLayout::Threadtime)
     }
 
-    /// The line to store for `line` (`None`: not the apps'). The system's
-    /// `Start proc` and death lines are learned from before the line is asked
-    /// about, so the line of a new process is the first one kept.
-    pub(crate) fn line<'a>(&mut self, line: &'a str) -> Option<Cow<'a, str>> {
-        // Not a log line: written as it is.
-        let Some(cut) = cut(line, self.uid_column) else { return Some(Cow::Borrowed(line)) };
+    /// A filter for a stream written with `-v <layout>`.
+    pub(crate) fn with_layout(apps: AppSet, uid_column: bool, layout: LogcatLayout) -> Self {
+        // The first `take_processes` gives the set as seeded.
+        Self { apps, uid_column, layout, record: Record::Between, changed: true, splitter: LineSplitter::new() }
+    }
+
+    /// What the filter reads of `line`, by the layout.
+    fn cut<'a>(&self, line: &'a str) -> Option<Cut<'a>> {
+        match self.layout {
+            LogcatLayout::Threadtime => cut(line, self.uid_column),
+            layout => cut_paren(line, self.uid_column, layout),
+        }
+    }
+
+    /// Whether the apps keep the line of `uid` and `pid` with `message`. The
+    /// system's `Start proc` and death lines are learned from before they are
+    /// asked about, so the line of a new process is the first one kept.
+    fn judge(&mut self, uid: u32, pid: u32, message: &str) -> bool {
         // Only the system's lines say who starts and dies: an app cannot make
         // itself another one's process by logging the same words.
-        if self.uid_column && cut.uid == SYSTEM_UID {
-            if cut.message.contains("Start proc ") {
-                self.changed |= self.apps.seen_start(cut.message);
-            } else if cut.message.contains("has died") || cut.message.contains("Killing ") {
-                self.changed |= self.apps.seen_death(cut.message);
+        if self.uid_column && uid == SYSTEM_UID {
+            if message.contains("Start proc ") {
+                self.changed |= self.apps.seen_start(message);
+            } else if message.contains("has died") || message.contains("Killing ") {
+                self.changed |= self.apps.seen_death(message);
             }
         }
-        if !self.apps.keeps(cut.uid, cut.pid, cut.message) {
+        self.apps.keeps(uid, pid, message)
+    }
+
+    /// The line to store for `line` (`None`: not the apps'). In `-v long` a
+    /// record is told by its first message line, so the header comes out
+    /// with that line (one string holding both, a line end between them) and
+    /// the lines of a record the apps do not keep are all dropped.
+    pub(crate) fn line<'a>(&mut self, line: &'a str) -> Option<Cow<'a, str>> {
+        if self.layout == LogcatLayout::Long {
+            return self.long_line(line);
+        }
+        // Not a log line: written as it is.
+        let Some(cut) = self.cut(line) else { return Some(Cow::Borrowed(line)) };
+        if !self.judge(cut.uid, cut.pid, cut.message) {
             return None;
         }
-        Some(match cut.uid_span {
-            Some((from, to)) => Cow::Owned(format!("{}{}", &line[..from], &line[to..])),
-            None => Cow::Borrowed(line),
-        })
+        Some(without_uid(line, cut.uid_span))
+    }
+
+    fn long_line<'a>(&mut self, line: &'a str) -> Option<Cow<'a, str>> {
+        match std::mem::replace(&mut self.record, Record::Between) {
+            Record::Between => match long_header(line, self.uid_column) {
+                Some(h) => {
+                    self.record = Record::Header(line.to_string(), h);
+                    None
+                }
+                // Not a record (`--------- beginning of main`): as it is.
+                None => Some(Cow::Borrowed(line)),
+            },
+            Record::Header(head, h) => {
+                let keep = self.judge(h.uid, h.pid, line);
+                // A blank line right after the header: the record had no message.
+                if !line.is_empty() {
+                    self.record = if keep { Record::Keep } else { Record::Drop };
+                }
+                keep.then(|| Cow::Owned(format!("{}\n{line}", without_uid(&head, h.uid_span))))
+            }
+            Record::Keep => {
+                if !line.is_empty() {
+                    self.record = Record::Keep;
+                }
+                Some(Cow::Borrowed(line))
+            }
+            Record::Drop => {
+                if !line.is_empty() {
+                    self.record = Record::Drop;
+                }
+                None
+            }
+        }
     }
 
     /// Bytes of the stream in, the kept lines out.
@@ -409,11 +661,19 @@ impl LogcatFilter {
         out
     }
 
-    /// The stream ended: what was written without a line end is a line now.
+    /// The stream ended: what was written without a line end is a line now,
+    /// and a `-v long` header still waiting for its message is told by what
+    /// it has.
     pub(crate) fn finish(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
         if let Some(last) = self.splitter.finish() {
             self.write(&last, &mut out);
+        }
+        if let Record::Header(head, h) = std::mem::replace(&mut self.record, Record::Between) {
+            if self.judge(h.uid, h.pid, "") {
+                out.extend_from_slice(without_uid(&head, h.uid_span).as_bytes());
+                out.push(b'\n');
+            }
         }
         out
     }
@@ -776,5 +1036,195 @@ mod filter_tests {
         }
         assert!(out.contains("Using CollectorTypeCMC GC."));
         assert!(out.contains("Start proc 5019:com.google.android.apps.messaging/u0a145"));
+    }
+}
+
+/// The filter on every layout that has a pid (`-v time`, `brief`, `process`,
+/// `thread`, `long`; `threadtime` is in `filter_tests`): the same apps' lines
+/// are kept and the uid cut out, so what is stored is the layout's plain shape.
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    const PS: &str = "PID UID NAME\n4127 10145 com.example.maps\n4190 10145 com.example.maps:remote\n4300 99003 com.example.maps:render\n";
+
+    fn filter(layout: LogcatLayout, uid_column: bool) -> LogcatFilter {
+        let mut apps = AppSet::new(vec!["com.example.maps".into()]);
+        apps.seed_uids([10145]);
+        let mut f = LogcatFilter::with_layout(apps, uid_column, layout);
+        f.seed_processes(PS);
+        f
+    }
+
+    fn run(f: &mut LogcatFilter, text: &str) -> String {
+        let mut out = f.feed(text.as_bytes());
+        out.extend(f.finish());
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn time_lines_are_kept_by_their_apps_with_the_uid_cut_out() {
+        let mut f = filter(LogcatLayout::Time, true);
+        let input = "--------- beginning of main\n\
+            2026-12-18 00:01:06.205 +0700 I/maps(10145: 4127): main process\n\
+            2026-12-18 00:01:06.206 +0700 I/other(10146: 4500): not ours\n\
+            2026-12-18 00:01:06.207 +0700 I/render(99003: 4300): isolated\n\
+            2026-12-18 00:01:06.208 +0700 W/ActivityManager( 1000:  629): ANR in com.example.maps (com.example.maps/.Main)\n\
+            2026-12-18 00:01:06.209 +0700 W/ActivityManager( 1000:  629): ANR in com.other (com.other/.Main)\n";
+        assert_eq!(
+            run(&mut f, input),
+            "--------- beginning of main\n\
+            2026-12-18 00:01:06.205 +0700 I/maps( 4127): main process\n\
+            2026-12-18 00:01:06.207 +0700 I/render( 4300): isolated\n\
+            2026-12-18 00:01:06.208 +0700 W/ActivityManager(  629): ANR in com.example.maps (com.example.maps/.Main)\n"
+        );
+    }
+
+    #[test]
+    fn time_with_microseconds_and_without_year_or_zone() {
+        let mut f = filter(LogcatLayout::Time, true);
+        let input = "2026-12-18 00:01:06.205123 +0700 I/maps(10145: 4127): a\n\
+            12-18 00:01:06.205 I/maps(10145: 4127): b\n\
+            12-18 00:01:06.206 I/other(10146: 4500): c\n";
+        assert_eq!(
+            run(&mut f, input),
+            "2026-12-18 00:01:06.205123 +0700 I/maps( 4127): a\n12-18 00:01:06.205 I/maps( 4127): b\n"
+        );
+    }
+
+    #[test]
+    fn a_tag_with_parentheses_does_not_hide_the_pid_group() {
+        let mut f = filter(LogcatLayout::Brief, true);
+        let input = "I/Foo(Bar)(10145: 4127): kept\nI/Foo(Bar)(10146: 4500): dropped\n";
+        assert_eq!(run(&mut f, input), "I/Foo(Bar)( 4127): kept\n");
+    }
+
+    #[test]
+    fn brief_lines_with_a_uid_name() {
+        let mut f = filter(LogcatLayout::Brief, true);
+        let input = "I/maps(u0_a145: 4127): named uid\n\
+            I/other(u0_a146: 4500): other\n\
+            D/render(u0_i3: 4300): isolated\n\
+            --------- beginning of system\n\
+            W/ActivityManager(system:  629): ANR in com.example.maps (x)\n";
+        assert_eq!(
+            run(&mut f, input),
+            "I/maps( 4127): named uid\n\
+            D/render( 4300): isolated\n\
+            --------- beginning of system\n\
+            W/ActivityManager(  629): ANR in com.example.maps (x)\n"
+        );
+    }
+
+    #[test]
+    fn process_lines() {
+        let mut f = filter(LogcatLayout::Process, true);
+        let input = "I(10145: 4127) main process  (maps)\n\
+            I(10146: 4500) not ours  (other)\n\
+            I(99003: 4300) isolated  (render)\n";
+        assert_eq!(run(&mut f, input), "I( 4127) main process  (maps)\nI( 4300) isolated  (render)\n");
+    }
+
+    #[test]
+    fn thread_lines() {
+        let mut f = filter(LogcatLayout::Thread, true);
+        let input = "I(10145: 4127: 4127) main process\n\
+            I(10146: 4500: 4500) not ours\n\
+            I(10145: 4127: 4130) a thread\n";
+        assert_eq!(run(&mut f, input), "I( 4127: 4127) main process\nI( 4127: 4130) a thread\n");
+    }
+
+    #[test]
+    fn without_a_uid_column_the_layouts_are_kept_by_pid() {
+        let mut f = filter(LogcatLayout::Brief, false);
+        assert_eq!(run(&mut f, "I/maps( 4127): ours\nI/other( 4500): not\n"), "I/maps( 4127): ours\n");
+        let mut f = filter(LogcatLayout::Thread, false);
+        assert_eq!(run(&mut f, "I( 4127: 4127) ours\nI( 4500: 4500) not\n"), "I( 4127: 4127) ours\n");
+        // Asked for a uid column, a line without one is no log line: written as it is.
+        let mut f = filter(LogcatLayout::Brief, true);
+        assert_eq!(run(&mut f, "I/other( 4500): no uid column\n"), "I/other( 4500): no uid column\n");
+    }
+
+    #[test]
+    fn a_system_start_line_teaches_the_process_in_every_layout() {
+        let mut f = filter(LogcatLayout::Brief, true);
+        let start = "I/ActivityManager( 1000:  629): Start proc 5019:com.example.maps:sync/u10a145 for service {x}\n";
+        let first = "I/sync(1010145: 5019): hello\n";
+        let out = run(&mut f, &format!("{start}{first}"));
+        assert_eq!(out.lines().count(), 2, "{out}");
+        assert_eq!(f.take_processes().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn tag_and_raw_have_no_pid_and_pass_through() {
+        for layout in [LogcatLayout::Tag, LogcatLayout::Raw] {
+            let mut f = filter(layout, true);
+            let input = "I/maps    : one\nplain text\nI/other   : two\n";
+            assert_eq!(run(&mut f, input), input);
+        }
+    }
+
+    #[test]
+    fn uptime_in_place_of_the_date() {
+        // `-v monotonic`: seconds since boot where the date was.
+        let mut f = filter(LogcatLayout::Threadtime, true);
+        let input = " 1234.567 10145  4127  4127 I maps: ours\n 1234.568 10146  4500  4500 I other: not\n";
+        assert_eq!(run(&mut f, input), " 1234.567  4127  4127 I maps: ours\n");
+        let mut f = filter(LogcatLayout::Time, true);
+        let input = " 1234.567 I/maps(10145: 4127): ours\n 1234.568 I/other(10146: 4500): not\n";
+        assert_eq!(run(&mut f, input), " 1234.567 I/maps( 4127): ours\n");
+        assert!(is_uptime("1234.567") && is_uptime("5.0") && !is_uptime("1234") && !is_uptime("12:00.5") && !is_uptime(".5"));
+    }
+
+    #[test]
+    fn long_records_are_kept_whole_or_dropped_whole() {
+        let mut f = filter(LogcatLayout::Long, true);
+        let input = "--------- beginning of main\n\
+            [ 2026-12-18 00:01:06.205 +0700 10145  4127: 4127 I/maps      ]\n\
+            main process\n\
+            second line\n\
+            \n\
+            [ 2026-12-18 00:01:06.206 +0700 10146  4500: 4500 I/other     ]\n\
+            not ours\n\
+            more of not ours\n\
+            \n\
+            [ 2026-12-18 00:01:06.208 +0700  1000   629:  658 W/ActivityManager ]\n\
+            ANR in com.example.maps (com.example.maps/.Main)\n\
+            \n\
+            [ 2026-12-18 00:01:06.209 +0700  1000   629:  658 W/ActivityManager ]\n\
+            ANR in com.other (com.other/.Main)\n\
+            \n";
+        assert_eq!(
+            run(&mut f, input),
+            "--------- beginning of main\n\
+            [ 2026-12-18 00:01:06.205 +0700   4127: 4127 I/maps      ]\n\
+            main process\n\
+            second line\n\
+            \n\
+            [ 2026-12-18 00:01:06.208 +0700     629:  658 W/ActivityManager ]\n\
+            ANR in com.example.maps (com.example.maps/.Main)\n\
+            \n"
+        );
+    }
+
+    #[test]
+    fn long_records_cut_anywhere_and_ended_without_a_message() {
+        let mut f = filter(LogcatLayout::Long, true);
+        let input = "[ 2026-12-18 00:01:06.205 +0700 10145  4127: 4127 I/maps      ]\nlast one";
+        let mut out = Vec::new();
+        for chunk in input.as_bytes().chunks(5) {
+            out.extend(f.feed(chunk));
+        }
+        out.extend(f.finish());
+        assert_eq!(String::from_utf8(out).unwrap(), "[ 2026-12-18 00:01:06.205 +0700   4127: 4127 I/maps      ]\nlast one\n");
+        // A header with nothing after it when the stream ends is told by what it has.
+        let mut f = filter(LogcatLayout::Long, true);
+        let out = run(&mut f, "[ 2026-12-18 00:01:06.205 +0700 10145  4127: 4127 I/maps      ]\n");
+        assert_eq!(out, "[ 2026-12-18 00:01:06.205 +0700   4127: 4127 I/maps      ]\n");
+        let mut f = filter(LogcatLayout::Long, true);
+        let mut out = f.feed(b"[ 2026-12-18 00:01:06.205 +0700 10145  4127: 4127 I/maps      ]");
+        out.extend(f.finish());
+        // The header line has no end: it is a line at `finish`, kept with no message.
+        assert_eq!(String::from_utf8(out).unwrap(), "[ 2026-12-18 00:01:06.205 +0700   4127: 4127 I/maps      ]\n");
     }
 }

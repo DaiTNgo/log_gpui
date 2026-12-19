@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 /// The status bar of the tab shown: Settings and a Log Format have only the dock
 /// icons and what the app says; the start page (no tab open) has them and says so, nothing more.
 pub fn status_bar(w: Ws) -> View {
-    let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_)))));
+    let only_docks = computed(move || w.page.with(|p| matches!(p, Some(Page::Settings | Page::LogFormat(_) | Page::Command(_) | Page::Compare(_)))));
     let start = computed(move || w.page.with(|p| p.is_none()) && w.tabs.with(|v| v.is_empty()));
     view().flex_none().child(dynamic(move || {
         if only_docks.get() {
@@ -60,7 +60,7 @@ pub fn state_label(w: Ws) -> String {
 }
 
 fn log_status_bar(w: Ws) -> View {
-        let Ws { file, stats, selected, left, side, focus_open, .. } = w;
+        let Ws { file, selected, left, side, focus_open, .. } = w;
     let line_count = move || w.line_count();
     let sel = selection_delta(w);
     // Whether the tab is live, as a memo: the state text below is made again when that
@@ -82,7 +82,7 @@ fn log_status_bar(w: Ws) -> View {
             .test_id(if error { "errors" } else { "warnings" })
             .child(view().w(px(size::DOT)).h(px(size::DOT)).rounded(px(if error { 1.0 } else { radius::FULL })).bg(rgb(if error { pal::ERROR.get() } else { pal::WARN_DOT.get() })))
             .child(
-                ui(move || SharedString::from(stats.with(|s| s.as_ref().map_or("–".to_string(), |s| fmt_count(if error { s.errors } else { s.warns })))))
+                ui(move || SharedString::from(crate::grid::level_totals(w).map_or("–".to_string(), |c| fmt_count(if error { c[0] } else { c[1] }))))
                     .text_size(px(font::MONO))
                     .text_color(rgb(pal::FG2.get())),
             )

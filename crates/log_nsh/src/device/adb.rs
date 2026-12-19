@@ -181,6 +181,9 @@ pub struct LogcatSpec {
     pub buffers: Vec<String>,
     /// The apps (`com.example.shop`, …); empty: every app.
     pub packages: Vec<String>,
+    /// The Advanced options (filter on the device, time, layout, extra
+    /// arguments); all defaults: a plain Logcat.
+    pub advanced: log_core::adb::advanced::LogcatAdvanced,
 }
 
 /// The buffers a Logcat reads when none are chosen.
@@ -195,14 +198,18 @@ impl LogcatSpec {
 
     /// Its name in Sources and tabs: `pixel-7:logcat`, with the app
     /// (`pixel-7:logcat · com.example.shop`), with the first of several and
-    /// how many more (`pixel-7:logcat · com.example.shop +2`).
+    /// how many more (`pixel-7:logcat · com.example.shop +2`), and `advanced`
+    /// last when an Advanced option is set (`pixel-7:logcat · advanced`;
+    /// its options are in the tooltip). A Logcat with every Advanced option at
+    /// its default keeps the names it always had.
     pub fn name(&self, device: &str) -> String {
         let all = self.apps();
-        match all.as_slice() {
+        let name = match all.as_slice() {
             [] => format!("{device}:logcat"),
             [one] => format!("{device}:logcat · {one}"),
             [first, rest @ ..] => format!("{device}:logcat · {first} +{}", rest.len()),
-        }
+        };
+        if self.advanced.is_default() { name } else { format!("{name} · advanced") }
     }
 
     /// The apps without blanks and repeats.
@@ -216,11 +223,90 @@ impl LogcatSpec {
         out
     }
 
-    /// Its tooltip: every app, one per line (empty: every app of the device).
+    /// Its tooltip: every app, one per line (empty: every app of the device),
+    /// then, when an Advanced option is set, `Advanced` and each option on a
+    /// line of its own.
     pub fn tooltip(&self, device: &str) -> String {
         let all = self.apps();
-        if all.is_empty() { format!("{device}: every app") } else { format!("{device}: {}", all.join("\n")) }
+        let mut text = if all.is_empty() { format!("{device}: every app") } else { format!("{device}: {}", all.join("\n")) };
+        let options = self.advanced.summary();
+        if !options.is_empty() {
+            text.push_str("\nAdvanced\n");
+            text.push_str(&options);
+        }
+        text
     }
+
+    /// What Sources says under the Logcat's row, apart from its name and
+    /// tooltip: that its lines have no dates (they are ordered by the time
+    /// the app read them), and that lines are left out on the device. The
+    /// device filter's note stays whatever the app's Filter holds, since
+    /// clearing the Filter cannot bring those lines back.
+    pub fn notes(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if !log_core::adb::advanced::LogcatShape::of(&self.advanced).date {
+            out.push(NO_DATES_NOTE.to_string());
+        }
+        if self.advanced.filters_on_device() {
+            out.push(DEVICE_FILTER_NOTE.to_string());
+        }
+        out
+    }
+
+    /// The Break text where Edit… made the Logcat read something else:
+    /// `now reads main, system, crash · filtered on the device: OkHttp:D *:S`
+    /// (the apps, a layout and a time other than the default come after the
+    /// buffers, when set).
+    pub fn now_reads(&self) -> String {
+        use log_core::adb::advanced::{LogcatLayout, LogcatTime};
+        let mut text = format!("now reads {}", self.buffers_arg().split(',').collect::<Vec<_>>().join(", "));
+        let apps = self.apps();
+        if !apps.is_empty() {
+            text.push_str(&format!(" · apps {}", apps.join(", ")));
+        }
+        let a = &self.advanced;
+        if a.layout != LogcatLayout::default() {
+            text.push_str(&format!(" · layout {}", a.layout.word()));
+        }
+        match a.time {
+            LogcatTime::Ms => {}
+            LogcatTime::Us => text.push_str(" · time µs"),
+            LogcatTime::Ns => text.push_str(" · time ns"),
+            LogcatTime::SinceBoot => text.push_str(" · time since boot"),
+        }
+        let on_device = device_filter_text(a);
+        if !on_device.is_empty() {
+            text.push_str(&format!(" · {}: {on_device}", DEVICE_FILTER_WORDS));
+        }
+        text
+    }
+}
+
+/// Sources' note under a Logcat with a filter on the device.
+pub const DEVICE_FILTER_NOTE: &str = "filtered on the device: lines left out there cannot be shown";
+/// What comes before the filter itself in the Break of an edited Logcat.
+const DEVICE_FILTER_WORDS: &str = "filtered on the device";
+/// Sources' note under a Logcat whose lines have no date.
+pub const NO_DATES_NOTE: &str = "no dates on these lines: ordered by the time they arrived";
+
+/// What the device is asked to leave out, as typed: the filter specs, `--pid`,
+/// `-e` and the extra arguments (`OkHttp:D *:S --pid 4127`); empty when
+/// nothing is.
+pub fn device_filter_text(a: &log_core::adb::advanced::LogcatAdvanced) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !a.device_filter.trim().is_empty() {
+        parts.push(a.device_filter.trim().to_string());
+    }
+    if let Some(pid) = a.pid {
+        parts.push(format!("--pid {pid}"));
+    }
+    if !a.regex.trim().is_empty() {
+        parts.push(format!("-e {}", a.regex.trim()));
+    }
+    if !a.extra.trim().is_empty() {
+        parts.push(a.extra.trim().to_string());
+    }
+    parts.join(" ")
 }
 
 /// The apps in a text typed or stored as one: separated by commas, spaces or
@@ -437,7 +523,7 @@ impl Remote for AdbRemote {
             // fails a missing package), before its first Run: nothing here
             // waits for the device.
             Follow::Logcat(spec) => {
-                let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), lines: window.min(u32::MAX as usize) as u32 };
+                let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), lines: window.min(u32::MAX as usize) as u32, advanced: spec.advanced.clone() };
                 let command = preset.first_command().unwrap_or_default();
                 adb::AdbCommandSource { command, preset: Some(preset), restart_on_exit: true, name: spec.name(&d.name), packages: spec.apps(), ..base }.spawn()
             }
@@ -567,7 +653,7 @@ impl Remote for AdbRemote {
 /// The Replace that tells a followed Logcat of `d` to read `spec` (its apps)
 /// from now on.
 pub fn replace_with(d: &Device, spec: &LogcatSpec, window: usize) -> log_core::live::SourceCommand {
-    let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), lines: window.min(u32::MAX as usize) as u32 };
+    let preset = PresetFields::Logcat { buffers: spec.buffers_arg(), lines: window.min(u32::MAX as usize) as u32, advanced: spec.advanced.clone() };
     let command = preset.first_command().unwrap_or_default();
     log_core::live::SourceCommand::Replace {
         server_id: d.name.clone(),
@@ -612,20 +698,62 @@ mod tests {
         let s = LogcatSpec::default();
         assert_eq!(s.buffers_arg(), "main,system,crash");
         assert_eq!(s.name("pixel-7"), "pixel-7:logcat");
-        let s = LogcatSpec { buffers: vec!["main".into(), " events ".into(), String::new()], packages: vec!["com.example.shop".into()] };
+        let s = LogcatSpec { buffers: vec!["main".into(), " events ".into(), String::new()], packages: vec!["com.example.shop".into()], advanced: Default::default() };
         assert_eq!(s.buffers_arg(), "main,events");
         assert_eq!(s.name("pixel-7"), "pixel-7:logcat · com.example.shop");
     }
 
     #[test]
     fn logcat_spec_name_of_several_apps_is_the_first_and_how_many_more() {
-        let s = LogcatSpec { buffers: vec![], packages: vec![" com.a ".into(), "com.b".into(), String::new(), "com.c".into(), "com.b".into()] };
+        let s = LogcatSpec { buffers: vec![], packages: vec![" com.a ".into(), "com.b".into(), String::new(), "com.c".into(), "com.b".into()], advanced: Default::default() };
         assert_eq!(s.apps(), vec!["com.a", "com.b", "com.c"]);
         assert_eq!(s.name("pixel-7"), "pixel-7:logcat · com.a +2");
         assert_eq!(s.tooltip("pixel-7"), "pixel-7: com.a\ncom.b\ncom.c");
-        let none = LogcatSpec { buffers: vec![], packages: vec!["  ".into()] };
+        let none = LogcatSpec { buffers: vec![], packages: vec!["  ".into()], advanced: Default::default() };
         assert_eq!(none.name("pixel-7"), "pixel-7:logcat");
         assert_eq!(none.tooltip("pixel-7"), "pixel-7: every app");
+    }
+
+    #[test]
+    fn advanced_options_are_said_after_the_name_and_in_the_tooltip() {
+        use log_core::adb::advanced::{LogcatAdvanced, LogcatLayout, LogcatTime};
+        // All defaults: the names and tooltips it always had, no note.
+        let plain = LogcatSpec::default();
+        assert_eq!(plain.name("pixel-7"), "pixel-7:logcat");
+        assert_eq!(plain.tooltip("pixel-7"), "pixel-7: every app");
+        assert!(plain.notes().is_empty());
+        let spec = |advanced| LogcatSpec { advanced, ..Default::default() };
+        let filtered = spec(LogcatAdvanced { device_filter: "OkHttp:D *:S".into(), ..Default::default() });
+        assert_eq!(filtered.name("pixel-7"), "pixel-7:logcat · advanced");
+        assert_eq!(filtered.tooltip("pixel-7"), "pixel-7: every app\nAdvanced\nfilter on device: OkHttp:D *:S");
+        assert_eq!(filtered.notes(), vec![DEVICE_FILTER_NOTE.to_string()]);
+        // With apps, "advanced" comes last.
+        let apps = LogcatSpec { packages: vec!["com.a".into(), "com.b".into()], advanced: LogcatAdvanced { layout: LogcatLayout::Brief, ..Default::default() }, ..Default::default() };
+        assert_eq!(apps.name("pixel-7"), "pixel-7:logcat · com.a +1 · advanced");
+        assert_eq!(apps.tooltip("pixel-7"), "pixel-7: com.a\ncom.b\nAdvanced\nlayout: brief");
+        // A layout without dates: Arrival Time is said; a device filter is said beside it.
+        let both = spec(LogcatAdvanced { layout: LogcatLayout::Brief, regex: "boom".into(), ..Default::default() });
+        assert_eq!(both.notes(), vec![NO_DATES_NOTE.to_string(), DEVICE_FILTER_NOTE.to_string()]);
+        assert_eq!(spec(LogcatAdvanced { layout: LogcatLayout::Brief, ..Default::default() }).notes(), vec![NO_DATES_NOTE.to_string()]);
+        // Time since boot has no dates either; µs and a layout with a date do.
+        assert_eq!(spec(LogcatAdvanced { time: LogcatTime::SinceBoot, ..Default::default() }).notes(), vec![NO_DATES_NOTE.to_string()]);
+        assert!(spec(LogcatAdvanced { layout: LogcatLayout::Time, time: LogcatTime::Us, ..Default::default() }).notes().is_empty());
+        // Extra arguments may hold filter specs too, so they count as a device filter.
+        assert_eq!(spec(LogcatAdvanced { extra: "*:W".into(), ..Default::default() }).notes(), vec![DEVICE_FILTER_NOTE.to_string()]);
+    }
+
+    #[test]
+    fn the_break_of_an_edited_logcat_says_what_it_reads_now() {
+        use log_core::adb::advanced::{LogcatAdvanced, LogcatLayout, LogcatTime};
+        let filtered = LogcatSpec { advanced: LogcatAdvanced { device_filter: "OkHttp:D *:S".into(), ..Default::default() }, ..Default::default() };
+        assert_eq!(filtered.now_reads(), "now reads main, system, crash · filtered on the device: OkHttp:D *:S");
+        assert_eq!(LogcatSpec::default().now_reads(), "now reads main, system, crash");
+        let many = LogcatSpec {
+            buffers: vec!["main".into()],
+            packages: vec!["com.a".into(), "com.b".into()],
+            advanced: LogcatAdvanced { layout: LogcatLayout::Time, time: LogcatTime::Us, pid: Some(4127), regex: "boom".into(), device_filter: "*:W".into(), extra: "-m 5".into() },
+        };
+        assert_eq!(many.now_reads(), "now reads main · apps com.a, com.b · layout time · time µs · filtered on the device: *:W --pid 4127 -e boom -m 5");
     }
 
     #[test]

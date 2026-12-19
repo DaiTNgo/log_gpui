@@ -3001,6 +3001,7 @@ dependencies = [
  "axum",
  "chrono",
  "env_logger",
+ "fontdb",
  "getrandom 0.4.4",
  "globset",
  "log",

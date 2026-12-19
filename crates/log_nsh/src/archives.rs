@@ -131,7 +131,8 @@ impl Progress {
         }
     }
 
-    /// Stops the unpacking: what was being written is not kept.
+    /// Stops the unpacking: what was being written is not kept. The hook for a Stop button (not wired yet).
+    #[allow(dead_code)]
     pub fn cancel(&self) {
         self.unpacking.cancel.store(true, Ordering::Relaxed);
     }

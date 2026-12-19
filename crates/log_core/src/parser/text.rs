@@ -63,6 +63,116 @@ pub(crate) fn is_access_line(trimmed: &str) -> bool {
     RE_ACCESS.is_match(trimmed)
 }
 
+// ─── Which logcat layout a file is in ────────────────────────────────────────
+//
+// Auto-detect of a whole file (openspec `logcat-advanced`): one regex per
+// layout, tried in the order of design decision 5 on the first lines of a
+// file; a layout is the file's when most of them match. It answers with the id
+// of the built-in Log Format that reads the layout (`log_format::LOGCAT_*`,
+// log_nsh `formats.rs`). `parse_line` is not touched: its per-line chain, with
+// `may_be_logcat` ruling lines out before `RE_LOGCAT` runs, stays as it was.
+
+/// The date of a line of a logcat layout that has one: with or without the
+/// year and the zone, ms, µs or ns; seconds since 1970; seconds since boot.
+const DETECT_DATE: &str = r"(?:\d{4}-)?\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+(?:\s+[+-]\d{4})?|\d{9,10}\.\d+|\d{1,8}\.\d+";
+
+/// Lines of the head of a file looked at, and of those the non-empty ones judged.
+const DETECT_LINES: usize = 200;
+const DETECT_JUDGED: usize = 64;
+
+struct LogcatLayoutRe {
+    id: &'static str,
+    re: Regex,
+    /// Lines that must match at least (a layout with no date is little to
+    /// go by: `I/Tag: msg` could be anything).
+    min: usize,
+}
+
+/// In the order of design decision 5: threadtime, time, studio, brief, thread,
+/// process, tag. `-v long` is told apart on its own (`is_long_logcat`).
+static LOGCAT_LAYOUTS: LazyLock<Vec<LogcatLayoutRe>> = LazyLock::new(|| {
+    use crate::adb::advanced::{LogcatLayout, STUDIO_FORMAT_ID};
+    let d = DETECT_DATE;
+    let id = |l: LogcatLayout| l.format_id().expect("the layout has a format");
+    let layout = |id: &'static str, pattern: String, min: usize| LogcatLayoutRe { id, re: Regex::new(&pattern).unwrap(), min };
+    vec![
+        // 12-17 08:36:07.701  1234  5678 I Tag: msg, a uid before the pid with `-v uid`
+        layout(id(LogcatLayout::Threadtime), format!(r"^(?:{d})\s+(?:\w+\s+)?\d+\s+\d+\s+[VDIWEF]\s+\S"), 1),
+        // 12-17 08:36:07.701 D/Tag     ( 1234): msg
+        layout(id(LogcatLayout::Time), format!(r"^(?:{d})\s+[VDIWEF]/[^(]*\(\s*(?:\w+:\s*)?\d+\):"), 1),
+        // 2026-12-17 08:36:07.701  1234-5678  Tag  com.example.app  I  msg (the package may be hidden)
+        layout(STUDIO_FORMAT_ID, r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+\d+-\d+\s+\S+\s+(?:\S{2,}\s+)?[VDIWEF]\s".to_string(), 1),
+        // D/Tag     ( 1234): msg
+        layout(id(LogcatLayout::Brief), r"^[VDIWEF]/[^(]*\(\s*(?:\w+:\s*)?\d+\):".to_string(), 3),
+        // D( 1234) msg  (Tag). Before thread: `D( 1000: 1234) msg  (Tag)` (with
+        // `-v uid`) has the shape of a thread line, and only the tag at the end tells.
+        layout(id(LogcatLayout::Process), r"^[VDIWEF]\(\s*(?:\w+:\s*)?\d+\)\s.*\s\([^()\s][^()]*\)$".to_string(), 3),
+        // D( 1234: 5678) msg
+        layout(id(LogcatLayout::Thread), r"^[VDIWEF]\(\s*(?:\w+:\s*)?\d+:\s*\d+\)\s".to_string(), 3),
+        // D/Tag     : msg
+        layout(id(LogcatLayout::Tag), r"^[VDIWEF]/[^:\s]+\s*:\s".to_string(), 3),
+    ]
+});
+
+/// `[ 12-17 08:36:07.701  1234: 5678 D/Tag ]`, the header line of a `-v long` record.
+static RE_LOGCAT_LONG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"^\[\s+(?:{DETECT_DATE})\s+(?:\w+:\s*)?\d+:\s*\d+\s+[VDIWEF]/\S.*\]$")).unwrap());
+
+/// Whether `lines` (trimmed) are `-v long` records: a header, its message
+/// lines, a blank line, and so on. A line that is neither a header nor
+/// blank nor under one is no `-v long`.
+fn is_long_logcat(lines: &[&str]) -> bool {
+    let (mut headers, mut inside) = (0usize, false);
+    for line in lines {
+        if RE_LOGCAT_LONG.is_match(line) {
+            headers += 1;
+            inside = true;
+        } else if line.is_empty() {
+            inside = false;
+        } else if !inside {
+            return false;
+        }
+    }
+    headers > 0
+}
+
+/// The id of the built-in Log Format that reads the logcat layout the first
+/// lines `lines` are in (`builtin-logcat`, `builtin-logcat-time`, …,
+/// `builtin-logcat-studio`), or `None` when they are in none: a syslog, a
+/// python log, a standard log, `-v raw` (messages only). The lines of
+/// `--------- beginning of main` are passed over. A layout is chosen when
+/// 70% of the first non-empty lines match it (and three at least, for a layout
+/// with no date); `-v long` when every line of the first records is part of one.
+pub fn detect_logcat_format<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
+    let lines: Vec<&str> = lines.into_iter().take(DETECT_LINES).map(str::trim).filter(|l| !l.starts_with("---------")).collect();
+    if is_long_logcat(&lines) {
+        return crate::adb::advanced::LogcatLayout::Long.format_id();
+    }
+    let judged: Vec<&str> = lines.iter().copied().filter(|l| !l.is_empty()).take(DETECT_JUDGED).collect();
+    if judged.is_empty() {
+        return None;
+    }
+    LOGCAT_LAYOUTS
+        .iter()
+        .find(|layout| {
+            let matching = judged.iter().filter(|l| layout.re.is_match(l)).count();
+            matching >= layout.min && matching * 10 >= judged.len() * 7
+        })
+        .map(|layout| layout.id)
+}
+
+/// [`detect_logcat_format`] on the first bytes of a file; `cut` is whether
+/// they are only the start of it, so its last line may be cut and is left out.
+pub fn detect_logcat_format_in(head: &[u8], cut: bool) -> Option<&'static str> {
+    let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    let text = String::from_utf8_lossy(head);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if cut && !text.ends_with('\n') {
+        lines.pop();
+    }
+    detect_logcat_format(lines)
+}
+
 #[derive(Debug, Clone)]
 pub struct ParseResult {
     pub entries: Vec<LogEntry>,
@@ -979,5 +1089,195 @@ mod tests {
         let entry = LineParser::new().parse(1, line);
         assert_eq!(entry.spans.get("a").map(|r| &line[r]), Some("1"));
         assert_eq!(entry.spans.get("b").map(|r| &line[r]), Some("2"));
+    }
+}
+
+/// Auto-detect of a file's logcat layout, and `-v long` records
+/// (openspec `logcat-advanced`). The samples are in `adb/testdata`.
+#[cfg(test)]
+mod logcat_layout_detect_tests {
+    use super::*;
+    use crate::adb::advanced::{LogcatLayout, STUDIO_FORMAT_ID};
+    use crate::log_format::{LOGCAT_BRIEF_TEMPLATE, LOGCAT_LONG_TEMPLATE, compile_template};
+
+    fn id(l: LogcatLayout) -> Option<&'static str> {
+        l.format_id()
+    }
+
+    #[test]
+    fn every_layout_of_a_file_is_detected() {
+        let samples = [
+            (include_str!("../adb/testdata/logcat_threadtime.txt"), id(LogcatLayout::Threadtime)),
+            (include_str!("../adb/testdata/logcat_threadtime_usec.txt"), id(LogcatLayout::Threadtime)),
+            (include_str!("../adb/testdata/logcat_threadtime_nsec_zone_uid.txt"), id(LogcatLayout::Threadtime)),
+            (include_str!("../adb/testdata/logcat_threadtime_epoch.txt"), id(LogcatLayout::Threadtime)),
+            (include_str!("../adb/testdata/logcat_threadtime_monotonic.txt"), id(LogcatLayout::Threadtime)),
+            (include_str!("../adb/testdata/logcat_uid_app_lines.txt"), id(LogcatLayout::Threadtime)),
+            (include_str!("testdata/logcat_year_zone.txt"), id(LogcatLayout::Threadtime)),
+            (include_str!("../adb/testdata/logcat_time.txt"), id(LogcatLayout::Time)),
+            (include_str!("../adb/testdata/logcat_time_year_zone_usec.txt"), id(LogcatLayout::Time)),
+            (include_str!("../adb/testdata/logcat_time_uid.txt"), id(LogcatLayout::Time)),
+            (include_str!("../adb/testdata/logcat_time_epoch.txt"), id(LogcatLayout::Time)),
+            (include_str!("../adb/testdata/logcat_time_monotonic.txt"), id(LogcatLayout::Time)),
+            (include_str!("../adb/testdata/logcat_studio.txt"), Some(STUDIO_FORMAT_ID)),
+            (include_str!("../adb/testdata/logcat_studio_no_package.txt"), Some(STUDIO_FORMAT_ID)),
+            (include_str!("../adb/testdata/logcat_brief.txt"), id(LogcatLayout::Brief)),
+            (include_str!("../adb/testdata/logcat_brief_uid.txt"), id(LogcatLayout::Brief)),
+            (include_str!("../adb/testdata/logcat_thread.txt"), id(LogcatLayout::Thread)),
+            (include_str!("../adb/testdata/logcat_thread_uid.txt"), id(LogcatLayout::Thread)),
+            (include_str!("../adb/testdata/logcat_process.txt"), id(LogcatLayout::Process)),
+            (include_str!("../adb/testdata/logcat_process_uid.txt"), id(LogcatLayout::Process)),
+            (include_str!("../adb/testdata/logcat_tag.txt"), id(LogcatLayout::Tag)),
+            (include_str!("../adb/testdata/logcat_long.txt"), id(LogcatLayout::Long)),
+            (include_str!("../adb/testdata/logcat_long_year_zone_usec.txt"), id(LogcatLayout::Long)),
+            (include_str!("../adb/testdata/logcat_long_uid.txt"), id(LogcatLayout::Long)),
+            // `raw` is messages only: no layout to find.
+            (include_str!("../adb/testdata/logcat_raw.txt"), None),
+        ];
+        for (text, want) in samples {
+            assert_eq!(detect_logcat_format(text.lines()), want, "{:?}", text.lines().next());
+        }
+    }
+
+    #[test]
+    fn other_logs_are_not_taken_for_logcat() {
+        let logs: [&[&str]; 8] = [
+            &[
+                "Sep  5 12:34:56 host sshd[812]: Accepted publickey for bob",
+                "Sep  5 12:34:57 host sshd[812]: pam_unix(sshd:session): session opened for user bob",
+                "Sep  5 12:35:01 host CRON[901]: (root) CMD (run-parts /etc/cron.hourly)",
+                "Sep  5 12:35:02 host kernel: eth0: link up",
+            ],
+            &["ERROR:root:boom", "WARNING:payments.api:slow call", "INFO:uvicorn:started", "DEBUG:x:y"],
+            &[
+                "2026-09-05 12:34:56,789 - payments.api - WARNING - slow",
+                "2026-09-05 12:34:57,001 - payments.api - INFO - ok",
+                "2026-09-05 12:34:58,500 - db - ERROR - down",
+            ],
+            &[
+                "2026-09-05 12:34:56.789 [INFO] [auth] Message",
+                "2026-09-05 12:34:57.001 [WARN] [api] Slow",
+                "2026-09-05T12:34:57.500Z ERROR boom",
+            ],
+            &[
+                "2026-12-07 10:05:12.481  INFO 4121 --- [nio-8080-exec-3] c.s.api.CheckoutController : POST /checkout took 182ms",
+                "2026-12-07 10:05:12.482  INFO 4121 --- [nio-8080-exec-3] c.s.api.CheckoutController : done",
+                "2026-12-07 10:05:12.483  WARN 4121 --- [nio-8080-exec-4] c.s.api.Slow : slow",
+            ],
+            &[
+                r#"10.20.8.4 - - [07/Dec/2026:10:05:12 +0000] "GET /health HTTP/1.1" 200 3 "-" "curl/8""#,
+                r#"10.20.8.4 - - [07/Dec/2026:10:05:13 +0000] "GET /health HTTP/1.1" 200 3 "-" "curl/8""#,
+                r#"10.20.8.4 - - [07/Dec/2026:10:05:14 +0000] "GET /health HTTP/1.1" 200 3 "-" "curl/8""#,
+            ],
+            // Two lines that look like `tag` are too little to go by.
+            &["E/foo: bar", "E/foo: baz"],
+            // Prose with a line or two that looks like one.
+            &["I/O error: disk", "see the docs", "for more", "on the matter", "E/foo: bar"],
+        ];
+        for lines in logs {
+            assert_eq!(detect_logcat_format(lines.iter().copied()), None, "{lines:?}");
+        }
+        assert_eq!(detect_logcat_format(std::iter::empty()), None);
+        assert_eq!(detect_logcat_format(["", "---------", "   "]), None);
+    }
+
+    #[test]
+    fn most_of_the_first_lines_must_match() {
+        let brief = "I/Tag( 12): msg";
+        let other = "just text";
+        let mix = |b: usize, o: usize| std::iter::repeat_n(brief, b).chain(std::iter::repeat_n(other, o)).collect::<Vec<_>>();
+        assert_eq!(detect_logcat_format(mix(3, 0)), id(LogcatLayout::Brief));
+        assert_eq!(detect_logcat_format(mix(7, 3)), id(LogcatLayout::Brief), "70%");
+        assert_eq!(detect_logcat_format(mix(6, 4)), None);
+        // Only the first lines count; a file that goes on in another layout is still the first's.
+        let mut lines = mix(70, 0);
+        lines.extend(std::iter::repeat_n(other, 500));
+        assert_eq!(detect_logcat_format(lines), id(LogcatLayout::Brief));
+        // The buffer lines of logcat are passed over, a leading blank too.
+        assert_eq!(
+            detect_logcat_format(["--------- beginning of main", "", brief, brief, brief, "--------- beginning of system", brief]),
+            id(LogcatLayout::Brief)
+        );
+    }
+
+    #[test]
+    fn the_head_of_a_file_is_read_without_its_cut_last_line() {
+        let text = include_str!("../adb/testdata/logcat_threadtime.txt");
+        assert_eq!(detect_logcat_format_in(text.as_bytes(), false), id(LogcatLayout::Threadtime));
+        let cut = &text.as_bytes()[..text.len() - 20];
+        assert_eq!(detect_logcat_format_in(cut, true), id(LogcatLayout::Threadtime));
+        // One line, cut: nothing to go by.
+        assert_eq!(detect_logcat_format_in(b"12-17 08:36:07.701  626  65", true), None);
+        // A byte order mark in front.
+        let mut bom = b"\xEF\xBB\xBF".to_vec();
+        bom.extend_from_slice(text.as_bytes());
+        assert_eq!(detect_logcat_format_in(&bom, false), id(LogcatLayout::Threadtime));
+    }
+
+    #[test]
+    fn the_detected_ids_are_the_layouts_ids() {
+        // `LOGCAT_LAYOUTS` is in decision 5's order, one per layout but `long` and `raw`.
+        let ids: Vec<&str> = LOGCAT_LAYOUTS.iter().map(|l| l.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "builtin-logcat",
+                "builtin-logcat-time",
+                STUDIO_FORMAT_ID,
+                "builtin-logcat-brief",
+                "builtin-logcat-process",
+                "builtin-logcat-thread",
+                "builtin-logcat-tag",
+            ]
+        );
+    }
+
+    /// A brief file has no dates: no line has a time, as in any file without one.
+    #[test]
+    fn a_brief_file_has_no_timestamps() {
+        let format = Arc::new(compile_template(LOGCAT_BRIEF_TEMPLATE).unwrap());
+        let text = include_str!("../adb/testdata/logcat_brief.txt");
+        let entries = parse_entries(text, Some(format), usize::MAX, |_| true).unwrap();
+        assert_eq!(entries.len(), text.lines().count());
+        assert!(entries.iter().all(|e| !e.has_time && !e.is_continuation()), "no time, and none a Continuation Line");
+        let first = &entries[0];
+        assert_eq!((first.level_text(), first.tag(), first.span_text("pid")), ("I", "ActivityManager", Some("626")));
+    }
+
+    /// A `-v long` record is a header line (its time, pid, tid, level and tag)
+    /// and the message lines and blank line under it, which Rule 19 gives
+    /// the header's values: one block of rows, the next header starts the next.
+    #[test]
+    fn a_long_record_is_one_block_under_its_header() {
+        let format = Arc::new(compile_template(LOGCAT_LONG_TEMPLATE).unwrap());
+        let text = include_str!("../adb/testdata/logcat_long.txt");
+        let entries = parse_entries(text, Some(format), usize::MAX, |_| true).unwrap();
+        assert_eq!(entries.len(), 20, "6 headers, 8 message lines, 6 blank lines");
+        // The fifth record's message has three lines: lines 14, 15 and 16 (rows 13..=15).
+        let header = &entries[12];
+        assert!(header.has_time && !header.is_continuation());
+        assert_eq!(header.time_str(), "12-17 08:36:08.103");
+        assert_eq!((header.level_text(), header.tag()), ("E", "AndroidRuntime"));
+        assert_eq!((header.span_text("pid"), header.span_text("tid")), (Some("5019"), Some("5019")));
+        let message: Vec<&str> = entries[13..16].iter().map(|e| e.payload()).collect();
+        assert_eq!(message, ["FATAL EXCEPTION: main", "Process: com.example.app, PID: 5019", "java.lang.IllegalStateException: boom: not ready"]);
+        for row in &entries[13..17] {
+            assert_eq!(row.parent, Some(13), "{:?}: under the header", row.raw_line);
+            assert!(!row.has_time);
+        }
+        assert_eq!(entries[16].raw_line.as_str(), "", "the blank line ends the record");
+        // The next record's header is a Parent Line of its own.
+        let next = &entries[17];
+        assert!(next.has_time && next.parent.is_none());
+        assert_eq!(next.tag(), "Choreographer");
+        // Every record is a block: each row is a header or has the header above as its parent.
+        let mut parent = None;
+        for e in &entries {
+            if e.has_time {
+                parent = Some(e.index);
+            } else {
+                assert_eq!(e.parent, parent, "line {}", e.index);
+            }
+        }
     }
 }

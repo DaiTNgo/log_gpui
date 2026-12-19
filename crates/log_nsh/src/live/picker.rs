@@ -225,7 +225,12 @@ pub fn targets(w: Ws) -> Option<(String, Vec<Follow>, bool)> {
         Typed::Command(_, c) if !c.is_empty() => return Some((d.name, vec![Follow::Command(c.clone())], false)),
         Typed::Command(..) => return Some((d.name, Vec::new(), false)),
         // An ADB Device has no files yet: its Logcat, with its own buffers and app.
-        _ if d.kind == device::Kind::Adb => return Some((d.name.clone(), vec![Follow::Logcat(d.logcat())], false)),
+        _ if d.kind == device::Kind::Adb => {
+            let spec = d.logcat();
+            // Its defaults with apps and a layout that has no pid on its lines read nothing (the note says why).
+            let go = super::logcat_advanced_ui::blocked_by(&spec.advanced, "", &spec.packages).is_none();
+            return Some((d.name.clone(), if go { vec![Follow::Logcat(spec)] } else { Vec::new() }, false));
+        }
         _ => {}
     }
     let ticks = w.live.pk.ticks.get();
@@ -655,7 +660,11 @@ pub fn body(w: Ws) -> View {
                     .child(mono(spec.name(&name)).flex_1().min_w(px(0.0)).truncate().text_size(px(font::MD)).text_color(rgb(pal::FG.get())))
                     .child(mono(spec.buffers_arg()).flex_none().text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get()))),
             )
-            .child(note(format!("Follow reads its Logcat; the app and buffers are its defaults (its Settings), or chosen in its tab. {name}$ <command> follows a command."), pal::MUTED.get()));
+            .child(match super::logcat_advanced_ui::blocked_by(&spec.advanced, "", &spec.packages) {
+                Some(why) => note(format!("Not followed: {why}. Change its Logcat defaults in its Settings."), pal::ERROR.get()),
+                None if spec.advanced.is_default() => note(format!("Follow reads its Logcat; the app and buffers are its defaults (its Settings), or chosen in its tab. {name}$ <command> follows a command."), pal::MUTED.get()),
+                None => note(format!("Follow reads its Logcat with its defaults (its Settings), Advanced: {}. {name}$ <command> follows a command.", spec.advanced.summary().replace('\n', ", ")), pal::MUTED.get()),
+            });
     }
     if let Some(v) = connecting(w, &name) {
         return v;

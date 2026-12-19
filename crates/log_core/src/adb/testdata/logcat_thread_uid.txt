@@ -1,0 +1,8 @@
+I( 1000:  626:  658) Start proc 5019:com.example.app/u0a145 for service {com.example.app/com.example.app.SyncService}
+D(10145: 5019: 5019) Load libframework-connectivity-jni.so using APEX ns com_android_tethering
+W(10145: 5019: 5033) Image decoding logging dropped!
+I( 1000:  626: 2107) PhoneAccountRegistrar: Modify account
+E(10145: 5019: 5019) FATAL EXCEPTION: main
+E(10145: 5019: 5019) Process: com.example.app, PID: 5019
+E(10145: 5019: 5019) java.lang.IllegalStateException: boom: not ready
+V(10145: 5019: 5019) Skipped 31 frames!  The application may be doing too much work on its main thread.

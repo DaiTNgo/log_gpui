@@ -55,6 +55,7 @@ pub const APP_NAME: &str = "log_nsh";
 pub mod activity;
 /// Copy as one file: a Live Log Space's held lines in one file, and its `.sources` companion.
 pub mod copy_one_file;
+pub mod compare;
 pub mod device;
 pub mod file;
 pub mod formats;
@@ -124,6 +125,8 @@ mod devices;
 pub use devices::edit as device_edit;
 mod picker_ui;
 mod right_dock;
+mod ruler;
+mod ruler_lens;
 mod saved;
 mod start;
 mod search;
@@ -136,6 +139,7 @@ mod state;
 mod status_bar;
 mod tab_bar;
 mod theme_ui;
+mod font_ui;
 mod term_shell;
 mod terminal;
 mod time_delta;
@@ -242,6 +246,7 @@ pub fn App() -> impl IntoElement {
     // read, unless a file from the command line is to show.
     // Before the saved Log Spaces are read: their files open through it.
     index_cache::install(w);
+    compare::install(w);
     saved::install(w, open_path().is_none());
     // Tabs left keep their lines within the Warm Tab Budget (rule 44).
     warm::install(w);
@@ -287,13 +292,14 @@ pub fn App() -> impl IntoElement {
                                 }),
                             ))
                             // The overview ruler starts under the Column Header (whose band goes on
-                            // above it), beside the rows; the vertical bar lies over it.
+                            // above it), beside the rows; the vertical bar lies over it. The pointer
+                            // on it shows the Ruler Lens; a press on a Marker's stripe goes to it.
                             .child(
                                 view()
                                     .h_full()
                                     .flex_none()
                                     .child(view().h(px(size::COL_HEADER_H)).flex_none().bg(rgb(pal::DOCK.get())).border_b(px(1.0)).border_color(rgb(pal::LINE.get())))
-                                    .child(view().flex_1().min_h(px(0.0)).relative().child(grid::ruler(w)).child(grid::bar(w.list, nsh_core::geometry::Axis::Vertical, "vbar", "Scroll lines"))),
+                                    .child(ruler_lens::Lens::new().attach(w, view().flex_1().min_h(px(0.0)).relative().child(grid::ruler(w)).child(grid::bar(w.list, nsh_core::geometry::Axis::Vertical, "vbar", "Scroll lines")).child(grid::ruler_marker_hits(w)))),
                             ),
                     )
                     .child(bottom::bottom_view(w))
@@ -351,6 +357,7 @@ pub fn App() -> impl IntoElement {
             .child(col_resize::cursor_overlay())
             .child(bottom::windows(w))
             .child(picker_ui::picker_overlay(w))
+            .child(compare::picker::overlay(w))
             .child(devices::add_dialog::overlay(w))
             .child(this_computer::overlay(w))
             .child(follow_browser::overlay(w))
@@ -379,6 +386,7 @@ pub fn App() -> impl IntoElement {
             }))
             .child(palette_ui::palette_overlay(w))
             .child(theme_ui::theme_overlay(w))
+            .child(font_ui::font_overlay(w))
             .child(palette_ui::palette_keys(w))
     };
     let mut bar = TitleBarOptions::default();

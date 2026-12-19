@@ -171,10 +171,22 @@ fn the_data_font_and_its_size_are_kept_and_a_size_out_of_range_is_refused() {
         app.press("id:set-page-look").unwrap();
         settle(&mut app, 300);
         assert_eq!(app.screen().input_text("id:set-dataFontSize-input").unwrap(), Some("12"));
-        retype(&mut app, "id:set-dataFont-input", "JetBrains Mono");
-        app.submit("id:set-dataFont-input").unwrap();
-        retype(&mut app, "id:set-dataFontSize-input", "14");
-        app.submit("id:set-dataFontSize-input").unwrap();
+        // The font is picked from a list that filters as it is typed; a name typed is used as it is.
+        app.press("id:set-dataFont").unwrap();
+        settle(&mut app, 500);
+        assert!(has(&app, "IBM Plex Mono"), "{:?}", texts(&app));
+        retype(&mut app, "id:font-input", "JetBrains Mono");
+        app.submit("id:font-input").unwrap();
+        settle(&mut app, 300);
+        assert!(!has(&app, "Select a font"), "the list closes");
+        assert!(texts(&app).iter().any(|x| x == "JetBrains Mono"), "{:?}", texts(&app));
+        // − and + step the size.
+        app.press("id:set-dataFontSize-plus").unwrap();
+        app.press("id:set-dataFontSize-plus").unwrap();
+        settle(&mut app, 300);
+        assert_eq!(app.screen().input_text("id:set-dataFontSize-input").unwrap(), Some("14"));
+        app.press("id:set-dataFontSize-minus").unwrap();
+        app.press("id:set-dataFontSize-plus").unwrap();
         settle(&mut app, 300);
         // Out of range: said in place, the field shows the size that stays.
         retype(&mut app, "id:set-dataFontSize-input", "99");
@@ -191,7 +203,7 @@ fn the_data_font_and_its_size_are_kept_and_a_size_out_of_range_is_refused() {
     settle(&mut app, 300);
     app.press("id:set-page-look").unwrap();
     settle(&mut app, 300);
-    assert_eq!(app.screen().input_text("id:set-dataFont-input").unwrap(), Some("JetBrains Mono"), "kept across a new app");
+    assert!(texts(&app).iter().any(|x| x == "JetBrains Mono"), "kept across a new app: {:?}", texts(&app));
     app.press("id:reset-dataFont").unwrap();
     app.press("id:reset-dataFontSize").unwrap();
     settle(&mut app, 200);

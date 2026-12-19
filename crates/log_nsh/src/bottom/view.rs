@@ -2,7 +2,7 @@
 //! drags its group), the open groups, the drag's preview layers and a
 //! group's own window.
 
-use super::dnd::{bottom_touch, drag_left, drag_over, drop_group, drop_lift, edge_bands, lift, splitter};
+use super::dnd::{DropKind, bottom_touch, drag_left, drag_over, drop_group, drop_lift, edge_bands_but, lift, no_split_cols, splitter};
 use super::layout::*;
 use super::*;
 use crate::bookmarks::{LIST_NAME_MAX, cancel_rename, close_list, commit_rename, list_name, new_list, open_list, start_rename};
@@ -666,15 +666,16 @@ fn drop_zone(w: Ws) -> (impl IntoElement, impl IntoElement) {
                 .justify_center()
                 .pointer_events(PointerEvents::None)
                 .test_id("bv-drop-zone")
-                .child(
+                // A join has no word: the frame and the insertion line are enough.
+                .child(when(move || !label.with(|l| l.is_empty()), move || {
                     view()
                         .px(px(sp::LG))
                         .py(px(sp::XS))
                         .rounded(px(radius::FULL))
                         .bg(rgb(pal::ACCENT.get()))
                         .test_id("bv-drop-label")
-                        .child(ui(move || SharedString::from(label.get())).font_weight(font::weight::semibold()).text_color(rgb(pal::BG.get()))),
-                )
+                        .child(ui(move || SharedString::from(label.get())).font_weight(font::weight::semibold()).text_color(rgb(pal::BG.get())))
+                }))
     });
     let insert = when(move || line.with(|z| z.is_some()), move || {
             view()
@@ -708,28 +709,35 @@ fn lift_layers(w: Ws) -> (impl IntoElement, impl IntoElement, impl IntoElement) 
         let at = b.shown_at.get_untracked().map_or((x, y), |s| (x - s.x, y - s.y));
         untracked(|| drag_preview(k).absolute().left(px(at.0)).top(px(at.1)).pointer_events(PointerEvents::None).test_id("bv-lift-proxy"))
     });
+    // Over a tab row the drop joins it: no band says anything there.
+    let joining = computed(move || b.plan.with(|p| p.is_some_and(|p| p.kind == DropKind::Join)));
     let bands = dynamic(move || {
-        if !held.get() {
+        if !held.get() || joining.get() {
             return view();
         }
-        let rects: Vec<Rect> = edge_bands(&b.col_at.get(), &b.bar_at.get()).into_iter().filter_map(rel).collect();
+        let Some(k) = b.lifted.with(|l| l.map(|(g, _, _)| g)).or_else(|| b.dragged.get()) else { return view() };
+        let skip = no_split_cols(w, k);
+        let rects: Vec<(usize, Rect, Rect)> =
+            edge_bands_but(&b.col_at.get(), &b.bar_at.get(), &skip).into_iter().filter_map(|(c, l, r)| Some((c, rel(l)?, rel(r)?))).collect();
         untracked(|| {
             let mut v = view().absolute().left(px(0.0)).top(px(0.0)).w(px(0.0)).h(px(0.0)).pointer_events(PointerEvents::None);
-            for (i, r) in rects.into_iter().enumerate() {
-                v = v.child(
-                    view()
-                        .absolute()
-                        .left(px(r.x + 2.0))
-                        .top(px(r.y + 2.0))
-                        .w(px((r.w - 4.0).max(0.0)))
-                        .h(px((r.h - 4.0).max(0.0)))
-                        .border(px(1.0))
-                        .border_dashed()
-                        .border_color(rgb(pal::LINE.get()))
-                        .rounded(px(radius::XL))
-                        .pointer_events(PointerEvents::None)
-                        .test_id(&format!("bv-edge-{}-{}", i / 2, if i % 2 == 0 { "left" } else { "right" })),
-                );
+            for (c, left, right) in rects {
+                for (r, side) in [(left, "left"), (right, "right")] {
+                    v = v.child(
+                        view()
+                            .absolute()
+                            .left(px(r.x + 2.0))
+                            .top(px(r.y + 2.0))
+                            .w(px((r.w - 4.0).max(0.0)))
+                            .h(px((r.h - 4.0).max(0.0)))
+                            .border(px(1.0))
+                            .border_dashed()
+                            .border_color(rgb(pal::LINE.get()))
+                            .rounded(px(radius::XL))
+                            .pointer_events(PointerEvents::None)
+                            .test_id(&format!("bv-edge-{c}-{side}")),
+                    );
+                }
             }
             v
         })
