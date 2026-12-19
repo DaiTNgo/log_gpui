@@ -78,11 +78,11 @@
 
 ## 11. UI: nhóm OpenTelemetry
 
-- [ ] 11.1 "Edit Telemetry Mapping" thành "Telemetry Reader…"
-- [ ] 11.2 Trạng thái trống khi plugin chưa cài: tên plugin và nút mở Settings › Plugins
-- [ ] 11.3 Chẩn đoán ghi tên và version plugin
-- [ ] 11.4 "OpenTelemetry: Show Traces" trên Log Space không có telemetry: nói vì sao, nút "Choose a Reader Plugin…"
-- [ ] 11.5 Cập nhật `crates/log_nsh/tests/otel_tab.rs`
+- [x] 11.1 "Edit Telemetry Mapping" thành "Telemetry Reader…" (mở trình soạn của `otel::mapping_format` và mở sẵn phần Telemetry qua `fmt.tel_open`)
+- [x] 11.2 Trạng thái trống khi plugin chưa cài: tên plugin và nút mở Settings › Plugins (trạng thái trống có lỗi khác thì hiện lỗi phổ biến nhất)
+- [x] 11.3 Chẩn đoán ghi tên và version plugin (ghép ở tab theo plugin của file `first.file`; `DiagGroup` không mang plugin)
+- [x] 11.4 "OpenTelemetry: Show Traces" trên Log Space không có telemetry: nói vì sao, nút "Choose a Reader Plugin…" (nút trên toast, `ToastAction::ChooseReader`)
+- [ ] 11.5 Cập nhật `crates/log_nsh/tests/otel_tab.rs` (đã viết: plugin chưa cài → tab ghi tên, nút mở Settings › Plugins, trang nằm sau Log Formats; chưa chạy)
 
 ## 12. Bỏ Telemetry Mapping
 

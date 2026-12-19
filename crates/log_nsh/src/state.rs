@@ -122,6 +122,9 @@ pub enum ToastAction {
     /// "Show in Finder" (Explorer, Folder) after "Unpacked to …": shows the
     /// folder an Archive was unpacked into.
     Reveal { folder: PathBuf },
+    /// "Choose a Reader Plugin…" after "OpenTelemetry: Show Traces" found no
+    /// telemetry: the Log Format `format`'s editor at its Telemetry section.
+    ChooseReader { format: String },
 }
 
 impl ToastAction {
@@ -129,6 +132,7 @@ impl ToastAction {
         match self {
             ToastAction::NewSpace { .. } => "Make a new one",
             ToastAction::Reveal { .. } => crate::os_words::show_in_label_here(),
+            ToastAction::ChooseReader { .. } => crate::otel_tab::CHOOSE_READER,
         }
     }
 }
@@ -1195,6 +1199,7 @@ impl Ws {
                     }
                 }));
             }
+            ToastAction::ChooseReader { format } => crate::plugins_ui::edit_reader(self, &format),
         }
     }
 

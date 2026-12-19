@@ -294,8 +294,11 @@ fn show(w: Ws, k: FpTab) {
 /// Shows the Bottom View on group `k` (⌘⇧F, ⇧⌘B, ⌃`, ⌘I, a tab's press).
 pub fn open_on(w: Ws, k: FpTab) {
     if !present(w, k) {
-        if matches!(k, FpTab::Terminal | FpTab::Otel) {
-            w.say(absent_text(k).to_string());
+        match k {
+            // Why, and "Choose a Reader Plugin…" (spec `otel-viewer`).
+            FpTab::Otel => crate::otel_tab::say_no_telemetry(w),
+            FpTab::Terminal => w.say(absent_text(k).to_string()),
+            _ => {}
         }
         return;
     }

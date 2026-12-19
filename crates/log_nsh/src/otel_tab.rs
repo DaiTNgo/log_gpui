@@ -28,8 +28,45 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// What the status bar says when the group is asked for on a Log Space with none.
-pub const NO_TELEMETRY: &str = "This Log Space has no telemetry: no file of it is OTLP, and no Log Format of its files has a Telemetry Mapping";
+/// What the status bar says when the group is asked for on a Log Space with none
+/// and no Log Format reads it (else [`no_telemetry_text`] names the Log Format).
+pub const NO_TELEMETRY: &str = "This Log Space has no telemetry: no file of it is OTLP, and it reads with no Log Format that could name a Reader Plugin";
+
+/// The button that opens the Telemetry section of the Log Format reading the Log Space.
+pub const TELEMETRY_READER: &str = "Telemetry Reader…";
+/// The status bar's button when "OpenTelemetry: Show Traces" finds no telemetry.
+pub const CHOOSE_READER: &str = "Choose a Reader Plugin…";
+
+/// Why "OpenTelemetry: Show Traces" finds no telemetry, the Log Format the Log Space
+/// reads with named (spec `otel-viewer`, "Chọn plugin từ lệnh").
+pub fn no_telemetry_text(format: Option<&str>) -> String {
+    match format {
+        Some(f) => format!("No telemetry here: the Log Format {f} has no Reader Plugin, and no file of this Log Space is OTLP"),
+        None => NO_TELEMETRY.to_string(),
+    }
+}
+
+/// A diagnostics group as the tab lists it: `<plugin> <version> · <field>: <reason>`
+/// when a Reader Plugin read the file it happened in.
+pub fn diag_text(plugin: Option<&str>, g: &DiagGroup) -> String {
+    match plugin {
+        Some(p) => format!("{p} · {g}"),
+        None => g.to_string(),
+    }
+}
+
+/// What the empty tab says: the plugin not installed first, else how many lines
+/// could not be read and the most common reason.
+pub fn empty_text(missing: Option<&str>, errors: u64, top: Option<&str>) -> String {
+    if let Some(name) = missing {
+        return format!("Plugin {name} is not installed");
+    }
+    match (errors, top) {
+        (0, _) => "No span was read from this Log Space's lines.".to_string(),
+        (e, Some(t)) => format!("No span was read: {} could not be read. The most common: {t}", plural(e as usize, "line")),
+        (e, None) => format!("No span was read: {} could not be read.", plural(e as usize, "line")),
+    }
+}
 
 /// Above this many spans, a trace opens folded from depth 3 down.
 pub const FOLD_ABOVE: usize = 10_000;
@@ -490,7 +527,12 @@ fn progress_none() -> crate::otel::Progress {
 /// The Traces tab of the OpenTelemetry group.
 pub fn body(w: Ws) -> View {
     // A new model only for another Log Space or another lineage of it.
-    let key = computed(move || w.file.with(|f| f.as_ref().map(|f| (f.id, f.space.lineage()))));
+    // Install, Reload or Remove of a plugin (Settings › Plugins) lets the model of a
+    // Log Space reading with it go: the tick makes the new one here.
+    let key = computed(move || {
+        let reloads = w.set.plugins.tick.get();
+        w.file.with(|f| f.as_ref().map(|f| (f.id, f.space.lineage(), reloads)))
+    });
     let model = computed(move || {
         let _ = key.get();
         untracked(|| w.file.with(|f| f.as_ref().map(|f| ByPtr(crate::otel::model_for(&f.space, crate::live::is_live(w, f.id))))))
@@ -813,6 +855,15 @@ fn poll(w: Ws, tab: Tab) {
         if let Some(m) = tab.model.get_untracked() {
             let now = (m.version(), m.progress());
             if tab.seen.get_untracked() != now {
+                // Read to the end: Settings › Plugins shows it as the plugins' last read.
+                if now.1.phase == crate::otel::Phase::Ready {
+                    let diags = m.snapshot().diagnostics.to_vec();
+                    w.file.with_untracked(|f| {
+                        if let Some(f) = f {
+                            crate::plugins_ui::note_read(w, &f.space, &diags);
+                        }
+                    });
+                }
                 tab.seen.set(now);
             }
         }
@@ -1396,8 +1447,11 @@ fn detail_line(w: Ws, i: usize, l: Line) -> View {
 fn diagnostics_list(w: Ws, tab: Tab) -> View {
     let groups: Vec<DiagGroup> = tab.model.get_untracked().map(|m| m.snapshot().diagnostics.to_vec()).unwrap_or_default();
     let mut v = view().flex_1().min_h(px(0.0)).flex_col().p(px(sp::MD)).gap(px(sp::XS)).test_id("otel-diag-list");
-    v = v.child(view().flex_row().items_center().child(section_cap("Lines a rule took but could not read")).child(spacer()).child(text_btn("Back to the traces", "otel-diag-back", move || tab.diag_open.set(false))));
+    v = v.child(view().flex_row().items_center().child(section_cap("Lines the reader took but could not read")).child(spacer()).child(text_btn("Back to the traces", "otel-diag-back", move || tab.diag_open.set(false))));
+    // The plugin of each file, named with its version (task 11.3).
+    let plugins: Vec<Option<String>> = w.file.with_untracked(|f| f.as_ref().map(|f| (0..f.space.files.len()).map(|i| crate::plugins_ui::file_plugin(&f.space, i).map(|n| crate::plugins_ui::plugin_label(&n))).collect()).unwrap_or_default());
     for (i, g) in groups.into_iter().enumerate() {
+        let shown = diag_text(plugins.get(g.first.file as usize).and_then(Option::as_deref), &g);
         let at = g.first;
         let color = if g.level == Level::Error { pal::ERROR.get() } else { pal::WARN_TEXT.get() };
         v = v.child(
@@ -1408,40 +1462,60 @@ fn diagnostics_list(w: Ws, tab: Tab) -> View {
                 .test_id(&format!("otel-diag-{i}"))
                 .on_press(move || go_to_line(w, at))
                 .child(dot(color, size::DOT))
-                .child(mono(g.to_string()).flex_1().min_w(px(0.0)).truncate().text_size(px(font::SM)))
+                .child(mono(shown).flex_1().min_w(px(0.0)).truncate().text_size(px(font::SM)))
                 .child(mono(plural(g.count as usize, "line")).text_size(px(font::SM)).text_color(rgb(pal::MUTED.get()))),
         );
     }
     v
 }
 
-fn empty_state(w: Ws, tab: Tab) -> View {
-    let errors = tab.model.get_untracked().map_or(0, |m| m.snapshot().diagnostic_count(Level::Error));
-    let text = if errors > 0 {
-        format!("No span was read: {} could not be read. Its mapping may name the wrong columns.", plural(errors as usize, "line"))
-    } else {
-        "No span was read from this Log Space's lines.".to_string()
-    };
-    view()
-        .flex_1()
-        .p(px(sp::XL))
-        .gap(px(sp::MD))
-        .test_id("otel-empty")
-        .child(ui(text).whitespace_normal().text_color(rgb(pal::MUTED.get())))
-        .child(
-            view()
-                .flex_row()
-                .gap(px(sp::SM))
-                .child(action_btn("Edit Telemetry Mapping", "otel-edit-mapping", true, move || edit_mapping(w)))
-                .child(when(move || errors > 0, move || action_btn("See the errors", "otel-empty-diag", false, move || tab.diag_open.set(true)))),
-        )
+/// The Reader Plugin a file of the shown Log Space names that is not installed.
+fn missing_plugin(w: Ws) -> Option<String> {
+    w.file.with_untracked(|f| {
+        let sp = &f.as_ref()?.space;
+        (0..sp.files.len()).filter_map(|i| crate::plugins_ui::file_plugin(sp, i)).find(|n| !crate::plugins_ui::is_installed(n))
+    })
 }
 
-/// "Edit Telemetry Mapping": the Log Format editor of the format that reads the Log Space.
-fn edit_mapping(w: Ws) {
-    match w.file.with(|f| f.as_ref().and_then(|f| crate::otel::mapping_format(&f.space))) {
-        Some(name) => crate::log_format_ui::open(w, &name),
+fn empty_state(w: Ws, tab: Tab) -> View {
+    let snap = tab.model.get_untracked().map(|m| m.snapshot());
+    let errors = snap.as_ref().map_or(0, |s| s.diagnostic_count(Level::Error));
+    // The most common error (spec `otel-viewer`, "Trạng thái trống").
+    let top = snap.as_ref().and_then(|s| s.diagnostics.iter().filter(|g| g.level == Level::Error).max_by_key(|g| g.count).map(|g| g.to_string()));
+    let missing = missing_plugin(w);
+    let text = empty_text(missing.as_deref(), errors, top.as_deref());
+    let buttons = match missing {
+        // Not installed: Settings › Plugins in place of the Telemetry Reader.
+        Some(_) => view().flex_row().gap(px(sp::SM)).child(action_btn("Open Settings › Plugins", "otel-open-plugins", true, move || crate::plugins_ui::open(w))),
+        None => view()
+            .flex_row()
+            .gap(px(sp::SM))
+            .child(action_btn(TELEMETRY_READER, "otel-telemetry-reader", true, move || edit_reader(w)))
+            .child(when(move || errors > 0, move || action_btn("See the errors", "otel-empty-diag", false, move || tab.diag_open.set(true)))),
+    };
+    view().flex_1().p(px(sp::XL)).gap(px(sp::MD)).test_id("otel-empty").child(ui(text).whitespace_normal().text_color(rgb(pal::MUTED.get())).test_id("otel-empty-text")).child(buttons)
+}
+
+/// The Log Format reading the shown Log Space, as "Telemetry Reader…" opens it.
+fn reading_format(w: Ws) -> Option<String> {
+    w.file.with_untracked(|f| f.as_ref().and_then(|f| crate::otel::mapping_format(&f.space)))
+}
+
+/// "Telemetry Reader…" (and "Choose a Reader Plugin…"): the Log Format editor of the
+/// format that reads the Log Space, at its Telemetry section.
+pub fn edit_reader(w: Ws) {
+    match reading_format(w) {
+        Some(name) => crate::plugins_ui::edit_reader(w, &name),
         None => w.say("No Log Format reads this Log Space: choose one for its files first".to_string()),
+    }
+}
+
+/// "OpenTelemetry: Show Traces" on a Log Space with no telemetry: says why, with
+/// "Choose a Reader Plugin…" when a Log Format reads it.
+pub fn say_no_telemetry(w: Ws) {
+    match reading_format(w) {
+        Some(name) => w.say_with(no_telemetry_text(Some(&name)), ToastAction::ChooseReader { format: name }),
+        None => w.say(no_telemetry_text(None)),
     }
 }
 
@@ -1733,5 +1807,27 @@ mod tests {
         let got = Widths::from_text("list\tabc\ndetail\t-4\nname\t150\nother\t9\n");
         assert_eq!(got, Widths { name: 150.0, ..Widths::default() });
         assert_eq!(Widths::from_text(""), Widths::default());
+    }
+
+    #[test]
+    fn a_plugins_diagnostic_names_it_and_its_version() {
+        use log_core::telemetry::convert::Reason;
+        let g = DiagGroup { field: "trace id", reason: Reason::Said("not hex/uuid/base64".into()), level: Level::Error, count: 120, first: Src { file: 0, line: 4 } };
+        assert_eq!(diag_text(Some("logcat-otel 0.1.0"), &g), "logcat-otel 0.1.0 · trace id: not hex/uuid/base64");
+        assert_eq!(diag_text(None, &g), "trace id: not hex/uuid/base64");
+    }
+
+    #[test]
+    fn the_empty_tab_names_a_plugin_not_installed_before_any_error() {
+        assert_eq!(empty_text(Some("logcat-otel"), 1, Some("plugin: logcat-otel is not installed")), "Plugin logcat-otel is not installed");
+        assert_eq!(empty_text(None, 3, Some("span id: missing")), "No span was read: 3 lines could not be read. The most common: span id: missing");
+        assert_eq!(empty_text(None, 0, None), "No span was read from this Log Space's lines.");
+    }
+
+    #[test]
+    fn show_traces_without_telemetry_names_the_log_format() {
+        assert!(no_telemetry_text(Some("Logcat (threadtime)")).contains("Logcat (threadtime) has no Reader Plugin"));
+        assert_eq!(no_telemetry_text(None), NO_TELEMETRY);
+        assert_eq!((TELEMETRY_READER, CHOOSE_READER), ("Telemetry Reader…", "Choose a Reader Plugin…"));
     }
 }

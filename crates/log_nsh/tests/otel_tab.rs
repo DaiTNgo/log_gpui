@@ -6,7 +6,11 @@
 //! shows its details (attributes read again from its line); a row folds; a
 //! line of a log record chosen in the Main View shows its span; the
 //! splitters set the widths of the parts once let go, kept in `otel_tab.tsv`.
-//! Its own test binary (one test: `LOG_NSH_CONFIG_DIR` is the process's).
+//! Then (change `reader-plugins`, task 11.5) a Log Space whose Log Format names
+//! a Reader Plugin that is not installed: the tab says which plugin and opens
+//! Settings › Plugins, listed after Log Formats.
+//! Its own test binary (one test: `LOG_NSH_CONFIG_DIR` is the process's; the
+//! second app starts after the first one with its own config folder).
 
 use nsh_core::element::Root;
 use nsh_core::geometry::{Point, Points, Size};
@@ -141,6 +145,43 @@ fn the_traces_tab_lists_draws_and_links_the_traces_of_a_log_space() {
     let det = width(&app, "otel-detail");
     assert!((239.0..260.0).contains(&fall), "the waterfall keeps its room: {fall} beside {det}");
     assert!(det > 320.0, "the details took the rest: {det}");
+    drop(app);
+
+    a_plugin_not_installed_is_named_and_opens_settings_plugins(&root);
+}
+
+/// A Log Format reading with `logcat-otel`, which is not installed. Written with the
+/// key the library has now (`telemetry`; task 4.1 renames it `reader`).
+const FORMATS: &str = r#"{"formats":[{"id":"user-otel-app","name":"OTel App","template":"%{GREEDY:message}","globs":["*.otel.log"],"telemetry":{"kind":"plugin","name":"logcat-otel"}}]}"#;
+
+/// "Plugin chưa cài" (spec `otel-viewer`, "Trạng thái trống") and "Trang Plugins
+/// sau Log Formats" (spec `settings`).
+fn a_plugin_not_installed_is_named_and_opens_settings_plugins(root: &std::path::Path) {
+    let cfg = root.join("cfg2");
+    std::fs::create_dir_all(&cfg).unwrap();
+    std::fs::write(cfg.join("log_formats.json"), FORMATS).unwrap();
+    let log = root.join("app.otel.log");
+    std::fs::write(&log, "first line\nsecond line\n").unwrap();
+    // SAFETY: the first app is gone; nothing else reads the environment now.
+    unsafe { std::env::set_var("LOG_NSH_CONFIG_DIR", &cfg) };
+    log_nsh::set_open_path(Some(log));
+    let mut app = start();
+    wait_until(&mut app, "read", |a| has(a, "2 lines"));
+
+    // The group is there: the Log Format names a reader, and its file has a diagnostic.
+    app.press("id:bottom-view").unwrap();
+    wait_until(&mut app, "the group", |a| shows(a, "bv-tab-otel"));
+    app.press("id:bv-tab-otel").unwrap();
+    wait_until(&mut app, "the empty tab", |a| shows(a, "otel-empty"));
+    assert!(has(&app, "Plugin logcat-otel is not installed"), "{:?}", texts(&app));
+    assert!(shows(&app, "otel-open-plugins") && !shows(&app, "otel-telemetry-reader"), "Settings › Plugins in place of Telemetry Reader…: {:?}", texts(&app));
+
+    // Its button opens Settings › Plugins, after Log Formats and before Terminal commands.
+    app.press("id:otel-open-plugins").unwrap();
+    wait_until(&mut app, "the Plugins page", |a| shows(a, "plugins-empty"));
+    assert!(shows(&app, "set-page-plugins") && shows(&app, "plugin-install"), "{:?}", texts(&app));
+    let y = |id: &str| app.screen().layout(&format!("id:{id}")).unwrap().unwrap().bounds.origin.y.0;
+    assert!(y("set-page-formats") < y("set-page-plugins") && y("set-page-plugins") < y("set-page-cmds"));
 }
 
 /// The width of the view with test id `id`.
