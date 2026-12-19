@@ -20,7 +20,7 @@ use crate::saved::SourceSpec;
 use crate::state::*;
 use log_core::live::SourceHandle;
 use log_core::terminal::keys;
-use log_core::terminal::{Control, History, Phase, Pins, TerminalConfig, TerminalLink, TerminalSource, TerminalState};
+use log_core::terminal::{Control, Phase, Pins, TerminalConfig, TerminalLink, TerminalSource, TerminalState};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -50,12 +50,10 @@ thread_local! {
     /// The link of the source `open` just made, taken by whoever builds its
     /// [`LiveFile`] (`follow_open`, a wake).
     static NEXT_LINK: RefCell<Option<TerminalLink>> = const { RefCell::new(None) };
-    /// The typed lines of each Terminal Log Space (this run of the app only).
-    static HISTORIES: RefCell<HashMap<u64, History>> = RefCell::new(HashMap::new());
+    /// The command each Terminal Log Space last ran (for the ssh hint, once per command).
+    static LAST_COMMAND: RefCell<HashMap<u64, String>> = RefCell::new(HashMap::new());
     /// The `ssh` hosts the hint was already offered for, by Log Space.
     static HINTED: RefCell<HashMap<u64, HashSet<String>>> = RefCell::new(HashMap::new());
-    /// The text the raw field held at its last change, and when.
-    static RAW_SENT: RefCell<(String, Instant)> = RefCell::new((String::new(), Instant::now()));
     /// When the pending line of each Log Space last changed.
     static PENDING_SINCE: RefCell<HashMap<u64, (String, Instant)>> = RefCell::new(HashMap::new());
 }
@@ -77,8 +75,8 @@ fn support_dir() -> PathBuf {
 
 /// The pty's size: 120 columns while normal, as wide as the maximized panel
 /// when maximized is a later resize (`Control::Resize`).
-const COLS: u16 = 120;
-const ROWS: u16 = 40;
+const COLS: u16 = 100;
+const ROWS: u16 = 8;
 
 /// A Log Terminal's source, starting in `folder` (the home folder when it is
 /// not there). `start_now`: false waits for the first line typed. Its link is
@@ -151,67 +149,21 @@ pub fn has_files(w: Ws) -> bool {
 
 // ----- typing ---------------------------------------------------------------------
 
-/// Enter at the prompt: `line` goes to the shell, and is kept in ↑↓ (this
-/// run only). While a command runs Enter is a key of the program instead
-/// ([`raw_keys`]).
-pub fn submit(w: Ws, line: &str) {
-    let Some((id, state)) = shown(w) else { return };
-    let Some(link) = link_of(id) else { return };
-    if state.phase == Phase::Running {
-        link.send(Control::Keys(b"\r".to_vec()));
-        return;
-    }
-    let line = line.trim();
-    if line.is_empty() {
-        return;
-    }
-    w.live.terminal.comp.set(None);
-    HISTORIES.with(|h| h.borrow_mut().entry(id).or_default().push(line));
-    offer_ssh(w, id, line);
-    link.send(Control::Submit(line.to_string()));
-    w.live.terminal.typed.set(String::new());
-}
-
-/// Text typed while a command runs goes to it as keys, and is kept nowhere.
-pub fn raw_text(w: Ws, text: &str) {
+/// What the screen sends (keys, as a terminal sends them): straight to the
+/// shell, which edits the line, completes and keeps its history. Nothing of
+/// it is kept here.
+pub fn keys(w: Ws, data: &str) {
     let Some((id, _)) = shown(w) else { return };
-    let new = new_text(text);
-    if new.is_empty() {
-        return;
-    }
     if let Some(link) = link_of(id) {
-        link.send(Control::Keys(keys::text_bytes(&new)));
+        link.send(Control::Keys(data.as_bytes().to_vec()));
     }
 }
 
-/// How long the field may keep text the app emptied, before it is taken as
-/// empty again.
-const FIELD_LAG: Duration = Duration::from_millis(150);
-
-/// What is new in the field's `text`. The raw field is emptied after each
-/// change, but another change can arrive before the field shows that (fast
-/// typing, a burst): it then still holds what was sent, and only what follows
-/// it is new.
-fn new_text(text: &str) -> String {
-    RAW_SENT.with(|r| {
-        let mut r = r.borrow_mut();
-        let (sent, at) = &*r;
-        let new = if at.elapsed() < FIELD_LAG && text.len() > sent.len() && text.starts_with(sent.as_str()) { text[sent.len()..].to_string() } else { text.to_string() };
-        *r = (text.to_string(), Instant::now());
-        new
-    })
-}
-
-/// A key pressed while a command runs: sent as a terminal sends it. ⌃Z is
-/// refused with a note (no job control).
-pub fn raw_key(w: Ws, key: &str) {
-    if keys::is_job_control(key) {
-        w.say("No job control here: ⌃C stops the command, and Terminal Log Space runs one command at a time".to_string());
-        return;
-    }
+/// The screen is `cols` × `rows`: the pty is told, and what runs sees it.
+pub fn resize(w: Ws, cols: u32, rows: u32) {
     let Some((id, _)) = shown(w) else { return };
-    if let (Some(link), Some(bytes)) = (link_of(id), keys::key_bytes(key)) {
-        link.send(Control::Keys(bytes));
+    if let (Some(link), true) = (link_of(id), cols > 0 && rows > 0) {
+        link.send(Control::Resize(cols.min(u16::MAX as u32) as u16, rows.min(u16::MAX as u32) as u16));
     }
 }
 
@@ -222,28 +174,20 @@ pub fn stop(w: Ws) {
     }
 }
 
-/// ↑ (`down` false) or ↓ in the field: the lines typed before, in this run.
-pub fn recall(w: Ws, down: bool) {
-    let Some((id, _)) = shown(w) else { return };
-    let typed = w.live.terminal.typed.get_untracked();
-    let line = HISTORIES.with(|h| {
-        let mut h = h.borrow_mut();
-        let h = h.entry(id).or_default();
-        if down { h.down().map(str::to_string) } else { h.up(&typed).map(str::to_string) }
-    });
-    if let Some(line) = line {
-        w.live.terminal.typed.set(line);
+/// A command line is new in the Terminal Log Space `id` (it comes with the
+/// shell's mark; a quick one may be over before the app looks): an `ssh` line
+/// to a host no Device has is offered as a Device.
+pub(super) fn command_seen(w: Ws, id: u64, state: &TerminalState) {
+    if state.command.is_empty() {
+        return;
+    }
+    let new = LAST_COMMAND.with(|l| l.borrow_mut().insert(id, state.command.clone()).as_deref() != Some(state.command.as_str()));
+    if new {
+        offer_ssh(w, id, &state.command);
     }
 }
 
-// ----- pinned lines ---------------------------------------------------------------
-
-/// The lines pinned in the Terminal Log Space `id`, in the order pinned.
-pub fn pins_of(w: Ws, id: u64) -> Vec<String> {
-    w.spaces.with(|v| {
-        v.iter().find(|e| e.id == id).and_then(|e| e.sources.iter().find_map(|s| if let SourceSpec::Terminal { pins, .. } = s { Some(pins.lines().to_vec()) } else { None })).unwrap_or_default()
-    })
-}
+// ----- the saved source ------------------------------------------------------------
 
 /// Changes the Terminal source of the Log Space `id` as `f` says.
 fn edit_spec(w: Ws, id: u64, f: impl FnOnce(&mut Pins, &mut Option<String>)) {
@@ -264,30 +208,6 @@ fn edit_spec(w: Ws, id: u64, f: impl FnOnce(&mut Pins, &mut Option<String>)) {
             *fo = folder;
         }
     });
-}
-
-/// Pins the line typed (or the last command), a chip on the panel.
-pub fn pin(w: Ws, line: &str) {
-    let Some((id, _)) = shown(w) else { return };
-    edit_spec(w, id, |pins, _| {
-        pins.pin(line);
-    });
-}
-
-pub fn unpin(w: Ws, line: &str) {
-    let Some((id, _)) = shown(w) else { return };
-    edit_spec(w, id, |pins, _| pins.unpin(line));
-}
-
-/// A chip: types the line and presses Enter, as if typed.
-pub fn run_pinned(w: Ws, line: &str) {
-    let Some((_, state)) = shown(w) else { return };
-    // A command is running: the chip waits for the prompt, it is not typed into the program.
-    if state.phase == Phase::Running {
-        w.say("A command is running: stop it (⌃C) to run another".to_string());
-        return;
-    }
-    submit(w, line);
 }
 
 // ----- the name -------------------------------------------------------------------
@@ -394,7 +314,7 @@ pub(super) fn end(w: Ws, id: u64) {
 
 /// What a Log Space that is gone leaves behind in this module.
 pub(super) fn forget(id: u64) {
-    HISTORIES.with(|h| drop(h.borrow_mut().remove(&id)));
+    LAST_COMMAND.with(|h| drop(h.borrow_mut().remove(&id)));
     HINTED.with(|h| drop(h.borrow_mut().remove(&id)));
     PENDING_SINCE.with(|h| drop(h.borrow_mut().remove(&id)));
 }

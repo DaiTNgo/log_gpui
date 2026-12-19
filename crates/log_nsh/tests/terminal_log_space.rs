@@ -1,10 +1,12 @@
 //! The Terminal Log Space (openspec `terminal-log-space`, headless `nsh-testing`):
 //! the Open picker's "Terminal…" makes a Log Space whose source is a shell in
-//! a pty on this computer; a command typed in its floating panel runs there
-//! and its output is the log; Stop, the name, raw keys while a command runs,
-//! the panel's open/collapse, and closing the tab ending what runs. Its own
-//! test binary: the config folder is per process. macOS or Linux with a
-//! `zsh` or `bash` (the pty runs the user's shell).
+//! a pty on this computer; its floating panel is a terminal that shows what
+//! the shell draws at its prompt and takes the keys straight to the shell;
+//! what a command prints is the log, never the panel's screen. Stop, the name,
+//! keys while a command runs, Tab (the shell's own), the panel's open and
+//! collapse, the ssh hint, and closing the tab ending what runs. Its own test
+//! binary: the config folder is per process. macOS or Linux with a `zsh` or
+//! `bash` (the pty runs the user's shell).
 
 #![cfg(unix)]
 
@@ -53,12 +55,10 @@ fn press(app: &mut Headless, id: &str) {
     settle(app, 150);
 }
 
-/// Types `line` at the Log Terminal's prompt and presses Enter.
+/// Types `line` into the panel's screen, as keys, and presses Enter.
 fn run_line(app: &mut Headless, line: &str) {
-    app.type_text("id:log-terminal-input", line).unwrap();
-    settle(app, 100);
-    app.submit("id:log-terminal-input").unwrap();
-    settle(app, 200);
+    app.type_text("id:log-terminal-screen", &format!("{line}\n")).unwrap();
+    settle(app, 300);
 }
 
 fn alive(pid: u32) -> bool {
@@ -92,7 +92,8 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     press(&mut app, "pk-terminal");
     assert!(!shows(&app, "id:picker"));
     until(&mut app, "the panel and the button", |a| shows(a, "id:log-terminal") && shows(a, "id:live-terminal"));
-    until(&mut app, "the shell is up", |a| shows(a, "id:log-terminal-prompt") && !has(a, "Starting the shell…"));
+    until(&mut app, "the shell is up", |a| shows(a, "id:log-terminal-screen") && !has(a, "Starting the shell…"));
+    settle(&mut app, 500);
 
     // ---- A command: its output is the log, and the Log Space is named after it.
     run_line(&mut app, "echo hello-from-the-pty");
@@ -107,16 +108,20 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     assert!(has(&app, "hello-from-the-pty"), "the lines of the first Run stay: {:?}", texts(&app));
     until(&mut app, "a Break says it stopped", |a| mentions(a, "stopped"));
 
-    // ---- A program that reads: what is typed goes to it as keys, and the line is not kept in the field.
+    // ---- A program that reads: what is typed goes to it as keys.
     run_line(&mut app, "cat");
     until(&mut app, "cat runs", |a| shows(a, "id:log-terminal-stop"));
-    app.type_text("id:log-terminal-input", "raw-words").unwrap();
-    settle(&mut app, 150);
-    app.submit("id:log-terminal-input").unwrap();
+    app.type_text("id:log-terminal-screen", "raw-words\n").unwrap();
     until(&mut app, "cat printed what it was sent", |a| has(a, "raw-words"));
     // ⌃D is the program's: end of input, cat leaves.
     app.press_key("ctrl+d").unwrap();
     until(&mut app, "cat ended on ⌃D", |a| !shows(a, "id:log-terminal-stop"));
+
+    // ---- What a command prints is the log, not the panel's screen: the line typed is on the screen, its output only once (the log's row).
+    run_line(&mut app, "echo mark-$((1+2))");
+    until(&mut app, "the output row", |a| has(a, "mark-3"));
+    settle(&mut app, 500);
+    assert_eq!(texts(&app).iter().filter(|t| t.contains("mark-3")).count(), 1, "the output is not drawn on the screen too: {:?}", texts(&app));
 
     // ---- The button collapses the panel and opens it again; nothing else moves.
     press(&mut app, "live-terminal");
@@ -129,43 +134,38 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     assert!(shows(&app, "id:log-terminal"));
     press(&mut app, "log-terminal-size");
 
-    // ---- Keys: ⌃` collapses a panel whose field has the focus; Esc only gives the focus back; ⌃` opens it with the focus.
-    app.type_text("id:log-terminal-input", "x").unwrap();
-    app.clear("id:log-terminal-input").unwrap();
+    // ---- What is typed at the prompt is drawn by the shell on the screen (not yet run, so it is on no log row); ⌃U is the shell's: it clears the line.
+    app.type_text("id:log-terminal-screen", "echo partial-typed").unwrap();
+    until(&mut app, "the shell's echo on the screen", |a| mentions(a, "echo partial-typed"));
+    assert!(!texts(&app).iter().any(|t| t.contains("▶ echo partial-typed")), "not run");
+    app.press_key("ctrl+u").unwrap();
+    until(&mut app, "the shell cleared its line", |a| !mentions(a, "echo partial-typed"));
+
+    // ---- Keys: Esc is the shell's (the panel stays); ⌃` collapses the panel and opens it with the keys in its screen.
     app.press_key("escape").unwrap();
     settle(&mut app, 200);
-    assert!(shows(&app, "id:log-terminal"), "Esc leaves the panel open: {:?}", texts(&app));
-    app.press_key("ctrl+`").unwrap();
-    settle(&mut app, 200);
-    assert!(shows(&app, "id:log-terminal"), "⌃` with the focus elsewhere only focuses it: {:?}", texts(&app));
-    app.press_key("ctrl+`").unwrap();
-    settle(&mut app, 200);
-    assert!(!shows(&app, "id:log-terminal"), "⌃` with the focus in it collapses it");
-    app.press_key("ctrl+`").unwrap();
+    assert!(shows(&app, "id:log-terminal"), "Esc goes to the shell and leaves the panel open: {:?}", texts(&app));
+    // (zsh waits a moment after Esc for the key that goes with it.)
+    settle(&mut app, 800);
+    app.press_key("ctrl+u").unwrap();
     settle(&mut app, 300);
+    app.press_key("ctrl+`").unwrap();
+    settle(&mut app, 200);
+    assert!(!shows(&app, "id:log-terminal"), "⌃` collapses it");
+    app.press_key("ctrl+`").unwrap();
+    settle(&mut app, 400);
     assert!(shows(&app, "id:log-terminal"), "⌃` opens it again");
 
-    // ---- Tab completes the last word with the names the shell's folder has: one name whole, several as a list.
+    // ---- Tab is the shell's own: it completes the line, and the command runs with the completed name.
     let comp = root.join("comp");
     std::fs::create_dir_all(comp.join("alpha-dir")).unwrap();
-    std::fs::write(comp.join("beta-one.txt"), "").unwrap();
-    std::fs::write(comp.join("beta-two.txt"), "").unwrap();
-    app.clear("id:log-terminal-input").unwrap();
-    app.type_text("id:log-terminal-input", &format!("ls {}/alph", comp.display())).unwrap();
-    settle(&mut app, 100);
+    std::fs::write(comp.join("alpha-dir/inside-the-dir.txt"), "").unwrap();
+    app.type_text("id:log-terminal-screen", &format!("ls {}/alph", comp.display())).unwrap();
+    settle(&mut app, 300);
     app.press_key("tab").unwrap();
-    until(&mut app, "one name completes whole", |a| a.screen().input_text("id:log-terminal-input") == Ok(Some(format!("ls {}/alpha-dir/", comp.display()).as_str())));
-    app.clear("id:log-terminal-input").unwrap();
-    app.type_text("id:log-terminal-input", &format!("ls {}/bet", comp.display())).unwrap();
-    settle(&mut app, 100);
-    app.press_key("tab").unwrap();
-    until(&mut app, "several names open a list", |a| shows(a, "id:log-terminal-comp-0") && shows(a, "id:log-terminal-comp-1"));
-    assert_eq!(app.screen().input_text("id:log-terminal-input"), Ok(Some(format!("ls {}/beta-", comp.display()).as_str())), "what they share is put in the line");
-    app.press_key("down").unwrap();
-    app.press_key("tab").unwrap();
-    until(&mut app, "Tab takes the one picked", |a| a.screen().input_text("id:log-terminal-input") == Ok(Some(format!("ls {}/beta-two.txt ", comp.display()).as_str())));
-    assert!(!shows(&app, "id:log-terminal-comp-0"), "the list closed");
-    app.clear("id:log-terminal-input").unwrap();
+    settle(&mut app, 600);
+    app.press_key("enter").unwrap();
+    until(&mut app, "ls listed the folder Tab completed", |a| has(a, "inside-the-dir.txt"));
 
     // ---- A line that starts `ssh` to a host no Device has: a chip offers to save it; it opens Add Device and runs nothing more.
     run_line(&mut app, "ssh deploy@nosuch-host.invalid true");
@@ -181,15 +181,6 @@ fn a_terminal_log_space_runs_commands_and_their_output_is_the_log() {
     run_line(&mut app, "ssh deploy@nosuch-host.invalid true");
     settle(&mut app, 500);
     assert!(!shows(&app, "id:log-terminal-ssh-hint"), "offered once per host");
-
-    // ---- Pinned chips: a line typed is pinned, and a chip runs it.
-    app.type_text("id:log-terminal-input", "echo pinned-one").unwrap();
-    settle(&mut app, 100);
-    press(&mut app, "log-terminal-pin-add");
-    assert!(shows(&app, "id:log-terminal-pin-0"), "{:?}", texts(&app));
-    app.clear("id:log-terminal-input").unwrap();
-    press(&mut app, "log-terminal-pin-0");
-    until(&mut app, "the chip ran its line", |a| has(a, "pinned-one"));
 
     // ---- Closing the tab ends the shell and what runs in it (task 5.2).
     let pid_file = root.join("pid");

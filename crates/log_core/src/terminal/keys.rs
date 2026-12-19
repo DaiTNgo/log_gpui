@@ -1,59 +1,13 @@
 //! What the app needs to know about a Log Terminal that is not a screen
-//! (openspec change `terminal-log-space`): the bytes a key sends to a running
-//! program (D3), the `ssh` hint (D13), the name a command gives its Log Space
-//! (D18) and when the program waits for input (the blinking button).
+//! (openspec change `terminal-log-space`): the `ssh` hint (D13), the name a
+//! command gives its Log Space (D18) and when the program waits for input
+//! (the blinking button). Keys are not here: the screen's terminal sends them.
 
 use std::time::Duration;
 
 /// How long a pending line may stand with no output after it before the
 /// program is taken to wait for input.
 pub const WAIT_QUIET: Duration = Duration::from_secs(1);
-
-/// What a key sends to the running program in raw mode, as a terminal does.
-/// `key` is the key's name as the Keymap writes it (`"up"`, `"ctrl+d"`,
-/// `"enter"`). `None`: not sent (a key the app keeps, ⌃Z, or one with no
-/// terminal meaning).
-pub fn key_bytes(key: &str) -> Option<Vec<u8>> {
-    let key = key.to_ascii_lowercase();
-    let fixed: &[u8] = match key.as_str() {
-        "enter" | "return" => b"\r",
-        "backspace" => &[0x7f],
-        "tab" => b"\t",
-        "shift+tab" => b"\x1b[Z",
-        "up" | "arrowup" => b"\x1b[A",
-        "down" | "arrowdown" => b"\x1b[B",
-        "right" | "arrowright" => b"\x1b[C",
-        "left" | "arrowleft" => b"\x1b[D",
-        "home" => b"\x1b[H",
-        "end" => b"\x1b[F",
-        "delete" => b"\x1b[3~",
-        "pageup" => b"\x1b[5~",
-        "pagedown" => b"\x1b[6~",
-        "space" => b" ",
-        _ => &[],
-    };
-    if !fixed.is_empty() {
-        return Some(fixed.to_vec());
-    }
-    // ⌃letter is the letter's control code: ⌃C 0x03, ⌃D 0x04. ⌃Z is not sent
-    // (no job control).
-    let letter = key.strip_prefix("ctrl+")?;
-    let mut chars = letter.chars();
-    match (chars.next(), chars.next()) {
-        (Some(c @ 'a'..='z'), None) if c != 'z' => Some(vec![c as u8 - b'a' + 1]),
-        _ => None,
-    }
-}
-
-/// Whether ⌃Z was pressed: refused with a note, never sent.
-pub fn is_job_control(key: &str) -> bool {
-    key.eq_ignore_ascii_case("ctrl+z")
-}
-
-/// The bytes of text typed while a command runs, as the program gets it.
-pub fn text_bytes(text: &str) -> Vec<u8> {
-    text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
-}
 
 /// Where an `ssh` line goes: `ssh deploy@prod-2 tail -F …`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -132,32 +86,6 @@ pub fn waits_for_input(pending: &str, running: bool, quiet: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn keys_go_to_the_program_as_a_terminal_sends_them() {
-        assert_eq!(key_bytes("enter"), Some(b"\r".to_vec()));
-        assert_eq!(key_bytes("backspace"), Some(vec![0x7f]));
-        assert_eq!(key_bytes("up"), Some(b"\x1b[A".to_vec()));
-        assert_eq!(key_bytes("ctrl+c"), Some(vec![0x03]));
-        assert_eq!(key_bytes("ctrl+d"), Some(vec![0x04]));
-        assert_eq!(key_bytes("ctrl+a"), Some(vec![0x01]));
-    }
-
-    #[test]
-    fn control_z_is_not_sent_and_unknown_keys_are_not_either() {
-        assert_eq!(key_bytes("ctrl+z"), None);
-        assert!(is_job_control("ctrl+z"));
-        assert!(!is_job_control("ctrl+c"));
-        assert_eq!(key_bytes("f13"), None);
-        assert_eq!(key_bytes("ctrl+1"), None);
-    }
-
-    #[test]
-    fn typed_text_ends_its_lines_with_enter() {
-        assert_eq!(text_bytes("r"), b"r");
-        assert_eq!(text_bytes("a\nb"), b"a\rb");
-        assert_eq!(text_bytes("a\r\nb"), b"a\rb");
-    }
 
     #[test]
     fn an_ssh_line_names_its_host_user_and_port() {

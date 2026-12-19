@@ -174,6 +174,8 @@ pub struct TerminalState {
     pub note: String,
     /// What the rc file printed before the first prompt.
     pub greeting: String,
+    /// Moves on whenever the shell's screen changed: the app reads it again.
+    pub display_rev: u64,
 }
 
 /// The app's end of a Log Terminal.
@@ -203,6 +205,7 @@ impl Terminal {
             process_id: None,
             note: String::new(),
             greeting: String::new(),
+            display_rev: 0,
         }));
         let display = Arc::new(Mutex::new(DisplayBuf::default()));
         let actor = Actor::new(config, event_tx, state.clone(), display.clone());
@@ -446,6 +449,7 @@ impl Actor {
             Control::StopShell => {
                 self.kill_all();
                 self.display.lock().unwrap().clear();
+                self.state.lock().unwrap().display_rev += 1;
                 self.queued = None;
                 self.phase = Phase::Stopped;
                 self.kill_at = None;
@@ -530,6 +534,7 @@ impl Actor {
     /// Plain mode: the prompt the app draws, with the folder.
     async fn plain_prompt(&mut self) {
         self.display.lock().unwrap().clear();
+        self.state.lock().unwrap().display_rev += 1;
         let text = format!("{} › ", super::source::tilde(&self.folder));
         self.show(text.as_bytes()).await;
     }
@@ -540,6 +545,7 @@ impl Actor {
             return;
         }
         self.display.lock().unwrap().push(bytes);
+        self.state.lock().unwrap().display_rev += 1;
         self.emit(TerminalEvent::Display).await;
     }
 
@@ -722,6 +728,7 @@ impl Actor {
                 }
                 display.push(&shown);
                 drop(display);
+                self.state.lock().unwrap().display_rev += 1;
                 self.emit(TerminalEvent::Display).await;
             }
         }

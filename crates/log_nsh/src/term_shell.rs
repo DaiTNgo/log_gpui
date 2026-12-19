@@ -728,34 +728,6 @@ async fn complete_alone_on(key: &Key, d: Device, command: bool, word: String) ->
     Some((names, home))
 }
 
-/// What `word` completes to for a Log Terminal (this computer): its own
-/// command in `cwd`, the folder the shell is in ([`complete_alone`]); the
-/// names and `$HOME`. `None`: no answer within [`COMPLETE_WAIT`].
-pub(crate) async fn complete_local(cwd: String, command: bool, word: String) -> Option<(Vec<String>, Option<String>)> {
-    let script = complete_alone(command, &word, Some(&cwd));
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    std::thread::spawn(move || {
-        let r = std::process::Command::new("/bin/sh").arg("-c").arg(script).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
-        let _ = tx.send(r.ok().map(|o| o.stdout));
-    });
-    let got = tokio::select! {
-        biased;
-        r = rx.recv() => r.flatten(),
-        _ = timer(COMPLETE_WAIT) => None,
-    };
-    let text = String::from_utf8_lossy(&got?).into_owned();
-    let mut home = None;
-    let mut names = Vec::new();
-    for l in text.lines() {
-        match l.strip_prefix("\u{1e}HOME ") {
-            Some(h) => home = Some(h.to_string()),
-            None if !l.is_empty() => names.push(l.to_string()),
-            None => {}
-        }
-    }
-    Some((names, home))
-}
-
 /// The Log Space `id` was closed or went Dormant: its shells end.
 pub(crate) fn close_space(id: u64) {
     SLOTS.with(|s| {

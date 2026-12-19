@@ -5,7 +5,7 @@ Phần máy này của Open picker SHALL có mục "Terminal…". Mục này SHA
 
 #### Scenario: Tạo mới
 - **WHEN** người dùng chọn "Terminal…" trong Open picker
-- **THEN** không có hộp thoại nào, một Live Log Space mới tên "Terminal" mở ra, bảng Log Terminal đang mở với prompt `This Mac ~ ›` và ô nhập có focus
+- **THEN** không có hộp thoại nào, một Live Log Space mới tên "Terminal" mở ra, bảng Log Terminal đang mở với prompt `This Mac ~ ›` và phím nằm trong màn hình của nó
 
 #### Scenario: Follow output of a program vẫn còn
 - **WHEN** người dùng mở "Follow output of a program…"
@@ -78,35 +78,31 @@ Phần output sau ký tự xuống dòng cuối cùng (dòng chờ) SHALL hiện
 - **WHEN** lệnh in `Continue? (y/n)`, người dùng gõ `y`, và lệnh in xuống dòng
 - **THEN** `Continue? (y/n)` thành một dòng log và không còn là dòng chờ
 
-### Requirement: Hai chế độ nhập
-Khi shell đang ở prompt, ô nhập của bảng SHALL là ô sửa dòng của app, dùng chung thành phần với ô nhập của Terminal của Device: gõ, di chuyển con trỏ, ↑ ↓ gọi lại lịch sử, Tab hoàn thành tên lệnh, alias và file bằng cách hỏi chính shell (như Terminal của Device), và Enter gửi cả dòng cho shell. Khi một lệnh đang chạy và Log Terminal có focus, mỗi phím SHALL được gửi thẳng vào tiến trình qua pty, như terminal gửi: chữ, Enter, Backspace, phím mũi tên, ⌃C, ⌃D. Esc, các phím tắt có ⌘ và ⌃` SHALL vẫn thuộc về app. ⌃Z SHALL bị từ chối, kèm ghi chú rằng không có job control. Phím gõ trong lúc lệnh đang chạy SHALL NOT được lưu ở bất kỳ đâu, kể cả trong lịch sử.
+### Requirement: Phím đi thẳng vào shell
+Màn hình của bảng Log Terminal SHALL là một terminal chỉ vẽ những gì shell vẽ ngoài một lệnh (từ mốc A đến mốc C của OSC 133): prompt của chính shell, dòng đang sửa bằng bộ sửa dòng của shell, lịch sử và Tab hoàn thành của shell. Mọi phím SHALL được gửi thẳng vào shell qua pty như terminal gửi, cả ở prompt lẫn khi một lệnh đang chạy: chữ, Enter, Backspace, phím mũi tên, Tab, Esc, ⌃C, ⌃D. App SHALL giữ các phím tắt có ⌘ và ⌃`. Output của lệnh (từ mốc C đến mốc D) SHALL NOT được vẽ trên màn hình: nó là log. App SHALL NOT lưu phím đã gõ ở bất kỳ đâu. Khi shell đã dừng, Enter SHALL khởi động nó và phím khác SHALL không làm gì. Dòng lệnh SHALL đi cùng mốc C để app đặt tên Run và Log Space.
 
 #### Scenario: Hot reload
 - **WHEN** `flutter run` đang chạy, Log Terminal có focus, và người dùng nhấn `r`
 - **THEN** tiến trình nhận `r` mà không cần Enter
 
-#### Scenario: Mật khẩu không được lưu
-- **WHEN** người dùng gõ mật khẩu sau `Password:` rồi nhấn ↑ sau khi lệnh kết thúc
-- **THEN** ↑ gọi lại dòng lệnh, không phải mật khẩu
+#### Scenario: Tab là của shell
+- **WHEN** người dùng gõ `ls ~/alph` rồi nhấn Tab
+- **THEN** shell hoàn thành dòng trên màn hình, và Enter chạy dòng đã hoàn thành
 
-#### Scenario: Esc
-- **WHEN** lệnh đang chạy, Log Terminal có focus, và người dùng nhấn Esc
-- **THEN** focus về Main View, và tiến trình không nhận phím Esc
+#### Scenario: Output không nằm trên màn hình
+- **WHEN** người dùng chạy `echo mark-$((1+2))`
+- **THEN** `mark-3` chỉ có một dòng, trong Main View, và không được vẽ trên màn hình của bảng
+
+#### Scenario: Shell không có mốc
+- **WHEN** shell không gửi mốc OSC 133 nào (bash 3.2 của macOS)
+- **THEN** app tự sửa dòng (gõ, Backspace, ⌃C, Enter), vẽ prompt `This Mac ~ ›` và chạy mỗi dòng riêng
 
 ### Requirement: Focus và phím một chữ
-Trong một Terminal Log Space, ⌃` SHALL: mở bảng và đặt focus vào ô nhập khi bảng đang thu gọn; đặt focus vào ô nhập khi bảng đang mở mà focus ở chỗ khác; thu bảng lại khi ô nhập đang có focus. Esc SHALL trả focus về Main View và để bảng mở. Một ô nhập có focus SHALL được tính là ô nhập văn bản: phím tắt một chữ của Keymap SHALL NOT chạy khi nó có focus.
+Trong một Terminal Log Space, ⌃` SHALL mở bảng và đưa phím vào màn hình khi bảng đang thu gọn, và thu bảng lại khi bảng đang mở. Esc SHALL là phím của shell. Một màn hình có focus SHALL được tính là ô nhập văn bản: phím tắt một chữ của Keymap SHALL NOT chạy khi nó có focus. Hộp thoại Open SHALL ẩn bảng khi nó đang mở.
 
 #### Scenario: ⌃` hai lần
 - **WHEN** bảng đang thu gọn và người dùng nhấn ⌃` rồi nhấn ⌃` lần nữa
-- **THEN** lần đầu bảng mở và ô nhập có focus, lần sau bảng thu lại
-
-#### Scenario: r trong Main View
-- **WHEN** `flutter run` đang chạy và focus ở Main View, người dùng nhấn `r`
-- **THEN** app nhảy tới Break kế tiếp, và tiến trình không nhận `r`
-
-#### Scenario: r trong Log Terminal
-- **WHEN** người dùng nhấn ⌃` rồi nhấn `r`
-- **THEN** tiến trình nhận `r`, và Main View không đổi
+- **THEN** bảng mở với phím trong màn hình, rồi thu lại
 
 ### Requirement: Mỗi Terminal Log Space một shell trong pty
 Mỗi Terminal Log Space SHALL có đúng một shell của người dùng, chạy trong một pty trên máy này, ở dạng login shell tương tác. Trên macOS và Linux đó là `$SHELL`. Trên Windows đó là `pwsh`, hoặc Windows PowerShell 5.1 khi không có `pwsh`. Shell SHALL giữ thư mục, biến môi trường và alias từ lệnh này sang lệnh sau. Chiều rộng của pty SHALL theo chiều rộng của bảng ở cỡ đang dùng. Chương trình SHALL được chạy với các tệp khởi động của người dùng, và app SHALL NOT sửa các tệp đó.
@@ -188,12 +184,8 @@ Dòng của Terminal Log Space SHALL được ghi vào một tệp cache trong t
 - **WHEN** người dùng thoát app khi `npm run dev` đang chạy rồi mở app lại
 - **THEN** Terminal Log Space vẫn còn nhưng không có dòng nào, và bảng Log Terminal ghi "Shell stopped · Enter to start"
 
-### Requirement: Lịch sử và lệnh ghim
-Mỗi Terminal Log Space SHALL giữ 100 dòng lệnh mới nhất được gõ khi shell ở prompt, gọi lại bằng ↑ ↓. Lịch sử này SHALL chỉ có trong lần chạy này của app và SHALL NOT được ghi ra file. Một dòng SHALL ghim được thành chip trên bảng; nhấn chip thì app gõ dòng đó và nhấn Enter. Chip đã ghim SHALL được giữ cùng Log Space qua các lần khởi động lại. Terminal Command SHALL NOT chạy trong Log Terminal, và lệnh trong `.logviewer/commands.toml` của một Project SHALL NOT chạy trên máy này.
-
-#### Scenario: Chip
-- **WHEN** người dùng ghim `docker logs -f api` rồi nhấn vào chip
-- **THEN** lệnh chạy như khi được gõ vào
+### Requirement: Lịch sử
+Lịch sử lệnh SHALL là của shell. App SHALL NOT giữ lịch sử và SHALL NOT có chip lệnh ghim. Terminal Command SHALL NOT chạy trong Log Terminal, và lệnh trong `.logviewer/commands.toml` của một Project SHALL NOT chạy trên máy này.
 
 #### Scenario: Gõ một Terminal Command
 - **WHEN** người dùng gõ `/launch home` trong Log Terminal

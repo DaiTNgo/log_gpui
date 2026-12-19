@@ -1382,6 +1382,7 @@ fn show_info(w: Ws, id: u64) {
         terminal::sync_name(w, id, &info);
         if let Some(state) = info.files.iter().find(|f| f.what == Follow::Terminal).and_then(|f| f.terminal.as_ref()) {
             terminal::track_running(id, state);
+            terminal::command_seen(w, id, state);
         }
         w.live.info.update(|m| {
             m.insert(id, info);

@@ -56,9 +56,8 @@ fn press(app: &mut Headless, id: &str) {
 }
 
 fn run_line(app: &mut Headless, line: &str) {
-    app.type_text("id:log-terminal-input", line).unwrap();
+    app.type_text("id:log-terminal-screen", &format!("{line}\n")).unwrap();
     settle(app, 100);
-    app.submit("id:log-terminal-input").unwrap();
     settle(app, 200);
 }
 
@@ -79,7 +78,7 @@ fn terminal_space(app: &mut Headless) -> u64 {
     app.press_key("mod+o").unwrap();
     settle(app, 200);
     press(app, "pk-terminal");
-    until(app, "the panel", |a| shows(a, "id:log-terminal-input"));
+    until(app, "the panel", |a| shows(a, "id:log-terminal-screen"));
     newest_tab(app)
 }
 
@@ -117,7 +116,7 @@ fn a_terminal_log_space_ends_with_its_tab_and_runs_while_a_command_runs() {
 
     // ---- Two Terminal Log Spaces; the first runs a command and rests.
     let first = terminal_space(&mut app);
-    until(&mut app, "the shell is up", |a| shows(a, "id:log-terminal-prompt") && !has(a, "Starting the shell…"));
+    until(&mut app, "the shell is up", |a| shows(a, "id:log-terminal-screen") && !has(a, "Starting the shell…"));
     let shell_pid_file = root.join("shell.pid");
     run_line(&mut app, &format!("echo marker-one; cd /tmp; echo $$ > {}", shell_pid_file.display()));
     until(&mut app, "the command ended and left its line", |a| has(a, "marker-one") && pid_in(&shell_pid_file).is_some());
@@ -139,6 +138,13 @@ fn a_terminal_log_space_ends_with_its_tab_and_runs_while_a_command_runs() {
     press(&mut app, &format!("tab-{first}"));
     until(&mut app, "its lines from the cache", |a| has(a, "marker-one"));
     until(&mut app, "the shell is said to be stopped", |a| mentions(a, "Shell stopped"));
+    // Keys other than Enter do nothing to a stopped shell; Enter starts it, and a line is typed once it is up.
+    app.type_text("id:log-terminal-screen", "x").unwrap();
+    settle(&mut app, 300);
+    assert!(mentions(&app, "Shell stopped"), "a key does not start it");
+    app.press_key("enter").unwrap();
+    until(&mut app, "the shell is up", |a| !mentions(a, "Shell stopped") && !has(a, "Starting the shell…"));
+    settle(&mut app, 600);
     run_line(&mut app, "pwd");
     // (/tmp is /private/tmp on macOS.)
     until(&mut app, "the shell started again in the folder it was in", |a| has(a, "/tmp") || has(a, "/private/tmp"));
@@ -175,7 +181,7 @@ fn a_terminal_log_space_ends_with_its_tab_and_runs_while_a_command_runs() {
     assert!(has(&app, "marker-one"), "the Runs' lines are still there: {:?}", texts(&app));
     assert!(shows(&app, "id:live-sources") && shows(&app, "id:live-terminal"), "Sources shows beside the Terminal button now");
     press(&mut app, "live-terminal");
-    until(&mut app, "the panel opens again", |a| shows(a, "id:log-terminal-input"));
+    until(&mut app, "the panel opens again", |a| shows(a, "id:log-terminal-screen"));
 
     // ---- 5.2: while a command runs a note of it is kept for the next start (a crash leaves it); it goes when the command ends.
     let notes = || -> Vec<String> {

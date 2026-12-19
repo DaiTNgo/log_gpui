@@ -61,3 +61,8 @@ What ran for real, in a pty, through the code of `log_core::terminal` (`tests/te
 - **No marks:** told by quiet, not by a fixed 2 s after spawn: a shell with no mark after 2 s without any byte (10 s at most) gives none. A slow rc file that keeps printing is not mistaken for one.
 - **Typed echo:** the tty echoes what is typed while a command runs, which ends the line of a question (`Continue? (y/n) y`); it is kept, as in a terminal window.
 - **Not done:** PowerShell 7 and 5.1 (the script is written, untried), ConPTY and the Job Object on Windows, the Cloud PC.
+
+## Amendment 2026-12-19: keys go straight to the shell
+
+The first version drew the app's own line editor at the prompt and sent raw keys only while a command ran. The user decided the Log Terminal should work as the Device tab's Shell does: **keys go straight to the shell**, at the prompt too. The panel's screen is a terminal that shows only what the shell draws outside a command (the prompt and the line being edited); what a command prints is the log and is never drawn there. "No terminal emulator" in the Consequences above holds for the log (the filter still strips escapes and rewrites lines); the panel's screen uses the emulator the Device tab already has. The app's custom suggestions stay in the Bottom View Terminal. See design D3, D4 and D10.
+
