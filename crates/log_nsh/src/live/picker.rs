@@ -413,6 +413,7 @@ fn names_of(what: &[Follow]) -> Vec<String> {
             Follow::Tab(url) => crate::device::browser_url::host_path(url),
             Follow::UrlPattern(p) => crate::device::browser_url::pattern_text(p),
             Follow::Logcat(spec) => spec.name("").trim_start_matches(':').to_string(),
+            Follow::Terminal => "Terminal".to_string(),
         })
         .collect()
 }

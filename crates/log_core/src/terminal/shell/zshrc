@@ -1,0 +1,88 @@
+# Log viewer: Log Terminal shell integration for zsh.
+if [[ -f "$__log_user_zdotdir/.zshrc" ]]; then
+  ZDOTDIR="$__log_user_zdotdir"
+  source "$__log_user_zdotdir/.zshrc"
+fi
+
+# OSC 133 marks (A prompt, B command line, C output, D;exit) and OSC 7.
+__log_ran=
+__log_sent_pwd=
+__log_sent_enc=
+
+__log_encode_pwd() {
+  emulate -L zsh
+  local LC_ALL=C s=$PWD out= c i
+  for (( i = 1; i <= ${#s}; i++ )); do
+    c=${s[i]}
+    if [[ $c == [a-zA-Z0-9/._~-] ]]; then
+      out+=$c
+    else
+      out+=$(printf '%%%02X' "'$c")
+    fi
+  done
+  REPLY=$out
+}
+
+# First among the precmd hooks, so that $? is the command's.
+__log_precmd_first() {
+  local ec=$?
+  if [[ -n $__log_ran ]]; then
+    printf '\e]133;D;%s\a' "$ec"
+  fi
+  __log_ran=
+  if [[ $PWD != $__log_sent_pwd ]]; then
+    __log_encode_pwd
+    __log_sent_pwd=$PWD
+    __log_sent_enc=$REPLY
+  fi
+  printf '\e]7;file://%s%s\a' "${HOST:-localhost}" "$__log_sent_enc"
+  return $ec
+}
+
+# Last: the prompt is drawn after it.
+__log_precmd_last() {
+  local ec=$?
+  printf '\e]133;A\a'
+  local b=$'%{\e]133;B\a%}'
+  if [[ $PS1 != *"$b" ]]; then
+    PS1="$PS1$b"
+  fi
+  return $ec
+}
+
+# The command line goes with the C mark, percent-coded (the app takes the
+# name of a Run from it: the keys do not pass through the app).
+__log_encode_cmd() {
+  emulate -L zsh
+  local LC_ALL=C s=${1[1,2000]} out= c i
+  for (( i = 1; i <= ${#s}; i++ )); do
+    c=${s[i]}
+    if [[ $c == [a-zA-Z0-9/._~-] ]]; then
+      out+=$c
+    else
+      out+=$(printf '%%%02X' "'$c")
+    fi
+  done
+  REPLY=$out
+}
+
+__log_preexec() {
+  __log_ran=1
+  __log_encode_cmd "$1"
+  printf '\e]133;C;%s\a' "$REPLY"
+}
+
+# zsh prints a "%" and padding before the precmd hooks when the output did not
+# end in a newline; that would land in the output, before the D mark.
+unsetopt PROMPT_SP
+PROMPT_EOL_MARK=
+
+precmd_functions=(__log_precmd_first ${precmd_functions:#__log_precmd_*} __log_precmd_last)
+preexec_functions=(${preexec_functions:#__log_preexec} __log_preexec)
+
+if [[ -n $LOG_USER_ZDOTDIR ]]; then
+  ZDOTDIR="$LOG_USER_ZDOTDIR"
+else
+  unset ZDOTDIR
+fi
+unset LOG_USER_ZDOTDIR __log_our_zdotdir

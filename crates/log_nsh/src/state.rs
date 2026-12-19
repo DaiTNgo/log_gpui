@@ -70,6 +70,9 @@ pub enum Undo {
     /// changed in Sources: the offsets of every Device and the switch as they
     /// were before the press (or the run of presses that followed one another).
     Clock { id: u64, offsets: BTreeMap<String, i64>, raw: bool },
+    /// Clear on a Terminal Log Space `id`: its lines and Breaks, to put back
+    /// (what a command that still runs wrote since stays below them).
+    Cleared { id: u64, kept: Vec<crate::live::held::ClearedText> },
 }
 
 /// What Remove Log Space took away, for its Undo.
@@ -1374,6 +1377,7 @@ impl Ws {
             Undo::ViewHighlights { view, space, before } => crate::agent_group::put_highlights_back(self, view, space, *before),
             Undo::Format { id, space, files, live } => crate::log_format_ui::put_formats_back(self, id, space, files, live),
             Undo::Clock { id, offsets, raw } => crate::live::sources::put_clock_back(self, id, offsets, raw),
+            Undo::Cleared { id, kept } => crate::live::put_cleared_back(self, id, kept),
         }
         toast.set(None);
     }

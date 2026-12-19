@@ -26,6 +26,8 @@ pub mod logcat_edit;
 pub mod new_lines;
 pub mod picker;
 pub mod sources;
+pub mod terminal;
+pub mod terminal_ui;
 pub mod ui;
 pub mod watch;
 
@@ -150,6 +152,8 @@ pub struct FileInfo {
     /// A Logcat of apps: its running processes, `(pid, full name)` by pid
     /// (`held::LiveFile::processes`).
     pub processes: Vec<(u32, String)>,
+    /// A Log Terminal: where its shell stands, for the panel and the button.
+    pub terminal: Option<log_core::terminal::TerminalState>,
 }
 
 /// What a Live Log Space shows, for the top bar, the Breaks and the status bar.
@@ -206,6 +210,8 @@ pub struct Live {
     pub(crate) new_lines: Signal<HashSet<u64>>,
     /// The Sources panel of the log tab's top bar (`sources`).
     pub sources: sources::SourcesState,
+    /// The Log Terminal's panel and button (`terminal_ui`).
+    pub terminal: terminal_ui::TerminalUi,
 }
 
 impl Default for Live {
@@ -216,7 +222,7 @@ impl Default for Live {
 
 impl Live {
     pub fn new() -> Self {
-        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), view_rows: signal(None), pk: picker::PkState::new(), android: android::AndroidState::new(), logcat_edit: logcat_edit::LogcatEdit::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new() }
+        Live { info: signal(HashMap::new()), at_end: signal(true), unseen: signal(0), view_rows: signal(None), pk: picker::PkState::new(), android: android::AndroidState::new(), logcat_edit: logcat_edit::LogcatEdit::new(), edit: edit::EditState::new(), running: signal(false), signin: signal(None), seen: signal(HashMap::new()), new_lines: signal(HashSet::new()), sources: sources::SourcesState::new(), terminal: terminal_ui::TerminalUi::new() }
     }
 }
 
@@ -441,6 +447,8 @@ fn local_source(f: &Follow, window: usize) -> Result<log_core::live::SourceHandl
     match f {
         Follow::File(p) => Ok(log_core::live::LocalFileSource::new(p, tail_offset(std::path::Path::new(p), window)).spawn()),
         Follow::Command(_) | Follow::Logcat(_) => Err(format!("{} runs no commands as a log", crate::os_words::this_computer_here())),
+        // Started by `terminal::make`, with its link.
+        Follow::Terminal => Err("A Log Terminal is made with Terminal…".to_string()),
         Follow::Tab(_) | Follow::UrlPattern(_) => Err(format!("{} has no browser to read: tabs are read from a Device Browser", crate::os_words::this_computer_here())),
     }
 }
@@ -485,6 +493,7 @@ fn follow_open(
         return None;
     }
     let lim = limits(w);
+    let followed_terminal = what.iter().any(|(f, _)| *f == Follow::Terminal);
     let into = into.filter(|id| is_live(w, *id) || closed_live(w, *id));
     // A Live Log Space follows files on any Device, this computer's included
     // (multi-device-live-space): nothing says another Device's files cannot join it.
@@ -534,6 +543,7 @@ fn follow_open(
                 Follow::Tab(url) => crate::device::browser_url::host_path(url),
                 Follow::UrlPattern(p) => crate::device::browser_url::pattern_text(p),
                 Follow::Logcat(spec) => spec.name("").trim_start_matches(':').to_string(),
+                Follow::Terminal => "Terminal".to_string(),
             };
             // A file already followed here is not followed twice.
             if ls.follows(device, &f) || joining.iter().any(|x: &LiveFile| x.what == f) {
@@ -548,7 +558,13 @@ fn follow_open(
                         followed.push(source_of(device, &f, start));
                     }
                     taken.push((name.clone(), on.clone()));
-                    joining.push(cached(LiveFile::new(name.clone(), device.to_string(), f, handle, options, lim.window).with_own(own), id, lim.window));
+                    let mut file = LiveFile::new(name.clone(), device.to_string(), f.clone(), handle, options, lim.window).with_own(own);
+                    if f == Follow::Terminal
+                        && let Some(link) = terminal::take_link()
+                    {
+                        file = file.with_terminal(link);
+                    }
+                    joining.push(cached(file, id, lim.window));
                     added.push(name);
                 }
                 Err(e) => failed.push(format!("{base}: {e}")),
@@ -581,8 +597,11 @@ fn follow_open(
         w.live.at_end.set(true);
         w.live.unseen.set(0);
     }
-    let into_text = if into.is_some() { space_name.clone() } else { format!("a new Live Log Space “{space_name}”") };
-    w.say(format!("Following {} of {} in {into_text}", added.join(", "), shown_device_here(device)));
+    // A Log Terminal says nothing: its panel opens, and that is the answer.
+    if !followed_terminal {
+        let into_text = if into.is_some() { space_name.clone() } else { format!("a new Live Log Space “{space_name}”") };
+        w.say(format!("Following {} of {} in {into_text}", added.join(", "), shown_device_here(device)));
+    }
     Some(id)
 }
 
@@ -653,8 +672,15 @@ pub fn sweep_old_runs() -> usize {
     gone
 }
 
+/// The links of every Log Terminal read now (quitting stops them all).
+pub(crate) fn all_terminal_links() -> Vec<log_core::terminal::TerminalLink> {
+    SPACES.with(|s| s.borrow().values().flat_map(|ls| lock(ls).files.iter().filter_map(|f| f.terminal.clone()).collect::<Vec<_>>()).collect())
+}
+
 /// The app quits: every Remote Cache of this run closes and goes.
 pub fn quit_caches() {
+    // The shells and what they run end first, at once and without a question.
+    terminal::quit();
     SPACES.with(|s| {
         for ls in s.borrow().values() {
             lock(ls).files.clear();
@@ -672,12 +698,14 @@ pub fn quit_caches() {
 /// tenth of the Live Window. Any other file keeps them in memory.
 pub(crate) fn cached(f: LiveFile, id: u64, window: usize) -> LiveFile {
     use log_core::remote::cache::{CacheTarget, dir_for};
-    if f.device == LOCAL_DEVICE {
+    if f.device == LOCAL_DEVICE && f.what != Follow::Terminal {
         return f;
     }
     let target = match &f.what {
         Follow::File(p) => CacheTarget::File { path: format!("{}\0{p}", f.device) },
         Follow::Command(c) => CacheTarget::Command { command: format!("{}\0${c}", f.device) },
+        // The lines of a Log Terminal stay on disk for this run of the app only, as every Remote Cache does.
+        Follow::Terminal => CacheTarget::Command { command: format!("{}\0$terminal", f.device) },
         _ => return f,
     };
     let server = id.to_string();
@@ -698,6 +726,7 @@ fn source_of(device: &str, f: &Follow, start: Option<String>) -> SourceSpec {
         Follow::Tab(url) => SourceSpec::BrowserTab { device: device.to_string(), url: url.clone(), last_url: url.clone() },
         Follow::UrlPattern(p) => SourceSpec::UrlPattern { device: device.to_string(), pattern: p.clone() },
         Follow::Logcat(spec) => SourceSpec::Logcat { device: device.to_string(), buffers: spec.buffers.clone(), packages: spec.apps(), advanced: spec.advanced.clone() },
+        Follow::Terminal => SourceSpec::Terminal { pins: Default::default(), folder: None },
     }
 }
 
@@ -709,6 +738,7 @@ fn is_source_of(s: &SourceSpec, device: &str, f: &Follow) -> bool {
         (SourceSpec::BrowserTab { device: d, url, .. }, Follow::Tab(u)) => d == device && url == u,
         (SourceSpec::UrlPattern { device: d, pattern }, Follow::UrlPattern(p)) => d == device && pattern == p,
         (SourceSpec::Logcat { device: d, buffers, packages, advanced }, Follow::Logcat(spec)) => d == device && *buffers == spec.buffers && *packages == spec.apps() && *advanced == spec.advanced,
+        (SourceSpec::Terminal { .. }, Follow::Terminal) => true,
         _ => false,
     }
 }
@@ -748,6 +778,7 @@ pub fn reopen(w: Ws, id: u64) {
     let mut by_device: Vec<(String, Vec<(Follow, Option<String>)>)> = Vec::new();
     let mut globs = Vec::new();
     let mut browsers: Vec<SourceSpec> = Vec::new();
+    let mut terminals: Vec<Option<String>> = Vec::new();
     for s in sources {
         let (device, what) = match s {
             SourceSpec::RemoteFile { device, path, starting_time } => (device, (Follow::File(path), starting_time)),
@@ -762,6 +793,11 @@ pub fn reopen(w: Ws, id: u64) {
                 browsers.push(b);
                 continue;
             }
+            // A Log Terminal: its shell does not start by itself (D11).
+            SourceSpec::Terminal { folder, .. } => {
+                terminals.push(folder);
+                continue;
+            }
             _ => continue,
         };
         match by_device.iter_mut().find(|(d, _)| *d == device) {
@@ -769,9 +805,12 @@ pub fn reopen(w: Ws, id: u64) {
             None => by_device.push((device, vec![what])),
         }
     }
-    if by_device.is_empty() && globs.is_empty() && browsers.is_empty() {
+    if by_device.is_empty() && globs.is_empty() && browsers.is_empty() && terminals.is_empty() {
         w.say(format!("Could not open {name}: it follows nothing"));
         return;
+    }
+    for folder in terminals {
+        terminal::reopen(w, id, folder);
     }
     for (device, what) in by_device {
         follow_with(w, &device, what, Some(id), None, false);
@@ -794,6 +833,8 @@ pub fn reopen(w: Ws, id: u64) {
 /// from its sources ([`reopen`]).
 pub fn stop(w: Ws, id: u64) {
     crate::activity::record("live-stop", "a Live Log Space stopped reading".to_string());
+    terminal::end(w, id);
+    terminal::forget(id);
     end_shells(w, id);
     let mut left = let_go_lines(w, id);
     // A Dormant one held nothing: its Devices are those it follows on.
@@ -817,6 +858,8 @@ pub fn stop(w: Ws, id: u64) {
 /// again from its sources ([`reopen`]).
 pub fn let_go(w: Ws, id: u64) {
     crate::activity::record("live-dormant", "a Live Log Space went Dormant".to_string());
+    // A Log Terminal's shell ends; its lines stay in its Remote Cache and its folder in the Log Space.
+    terminal::end(w, id);
     end_shells(w, id);
     let mut left = match sleep_space(w, id) {
         Some(devices) => devices,
@@ -885,6 +928,10 @@ fn wake_space(w: Ws, id: u64) -> bool {
     let window = limits(w).window;
     let sources = w.spaces.with_untracked(|v| v.iter().find(|e| e.id == id).map(|e| e.sources.clone()).unwrap_or_default());
     lock(&ls).wake(|f, resume| {
+        // A Log Terminal wakes without its shell: the first line typed starts it again.
+        if f.what == Follow::Terminal {
+            return Ok(terminal::wake_source(f));
+        }
         let Some(d) = w.dev.get(&f.device) else { return Err(format!("No Device called {}", f.device)) };
         // Read from scratch: from its Starting Time, as it was followed.
         let start = sources.iter().find_map(|s| match s {
@@ -1367,6 +1414,12 @@ fn show_info(w: Ws, id: u64) {
     let space = w.loaded_space_untracked(id).map(|s| s.space);
     let Some(info) = read_space(id, |ls| info_of(ls, space.as_deref())) else { return };
     if w.live.info.with_untracked(|m| m.get(&id) != Some(&info)) {
+        // A Terminal Log Space is named after the command it runs.
+        terminal::sync_name(w, id, &info);
+        if let Some(state) = info.files.iter().find(|f| f.what == Follow::Terminal).and_then(|f| f.terminal.as_ref()) {
+            terminal::track_running(id, state);
+            terminal::command_seen(w, id, state);
+        }
         w.live.info.update(|m| {
             m.insert(id, info);
         });
@@ -1509,6 +1562,7 @@ fn info_of(ls: &LiveSpace, space: Option<&crate::space::Space>) -> Info {
                 errors: f.errors,
                 arrival: f.arrival_time(),
                 processes: f.processes.clone(),
+                terminal: f.terminal.as_ref().map(|l| l.state()),
             })
             .collect(),
         offsets: sources::devices_in(ls).into_iter().map(|d| (d.clone(), ls.clock_offset(&d))).collect(),
@@ -1897,12 +1951,30 @@ pub fn remove_file(w: Ws, id: u64, i: usize) -> bool {
 pub fn clear(w: Ws) {
     let name = w.space_name();
     let mut freed = 0;
-    if on_shown(w, |ls| freed = ls.clear()) {
+    // A Log Terminal's lines are not on any disk but its cache, which Clear empties: they are kept to put back.
+    let mut kept = Vec::new();
+    let id = shown(w).map(|(id, _, _)| id);
+    if on_shown(w, |ls| {
+        kept = ls.text_to_keep();
+        freed = ls.clear();
+    }) {
         w.selected.set(None);
         w.marks.lines.set(Vec::new());
+        if let (Some(id), false) = (id, kept.is_empty()) {
+            w.did(format!("Cleared {name} — {} lines freed; the shell and what runs in it go on", held::grouped(freed)), crate::state::Undo::Cleared { id, kept });
+            return;
+        }
         // Every Device the space follows files on (it may follow several).
         let device = shown(w).map(|(_, _, i)| device_states_of(&i).into_iter().map(|(d, _)| shown_device_here(&d)).collect::<Vec<_>>().join(", ")).unwrap_or_default();
         w.say(format!("Cleared {name} — {} lines freed; the file{} on {device} unchanged", held::grouped(freed), if shown(w).is_some_and(|(_, _, i)| i.files.len() > 1) { "s are" } else { " is" }));
+    }
+}
+
+/// ⌘Z after Clear on a Terminal Log Space: its lines and Breaks come back.
+pub fn put_cleared_back(w: Ws, id: u64, kept: Vec<held::ClearedText>) {
+    let mut put = 0;
+    if with_space(id, |ls| put = ls.put_back(&kept)).is_some() && put > 0 {
+        tick_space(w, id, true);
     }
 }
 
@@ -2029,6 +2101,7 @@ pub fn install(w: Ws) {
     picker::install_leave(w);
     install_sign_in_owner(w);
     watch::install(w);
+    terminal_ui::install(w);
     new_lines::install(w);
     edit::install(w);
     crate::copy_one_file::install(w);

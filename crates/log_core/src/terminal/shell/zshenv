@@ -1,0 +1,10 @@
+# Log viewer: Log Terminal shell integration for zsh (read through ZDOTDIR).
+# The user's own files are read as zsh would read them; nothing of theirs is
+# edited. LOG_USER_ZDOTDIR is the user's ZDOTDIR when they had one.
+__log_user_zdotdir="${LOG_USER_ZDOTDIR:-$HOME}"
+__log_our_zdotdir="$ZDOTDIR"
+ZDOTDIR="$__log_user_zdotdir"
+[[ -f "$ZDOTDIR/.zshenv" ]] && source "$ZDOTDIR/.zshenv"
+# The user's .zshenv may have moved ZDOTDIR itself.
+__log_user_zdotdir="$ZDOTDIR"
+ZDOTDIR="$__log_our_zdotdir"

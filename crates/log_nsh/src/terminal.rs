@@ -250,7 +250,7 @@ pub fn prompt_dir(dir: &str, home: &str) -> String {
 }
 
 /// The prompt row under the console: one of a kind (the field and its inset).
-const PROMPT_H: f32 = 34.0;
+const PROMPT_H: f32 = crate::term_input::PROMPT_H;
 /// The "Save as" field: one of a kind, room for a command's name.
 const SAVE_NAME_W: f32 = 130.0;
 /// The `/` list: its width, how far above the field's row it opens (the
@@ -1530,18 +1530,13 @@ fn prompt_row(w: Ws) -> View {
                 .test_id("term-prompt"),
         )
         .child(
-            input()
-                .flex_1()
-                .font_family(crate::kit::mono_family())
-                .text_size(px(font::MD))
+            crate::term_input::line_field(t.q)
                 .placeholder(move || if t.feeding.with(Option::is_some) { "input for the running command".to_string() } else { "/ command · ! shell".to_string() })
                 .label("Terminal")
-                .value(t.q)
                 .on_change(move |s: &str| {
                     t.q.set(s.to_string());
                     t.sel.set(0);
                 })
-                .submit_behavior(nsh_core::SubmitBehavior::Submit)
                 .on_submit(move |_: &str| submit(w))
                 .on_focus(move || t.focused.set(true))
                 .on_blur(move || t.focused.set(false))
@@ -1576,24 +1571,7 @@ fn prompt_row(w: Ws) -> View {
 /// Stop, while a command runs: no taller than the prompt row. Pressed, it
 /// leaves the keyboard focus where it is (⌃C still stops from the field).
 fn stop_button(w: Ws) -> View {
-    view()
-        .flex_none()
-        .ml(px(sp::MD))
-        .h(px(size::BTN_SM))
-        .px(px(sp::MD))
-        .rounded(px(radius::MD))
-        .border_1()
-        .border_color(rgb(pal::LINE.get()))
-        .bg(rgb(pal::BG.get()))
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .focusable(false)
-        .label("Stop")
-        .tooltip(crate::start::tip("Stop what runs · ⌃C"))
-        .test_id("term-stop")
-        .on_press(move || stop(w))
-        .child(ui("Stop").text_size(px(font::CAP)).font_weight(font::weight::medium()).text_color(rgb(pal::FG2.get())))
+    crate::term_input::stop_button("term-stop", move || stop(w))
 }
 
 /// "Run /restart on prod-2?" in place of the prompt, before a command that

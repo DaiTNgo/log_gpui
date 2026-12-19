@@ -141,6 +141,7 @@ mod status_bar;
 mod tab_bar;
 mod theme_ui;
 mod font_ui;
+mod term_input;
 mod term_shell;
 mod terminal;
 mod time_delta;

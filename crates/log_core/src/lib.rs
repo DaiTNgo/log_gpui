@@ -46,6 +46,7 @@ pub mod search_history;
 pub mod space_view;
 pub mod syntax_color;
 pub mod telemetry;
+pub mod terminal;
 pub mod text;
 pub mod text_highlight;
 pub mod text_metrics;

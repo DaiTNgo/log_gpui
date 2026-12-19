@@ -451,6 +451,7 @@ fn live_key(f: &crate::live::FileInfo) -> String {
         Follow::Command(c) => crate::live::command_name(c),
         Follow::Tab(_) | Follow::UrlPattern(_) => crate::live::held::BROWSER_KEY.to_string(),
         Follow::Logcat(_) => crate::live::held::LOGCAT_KEY.to_string(),
+        Follow::Terminal => crate::live::held::TERMINAL_KEY.to_string(),
     }
 }
 

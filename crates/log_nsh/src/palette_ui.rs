@@ -595,6 +595,8 @@ pub struct Here {
     pub live: bool,
     /// The tab has a Terminal (a Live Log Space that follows a Device).
     pub term: bool,
+    /// The tab is a Terminal Log Space (its Log Terminal's own Commands; never for an agent).
+    pub log_terminal: bool,
 }
 
 impl Here {
@@ -608,14 +610,15 @@ impl Here {
             let live = in_log && crate::view_nav::shows_live(w);
             // The Terminal's commands only where there is a Terminal.
             let term = in_log && crate::terminal::has_terminal(w);
-            return Here { shown, in_log, live, term };
+            let log_terminal = in_log && crate::live::terminal_ui::is_here(w);
+            return Here { shown, in_log, live, term, log_terminal };
         }
         // The user's View while an Agent Tab shows: kept in its Log Space, nothing runs on it.
         let Some(v) = w.view(view).filter(|_| !view.is_user()) else { return Here::default() };
         let Some((id, part)) = v.file.with(|f| f.as_ref().map(|f| (f.id, f.part))) else { return Here { in_log: true, ..Here::default() } };
         let live = part.is_none() && crate::live::is_live(w, id);
         let term = crate::live::devices_of(w, id).iter().any(|d| w.dev.list.with(|l| crate::terminal::shell_device(d, l)).is_some());
-        Here { shown, in_log: true, live, term }
+        Here { shown, in_log: true, live, term, log_terminal: false }
     }
 
     /// Whether `c` can run here; `Err` says why not, in a few English words.
@@ -631,6 +634,9 @@ impl Here {
         }
         if !self.live && LIVE_ONLY.contains(&c.id.as_str()) {
             return Err("only in a Live Log Space");
+        }
+        if !self.log_terminal && crate::live::terminal::is_log_terminal_command(&c.id) {
+            return Err("only in a Terminal Log Space");
         }
         if !self.term && crate::terminal::needs_terminal(&c.id) {
             return Err("needs a Terminal (a Live Log Space that follows a Device)");
@@ -1155,8 +1161,8 @@ mod tests {
         let cmd = |id: &'static str, log_only| Command { log_only, ..Command::window(id, "G", "T", |_| {}) };
         let settings = Here { shown: true, ..Here::default() };
         let log = Here { shown: true, in_log: true, ..Here::default() };
-        let live = Here { shown: true, in_log: true, live: true, term: false };
-        let device = Here { shown: true, in_log: true, live: true, term: true };
+        let live = Here { shown: true, in_log: true, live: true, term: false, log_terminal: false };
+        let device = Here { shown: true, in_log: true, live: true, term: true, log_terminal: false };
         assert_eq!(settings.allows(&cmd("workspace.open", false)), Ok(()));
         assert_eq!(settings.allows(&cmd("marker.add", true)), Err("only in a log tab"));
         assert_eq!(log.allows(&cmd("marker.add", true)), Ok(()));
@@ -1174,7 +1180,7 @@ mod tests {
     /// the window only where they show.
     #[test]
     fn a_view_in_the_background_runs_only_commands_on_a_view() {
-        let hidden = Here { shown: false, in_log: true, live: true, term: false };
+        let hidden = Here { shown: false, in_log: true, live: true, term: false, log_terminal: false };
         let on_view = Command { log_only: true, ..Command::view("navigate.next_error", "Navigate", "Next Error", |_| Ok(Value::Null)) };
         let on_window = Command { log_only: true, ..Command::window("panel.filter", "Panel", "Filter", |_| {}) };
         let shared = Command::shared("sidebar.toggle_right", "Dock", "Right Sidebar", |_| {});

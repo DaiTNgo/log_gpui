@@ -532,6 +532,7 @@ impl Remote for AdbRemote {
                 adb::live::AdbFileSource { rt: self.rt.handle().clone(), server: self.server.clone(), place: self.place(d), device_id: d.name.clone(), path: path.clone(), name: format!("{}:{path}", d.name), window }.spawn()
             }
             Follow::Tab(_) | Follow::UrlPattern(_) => return Err(format!("{} is not a browser: a tab's console is read from a Device Browser", d.name)),
+            Follow::Terminal => return Err("A Log Terminal runs on this computer, not on a Device".to_string()),
         })
     }
 

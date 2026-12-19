@@ -31,6 +31,10 @@ pub const BROWSER_KEY: &str = "browser-console";
 /// format's glob (`logcat*`) picks it on its own.
 pub const LOGCAT_KEY: &str = "logcat";
 
+/// The key a Log Terminal's Log Format is kept by (a command's output has no
+/// file name of its own).
+pub const TERMINAL_KEY: &str = "terminal";
+
 /// The `format_key` of a followed file at `path` on a Device: its name.
 pub fn key_of_path(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
@@ -372,6 +376,9 @@ pub struct LiveFile {
     /// written into a line (ADR-0007). Empty for any other source, and while
     /// the source is lost or ended.
     pub processes: Vec<(u32, String)>,
+    /// A Log Terminal: where to type into it and read its state for the
+    /// panel (`live::terminal`). None for any other source.
+    pub terminal: Option<log_core::terminal::TerminalLink>,
 }
 
 /// What a Live file that follows a tab of a Device Browser keeps beside its
@@ -436,7 +443,14 @@ impl LiveFile {
             uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             browser: None,
             processes: Vec::new(),
+            terminal: None,
         }
+    }
+
+    /// It is a Log Terminal's output, typed into through `link`.
+    pub fn with_terminal(mut self, link: log_core::terminal::TerminalLink) -> Self {
+        self.terminal = Some(link);
+        self
     }
 
     /// Keeps its lines on disk in the Remote Cache in `dir` (a Remote File or
@@ -540,6 +554,7 @@ impl LiveFile {
             // One key for every browser source: a Log Format chosen for one is for all.
             Follow::Tab(_) | Follow::UrlPattern(_) => BROWSER_KEY.to_string(),
             Follow::Logcat(_) => LOGCAT_KEY.to_string(),
+            Follow::Terminal => TERMINAL_KEY.to_string(),
         }
     }
 
@@ -576,6 +591,7 @@ impl LiveFile {
             Follow::Tab(url) => format!("{} › {}", self.device, crate::device::browser_url::host_path(url)),
             Follow::UrlPattern(p) => format!("{} › {}", self.device, crate::device::browser_url::pattern_text(p)),
             Follow::Logcat(spec) => spec.name(&self.device),
+            Follow::Terminal => "Terminal".to_string(),
         }
     }
 
@@ -638,7 +654,6 @@ impl LiveFile {
     }
 
     /// The lines held, as they were written.
-    #[cfg(test)]
     pub fn bytes(&self) -> Vec<u8> {
         let source = self.text.source();
         let n = source.len().unwrap_or(0) as usize;
@@ -828,16 +843,31 @@ impl LiveFile {
         }
         // A new Generation decides again whether its lines take Arrival
         // Time, and its lines go to a new Generation of the Remote Cache.
-        if let SourceEvent::Break { kind } = &ev {
-            if kind.starts_generation() {
-                self.arrival.new_generation();
-                if let Err(e) = self.text.begin_generation() {
-                    self.cache_failed(&e);
-                    return false;
-                }
+        let starts_generation = match &ev {
+            SourceEvent::Break { kind } => kind.starts_generation(),
+            // A command of a Log Terminal starts a Run.
+            SourceEvent::Marker { starts_generation, .. } => *starts_generation,
+            _ => false,
+        };
+        if starts_generation {
+            self.arrival.new_generation();
+            if let Err(e) = self.text.begin_generation() {
+                self.cache_failed(&e);
+                return false;
             }
         }
         match ev {
+            // A Break in its own words: where a command of a Log Terminal starts or ends.
+            SourceEvent::Marker { text, .. } => {
+                self.breaks
+                    .entry(self.held())
+                    .and_modify(|t| {
+                        t.push_str(" · ");
+                        t.push_str(&text);
+                    })
+                    .or_insert(text);
+                false
+            }
             SourceEvent::Tail { lines, bytes, .. } => {
                 self.since_checkpoint += lines.len();
                 self.push(&lines, &bytes)
@@ -1030,7 +1060,8 @@ impl LiveFile {
         self.lost = None;
         self.asked = false;
         let held = self.held();
-        let k = self.since_checkpoint.min(held);
+        // A Log Terminal sends no Checkpoint: nothing it sent is sent again.
+        let k = if self.what == Follow::Terminal { 0 } else { self.since_checkpoint.min(held) };
         if k > 0 {
             match self.text.drop_bottom(k) {
                 Ok(()) => {
@@ -1082,17 +1113,43 @@ impl LiveFile {
 
     /// The Live Window holds: the oldest lines past it go (not after Load more).
     fn keep_window(&mut self, limits: &Limits) -> bool {
-        if self.loading.is_some() || self.window > limits.window || self.cleared.is_some() {
+        if self.loading.is_some() || self.window > limits.window || (self.cleared.is_some() && self.what != Follow::Terminal) {
             return false;
         }
         // A Load more that read fewer lines than the Live Window still
         // keeps a whole Live Window.
         let (held, window) = (self.held(), self.window.max(limits.window));
         if held > window + window / 10 {
-            self.drop_oldest(held - window);
+            let mut drop = held - window;
+            // A Log Terminal drops its oldest Runs whole: to the next Run's
+            // Break, unless the one that runs now is all that is left.
+            if self.what == Follow::Terminal {
+                drop = whole_runs(&self.breaks, drop, held);
+            }
+            self.drop_oldest(drop);
             return true;
         }
         false
+    }
+}
+
+/// What a Clear took out of a Log Terminal's file `file`, to put back (⌘Z):
+/// its lines as they were, with the Breaks and Generations among them.
+#[derive(Clone, PartialEq)]
+pub struct ClearedText {
+    pub file: usize,
+    pub bytes: Vec<u8>,
+    pub breaks: BTreeMap<usize, String>,
+    pub generations: BTreeMap<usize, String>,
+}
+
+/// How many of the oldest lines go so that only whole Runs of a Log Terminal
+/// do: `want` lines at least, up to the next Break (where a Run starts),
+/// and `want` when there is no Break after it that leaves something held.
+fn whole_runs(breaks: &BTreeMap<usize, String>, want: usize, held: usize) -> usize {
+    match breaks.range(want..held).next() {
+        Some((&at, _)) if at > 0 => at,
+        _ => want,
     }
 }
 
@@ -1572,8 +1629,14 @@ impl LiveSpace {
                 continue;
             }
             let resume = f.resume_point();
-            let fresh = resume.is_none();
+            // A Log Terminal's lines are never read again from scratch: what it held stays.
+            let fresh = resume.is_none() && f.what != Follow::Terminal;
             let handle = open(f, resume);
+            if f.what == Follow::Terminal
+                && let Some(link) = super::terminal::take_link()
+            {
+                f.terminal = Some(link);
+            }
             f.wake(handle, fresh, window);
         }
         self.dormant = false;
@@ -1764,6 +1827,48 @@ impl LiveSpace {
     /// New lines waiting while Paused, all files together.
     pub fn waiting(&self) -> usize {
         self.files.iter().map(|f| f.waiting).sum()
+    }
+
+    /// What [`Self::clear`] is about to take from the Log Terminals of this
+    /// space, for [`Self::put_back`]: their lines, Breaks and Generations.
+    pub fn text_to_keep(&self) -> Vec<ClearedText> {
+        self.files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.what == Follow::Terminal && f.held() > 0)
+            .map(|(file, f)| ClearedText { file, bytes: f.bytes(), breaks: f.breaks.clone(), generations: f.generations.clone() })
+            .collect()
+    }
+
+    /// Puts back what a Clear took from the Log Terminals: their lines above
+    /// those written since (a command that runs goes on), with the Breaks.
+    /// Returns the lines put back. Their Arrival Times are not kept.
+    pub fn put_back(&mut self, kept: &[ClearedText]) -> usize {
+        let mut put = 0;
+        for k in kept {
+            let Some(f) = self.files.get_mut(k.file).filter(|f| f.what == Follow::Terminal) else { continue };
+            let pieces: Vec<&[u8]> = k.bytes.split_inclusive(|b| *b == b'\n').collect();
+            let lines: Vec<String> = pieces.iter().map(|p| String::from_utf8_lossy(p).trim_end_matches(['\n', '\r']).to_string()).collect();
+            let lens: Vec<u32> = pieces.iter().map(|p| p.len() as u32).collect();
+            if lines.is_empty() {
+                continue;
+            }
+            f.prepend(&lines, &lens, None);
+            // What was written since moved down with its Breaks; the old ones go above them.
+            for (at, text) in &k.breaks {
+                f.breaks.entry(*at).and_modify(|t| *t = format!("{text} · {t}")).or_insert_with(|| text.clone());
+            }
+            for (at, name) in &k.generations {
+                f.generations.entry(*at).or_insert_with(|| name.clone());
+            }
+            f.cleared = None;
+            put += lines.len();
+        }
+        if put > 0 {
+            self.arrived.clear();
+            self.rebuild = true;
+        }
+        put
     }
 
     /// Drops every line held (the files on the Device are unchanged): only
@@ -3503,5 +3608,92 @@ mod tests {
         tx.try_send(SourceEvent::CommandChanged { from: "a".into(), to: "b".into() }).unwrap();
         s.pump();
         assert!(s.files[0].breaks.is_empty());
+    }
+
+    #[test]
+    fn a_log_terminals_runs_leave_breaks_in_their_own_words() {
+        let (f, tx, _rx) = fake(100);
+        let mut s = LiveSpace::new("This Mac".into(), Limits::default());
+        s.add(f);
+        let marker = |text: &str, starts_generation| SourceEvent::Marker { text: text.into(), starts_generation };
+        tx.try_send(marker("▶ docker logs -f api · ~/app", true)).unwrap();
+        tx.try_send(SourceEvent::Append { lines: vec!["a1".into(), "a2".into()], bytes: vec![], streams: None, arrival_ms: Some(0) }).unwrap();
+        tx.try_send(marker("stopped · exit 130", false)).unwrap();
+        tx.try_send(marker("▶ docker logs -f worker · ~/app", true)).unwrap();
+        tx.try_send(SourceEvent::Append { lines: vec!["w1".into()], bytes: vec![], streams: None, arrival_ms: Some(1) }).unwrap();
+        s.pump();
+        let breaks = &s.files[0].breaks;
+        assert_eq!(breaks.get(&0).map(String::as_str), Some("▶ docker logs -f api · ~/app"), "{breaks:?}");
+        // The end of one Run and the start of the next sit on one Break, above the new lines.
+        assert_eq!(breaks.get(&2).map(String::as_str), Some("stopped · exit 130 · ▶ docker logs -f worker · ~/app"), "{breaks:?}");
+        assert_eq!(s.files[0].held(), 3);
+    }
+
+    #[test]
+    fn whole_runs_go_to_the_next_break() {
+        let breaks: BTreeMap<usize, String> = [(0, "a".to_string()), (5, "b".to_string()), (10, "c".to_string())].into();
+        // 3 lines over: the first Run (5 lines) goes whole.
+        assert_eq!(whole_runs(&breaks, 3, 15), 5);
+        // Exactly at a Break: that many.
+        assert_eq!(whole_runs(&breaks, 5, 15), 5);
+        // Past the last Break: the Run that runs now is all that is left, so just what is over.
+        assert_eq!(whole_runs(&breaks, 12, 15), 12);
+        // No Breaks: just what is over.
+        assert_eq!(whole_runs(&BTreeMap::new(), 4, 15), 4);
+    }
+
+    #[test]
+    fn a_log_terminal_keeps_whole_runs_in_its_live_window() {
+        let (tx, events) = async_channel::unbounded();
+        let (commands, _rx) = async_channel::unbounded();
+        let f = LiveFile::new("Terminal".into(), "This computer".into(), Follow::Terminal, SourceHandle { events, commands }, IndexOptions::default(), 10);
+        let mut s = LiveSpace::new("Terminal".into(), Limits { window: 10, step: 10, full: 100 });
+        s.add(f);
+        let marker = |text: &str| SourceEvent::Marker { text: text.into(), starts_generation: true };
+        let append = |from: usize, to: usize| SourceEvent::Append { lines: (from..to).map(|i| format!("l{i}")).collect(), bytes: vec![], streams: None, arrival_ms: Some(0) };
+        // Three Runs of five lines: 15 held is past the window (10 and a tenth).
+        tx.try_send(marker("▶ one")).unwrap();
+        tx.try_send(append(0, 5)).unwrap();
+        tx.try_send(marker("▶ two")).unwrap();
+        tx.try_send(append(5, 10)).unwrap();
+        tx.try_send(marker("▶ three")).unwrap();
+        tx.try_send(append(10, 15)).unwrap();
+        s.pump();
+        let breaks: Vec<(usize, &str)> = s.files[0].breaks.iter().map(|(at, t)| (*at, t.as_str())).collect();
+        assert_eq!(breaks.len(), 2, "the first Run left whole, with its Break: {breaks:?}");
+        assert!(breaks[0].0 == 0 && breaks[0].1.contains("two") && breaks[1].0 == 5 && breaks[1].1.contains("three"), "{breaks:?}");
+        assert_eq!(s.files[0].held(), 10);
+    }
+
+    #[test]
+    fn clear_on_a_log_terminal_can_be_put_back_below_what_was_written_since() {
+        let (tx, events) = async_channel::unbounded();
+        let (commands, _rx) = async_channel::unbounded();
+        let f = LiveFile::new("Terminal".into(), "This computer".into(), Follow::Terminal, SourceHandle { events, commands }, IndexOptions::default(), 100);
+        let mut s = LiveSpace::new("Terminal".into(), Limits { window: 100, step: 10, full: 1000 });
+        s.add(f);
+        let marker = |text: &str| SourceEvent::Marker { text: text.into(), starts_generation: true };
+        let append = |lines: &[&str]| SourceEvent::Append { lines: lines.iter().map(|l| l.to_string()).collect(), bytes: vec![], streams: None, arrival_ms: Some(0) };
+        tx.try_send(marker("▶ one")).unwrap();
+        tx.try_send(append(&["a1", "a2", "a3"])).unwrap();
+        s.pump();
+        let kept = s.text_to_keep();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(s.clear(), 3);
+        assert_eq!(s.files[0].held(), 0);
+        // The command that still runs writes on.
+        tx.try_send(append(&["b1", "b2"])).unwrap();
+        s.pump();
+        assert_eq!(s.files[0].held(), 2);
+        assert_eq!(s.put_back(&kept), 3);
+        assert_eq!(s.files[0].held(), 5);
+        let text = String::from_utf8(s.files[0].bytes()).unwrap();
+        assert!(text.contains("a1") && text.find("a3").unwrap() < text.find("b1").unwrap(), "{text:?}");
+        assert_eq!(s.files[0].breaks.get(&0).map(String::as_str), Some("▶ one"), "{:?}", s.files[0].breaks);
+        // Nothing to put back for a file that is not a Log Terminal.
+        let (f2, _tx2, _rx2) = fake(100);
+        let mut s2 = LiveSpace::new("api".into(), Limits::default());
+        s2.add(f2);
+        assert!(s2.text_to_keep().is_empty());
     }
 }

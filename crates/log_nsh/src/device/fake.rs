@@ -439,7 +439,7 @@ impl FakeRemote {
             Follow::File(p) => self.files.lock().unwrap().get(p).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
             // A Logcat reads the fake file "logcat" (`grow("logcat", …)`).
             Follow::Logcat(_) => self.files.lock().unwrap().get(crate::live::held::LOGCAT_KEY).map(|b| String::from_utf8_lossy(b).lines().map(str::to_string).collect()).unwrap_or_default(),
-            Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) => Vec::new(),
+            Follow::Command(_) | Follow::Tab(_) | Follow::UrlPattern(_) | Follow::Terminal => Vec::new(),
         };
         // A Device not signed in yet cannot be read: it says so, and reads on Reconnect.
         let (device, locked) = (d.name.clone(), d.host.contains("pw") && !self.signed.lock().unwrap().contains(&d.name));

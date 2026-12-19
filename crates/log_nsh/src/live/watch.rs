@@ -40,6 +40,10 @@ pub enum Reason {
     /// file to read again, so it reads while any of its tabs is open
     /// (decision 7; browser-console decision 6).
     Command,
+    /// A command runs in its Log Terminal (a Terminal Log Space): it reads
+    /// while any of its tabs is open (terminal-log-space, ADR-0039). The
+    /// sign says so; reading itself is as for [`Reason::Command`].
+    Terminal,
     /// One of its Agent Tabs is being called: an MCP call has it as its
     /// target and runs now (decision 6). Between calls an Agent Tab reads
     /// nothing of its own, as the user's tab left (`live::call`).
@@ -93,7 +97,7 @@ pub fn watch_of(w: Ws, t: &TabRef) -> Option<Reason> {
         return None;
     }
     if has_command(w, t.space) {
-        return Some(Reason::Command);
+        return Some(if super::terminal::is_terminal_space(w, t.space) { Reason::Terminal } else { Reason::Command });
     }
     t.watch.then_some(Reason::Watch)
 }
@@ -107,12 +111,22 @@ fn is_live_kind(w: Ws, id: u64) -> bool {
 /// again, a Remote Command or a Browser Console tab or URL Pattern (as read
 /// now, else as kept): it reads while any of its tabs is open (ADR-0026).
 pub fn has_command(w: Ws, id: u64) -> bool {
-    if let Some(yes) = w.live.info.with_untracked(|m| m.get(&id).map(|i| i.files.iter().any(|f| f.what.is_stream()))) {
+    if let Some(yes) = w.live.info.with_untracked(|m| m.get(&id).map(|i| i.files.iter().any(reads_while_open))) {
         if yes {
             return true;
         }
     }
     w.spaces.with_untracked(|v| v.iter().any(|e| e.id == id && e.sources.iter().any(SourceSpec::reads_while_open)))
+}
+
+/// Whether the file `f` reads while a tab of its Log Space is open: it has no
+/// file to read again (a Remote Command, a Logcat, a Browser Console), or it
+/// is a Log Terminal with a command running (an idle shell follows rule 44).
+fn reads_while_open(f: &super::FileInfo) -> bool {
+    match f.what {
+        crate::device::Follow::Terminal => f.terminal.as_ref().is_some_and(|t| t.phase == log_core::terminal::Phase::Running),
+        ref other => other.is_stream(),
+    }
 }
 
 /// Whether tab `t` may be put on Watch: a tab of a Live Log Space that
