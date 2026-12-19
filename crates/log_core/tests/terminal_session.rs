@@ -4,7 +4,7 @@
 //! `terminal-log-space`.
 #![cfg(unix)]
 
-use log_core::terminal::{Control, Phase, Terminal, TerminalConfig, TerminalEvent};
+use log_core::terminal::{Control, DisplayCursor, Phase, Terminal, TerminalConfig, TerminalEvent};
 use std::time::{Duration, Instant};
 
 struct Session {
@@ -293,4 +293,94 @@ fn the_source_makes_each_command_a_generation_with_breaks_and_arrival_times() {
         .collect();
     assert_eq!(kinds, ["marker", "append", "marker", "marker", "append", "marker"]);
     handle.send(log_core::live::SourceCommand::Close);
+}
+
+/// What the shell drew for the screen so far, by a reader of its own.
+fn screen(s: &Session, cursor: &mut DisplayCursor) -> String {
+    String::from_utf8_lossy(&s.term.link().read_display(cursor)).into_owned()
+}
+
+#[test]
+fn keys_go_straight_to_the_shell_and_only_the_prompt_reaches_the_screen() {
+    let mut s = session("/bin/zsh", true);
+    s.wait("the first prompt", |e| *e == TerminalEvent::Ready);
+    let mut cursor = DisplayCursor::default();
+    // The line is typed key by key, as a terminal on screen sends it: the
+    // shell's own editor takes it, and Enter runs it.
+    for key in "echo marker-$((1+2))".chars() {
+        s.term.send(Control::Keys(key.to_string().into_bytes()));
+    }
+    s.term.send(Control::Keys(b"\r".to_vec()));
+    let started = s.wait("the run", |e| matches!(e, TerminalEvent::RunStarted { .. }));
+    assert!(matches!(&started, TerminalEvent::RunStarted { command, .. } if command == "echo marker-$((1+2))"), "the command line comes with the C mark: {started:?}");
+    let lines = s.wait("the line", |e| matches!(e, TerminalEvent::Lines { .. }));
+    assert!(matches!(&lines, TerminalEvent::Lines { lines, .. } if lines == &["marker-3"]));
+    s.wait("the end", |e| matches!(e, TerminalEvent::RunEnded { .. }));
+    // (`Ready` comes once; the prompt after a run is a clear and the prompt on the screen.)
+    std::thread::sleep(Duration::from_millis(500));
+    // The screen began again at the prompt before the command and shows what
+    // was typed there; the output of the command is not on it.
+    let first = screen(&s, &mut DisplayCursor::default());
+    assert!(!first.contains("marker-3"), "the output is the log, not the screen: {first:?}");
+    let _ = screen(&s, &mut cursor);
+    // A reader that is behind gets only what is new.
+    assert_eq!(screen(&s, &mut cursor), "");
+}
+
+#[test]
+fn the_screen_shows_what_was_typed_at_the_prompt_and_starts_over_at_the_next_one() {
+    let mut s = session("/bin/zsh", true);
+    s.wait("the first prompt", |e| *e == TerminalEvent::Ready);
+    std::thread::sleep(Duration::from_millis(300));
+    let mut cursor = DisplayCursor::default();
+    let _ = screen(&s, &mut cursor);
+    s.term.send(Control::Keys(b"echo typed-text".to_vec()));
+    std::thread::sleep(Duration::from_millis(400));
+    let drawn = screen(&s, &mut cursor);
+    assert!(drawn.contains("typed-text"), "the shell's echo of the keys is on the screen: {drawn:?}");
+    // Backspace is the shell's: its redraw comes through, the line is not the app's.
+    s.term.send(Control::Keys(b"\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f".to_vec()));
+    s.term.send(Control::Keys(b"\r".to_vec()));
+    s.wait("the run", |e| matches!(e, TerminalEvent::RunStarted { .. }));
+    s.wait("the end", |e| matches!(e, TerminalEvent::RunEnded { .. }));
+    // (`Ready` comes once; the prompt after a run is a clear and the prompt on the screen.)
+    std::thread::sleep(Duration::from_millis(500));
+    let again = screen(&s, &mut cursor);
+    assert!(again.starts_with("\x1b[H\x1b[2J"), "a new prompt clears the screen first: {again:?}");
+    assert!(!again.contains("typed-text"), "{again:?}");
+}
+
+#[test]
+fn a_stopped_shell_starts_on_enter_and_other_keys_do_nothing() {
+    let mut s = session("/bin/zsh", false);
+    s.term.send(Control::Keys(b"ls".to_vec()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(s.term.state().phase, Phase::Stopped);
+    s.term.send(Control::Keys(b"\r".to_vec()));
+    s.wait("the shell", |e| *e == TerminalEvent::ShellStarted);
+    s.wait("the first prompt", |e| *e == TerminalEvent::Ready);
+}
+
+#[test]
+fn a_shell_without_marks_has_its_line_edited_by_the_app() {
+    // macOS's bash 3.2 has no PS0.
+    let out = std::process::Command::new("/bin/bash").args(["-c", "echo ${BASH_VERSINFO[0]}"]).output();
+    if !out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "3") {
+        return;
+    }
+    let mut s = session("/bin/bash", true);
+    s.wait("the note", |e| *e == TerminalEvent::NoMarks);
+    s.wait("ready", |e| *e == TerminalEvent::Ready);
+    let mut cursor = DisplayCursor::default();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(screen(&s, &mut cursor).contains('›'), "the app draws a prompt");
+    // A typo, Backspace, an arrow key that is ignored, then Enter.
+    s.term.send(Control::Keys(b"echo hix\x7f\x1b[Dt".to_vec()));
+    s.term.send(Control::Keys(b"\r".to_vec()));
+    let started = s.wait("the run", |e| matches!(e, TerminalEvent::RunStarted { .. }));
+    assert!(matches!(&started, TerminalEvent::RunStarted { command, .. } if command == "echo hit"), "{started:?}");
+    let lines = s.wait("the line", |e| matches!(e, TerminalEvent::Lines { .. }));
+    assert!(matches!(&lines, TerminalEvent::Lines { lines, .. } if lines == &["hit"]), "{lines:?}");
+    s.wait("the end", |e| matches!(e, TerminalEvent::RunEnded { .. }));
+    s.wait("ready again", |e| *e == TerminalEvent::Ready);
 }

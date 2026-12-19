@@ -16,11 +16,27 @@ pub struct TerminalLink {
     state: Arc<Mutex<TerminalState>>,
     shutdown: Sender<()>,
     done: async_channel::Receiver<()>,
+    display: Arc<Mutex<super::session::DisplayBuf>>,
 }
 
 impl TerminalLink {
-    pub(super) fn new(control: Sender<Control>, state: Arc<Mutex<TerminalState>>, shutdown: Sender<()>, done: async_channel::Receiver<()>) -> Self {
-        Self { control, state, shutdown, done }
+    pub(super) fn new(
+        control: Sender<Control>,
+        state: Arc<Mutex<TerminalState>>,
+        shutdown: Sender<()>,
+        done: async_channel::Receiver<()>,
+        display: Arc<Mutex<super::session::DisplayBuf>>,
+    ) -> Self {
+        Self { control, state, shutdown, done, display }
+    }
+
+    /// What the shell drew at its prompt that the reader has not taken yet:
+    /// the bytes for a terminal screen (the prompt and the line being edited;
+    /// never the output of a command, which is the log). `cursor` is the
+    /// reader's place; a reader that is new (or came after the screen was
+    /// cleared) gets a clear first and then everything since.
+    pub fn read_display(&self, cursor: &mut super::session::DisplayCursor) -> Vec<u8> {
+        self.display.lock().unwrap().read(cursor)
     }
 
     /// End the shell and what it runs, now, and wait (at most `wait`) until
@@ -157,6 +173,7 @@ fn to_source_events(event: TerminalEvent) -> Vec<SourceEvent> {
         | TerminalEvent::Folder(_)
         | TerminalEvent::Ready
         | TerminalEvent::Pending(_)
+        | TerminalEvent::Display
         | TerminalEvent::FullScreen(_)
         | TerminalEvent::NoMarks
         | TerminalEvent::Note(_)

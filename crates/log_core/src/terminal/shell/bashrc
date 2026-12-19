@@ -52,7 +52,25 @@ if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${
   else
     PROMPT_COMMAND="__log_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
   fi
+  # The command line, percent-coded, for the C mark: the last of the history
+  # (read in the subshell the PS0 expansion makes).
+  __log_cmd() {
+    local LC_ALL=C h c i out=
+    h=$(HISTTIMEFORMAT= builtin history 1)
+    h=${h#"${h%%[![:space:]]*}"}
+    h=${h#*[[:space:]]}
+    h=${h#"${h%%[![:space:]]*}"}
+    h=${h:0:2000}
+    for (( i = 0; i < ${#h}; i++ )); do
+      c=${h:i:1}
+      case $c in
+        [a-zA-Z0-9/._~-]) out+=$c ;;
+        *) printf -v c '%%%02X' "'$c"; out+=$c ;;
+      esac
+    done
+    printf '%s' "$out"
+  }
   # The assignment comes before the mark, so what it prints is outside the output.
-  PS0="${PS0}"'${__log_ran:=1}\e]133;C\a'
+  PS0="${PS0}"'${__log_ran:=1}\e]133;C;$(__log_cmd)\a'
   PS1="${PS1}"'\[\e]133;B\a\]'
 fi

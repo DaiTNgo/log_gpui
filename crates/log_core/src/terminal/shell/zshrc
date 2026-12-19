@@ -50,9 +50,26 @@ __log_precmd_last() {
   return $ec
 }
 
+# The command line goes with the C mark, percent-coded (the app takes the
+# name of a Run from it: the keys do not pass through the app).
+__log_encode_cmd() {
+  emulate -L zsh
+  local LC_ALL=C s=${1[1,2000]} out= c i
+  for (( i = 1; i <= ${#s}; i++ )); do
+    c=${s[i]}
+    if [[ $c == [a-zA-Z0-9/._~-] ]]; then
+      out+=$c
+    else
+      out+=$(printf '%%%02X' "'$c")
+    fi
+  done
+  REPLY=$out
+}
+
 __log_preexec() {
   __log_ran=1
-  printf '\e]133;C\a'
+  __log_encode_cmd "$1"
+  printf '\e]133;C;%s\a' "$REPLY"
 }
 
 # zsh prints a "%" and padding before the precmd hooks when the output did not

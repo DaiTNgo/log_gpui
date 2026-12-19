@@ -12,6 +12,6 @@ pub mod source;
 
 pub use filter::{FilterEvent, StreamFilter};
 pub use integration::{Launch, ShellKind};
-pub use session::{Control, Phase, Terminal, TerminalConfig, TerminalEvent, TerminalState};
+pub use session::{Control, DisplayBuf, DisplayCursor, Phase, Terminal, TerminalConfig, TerminalEvent, TerminalState, DISPLAY_CLEAR};
 pub use history::{History, Pins};
 pub use source::{TerminalLink, TerminalSource};

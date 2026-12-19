@@ -82,10 +82,64 @@ pub enum TerminalEvent {
     NoMarks,
     /// Something to tell in the panel.
     Note(String),
+    /// The shell drew something at its prompt (see
+    /// [`super::source::TerminalLink::read_display`]).
+    Display,
     /// The shell ended (its exit code).
     ShellExited(Option<u32>),
     /// The shell could not be started.
     Failed(String),
+}
+
+/// What the shell drew where the user types: the prompt and the line being
+/// edited, never the output of a command (that is the log). The bytes are for
+/// a terminal screen; the screen starts over at every prompt.
+#[derive(Default)]
+pub struct DisplayBuf {
+    buf: Vec<u8>,
+    epoch: u64,
+}
+
+/// Where a reader of a [`DisplayBuf`] is.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayCursor {
+    started: bool,
+    epoch: u64,
+    off: usize,
+}
+
+/// The most a prompt's screen keeps.
+const DISPLAY_LIMIT: usize = 256 * 1024;
+/// Clears the screen and what scrolled off it.
+pub const DISPLAY_CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
+
+impl DisplayBuf {
+    fn push(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
+        if self.buf.len() > DISPLAY_LIMIT {
+            // Readers start again from a clear: what went is long past.
+            let cut = self.buf.len() - DISPLAY_LIMIT / 2;
+            self.buf.drain(..cut);
+            self.epoch += 1;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.buf.clear();
+        self.epoch += 1;
+    }
+
+    pub(super) fn read(&self, cursor: &mut DisplayCursor) -> Vec<u8> {
+        let out = if !cursor.started || cursor.epoch != self.epoch {
+            let mut out = DISPLAY_CLEAR.to_vec();
+            out.extend_from_slice(&self.buf);
+            out
+        } else {
+            self.buf[cursor.off.min(self.buf.len())..].to_vec()
+        };
+        *cursor = DisplayCursor { started: true, epoch: self.epoch, off: self.buf.len() };
+        out
+    }
 }
 
 /// Where the shell is.
@@ -130,6 +184,7 @@ pub struct Terminal {
     thread: Option<std::thread::JoinHandle<()>>,
     shutdown: Sender<()>,
     done: Receiver<()>,
+    display: Arc<Mutex<DisplayBuf>>,
 }
 
 impl Terminal {
@@ -149,7 +204,8 @@ impl Terminal {
             note: String::new(),
             greeting: String::new(),
         }));
-        let actor = Actor::new(config, event_tx, state.clone());
+        let display = Arc::new(Mutex::new(DisplayBuf::default()));
+        let actor = Actor::new(config, event_tx, state.clone(), display.clone());
         // Dropped when the actor's thread ends: the link tells by it.
         let (done_tx, done) = async_channel::bounded::<()>(1);
         let thread = std::thread::Builder::new()
@@ -160,7 +216,7 @@ impl Terminal {
                 drop(done_tx);
             })
             .expect("spawn log terminal");
-        Terminal { events, control, state, thread: Some(thread), shutdown, done }
+        Terminal { events, control, state, thread: Some(thread), shutdown, done, display }
     }
 
     pub fn send(&self, control: Control) {
@@ -170,7 +226,7 @@ impl Terminal {
     /// A handle to type into this terminal and read its state, that outlives
     /// nothing: it stops working when the terminal is dropped.
     pub fn link(&self) -> super::source::TerminalLink {
-        super::source::TerminalLink::new(self.control.clone(), self.state.clone(), self.shutdown.clone(), self.done.clone())
+        super::source::TerminalLink::new(self.control.clone(), self.state.clone(), self.shutdown.clone(), self.done.clone(), self.display.clone())
     }
 
     pub fn state(&self) -> TerminalState {
@@ -227,10 +283,16 @@ struct Actor {
     last_pending: String,
     run_lines: usize,
     done: bool,
+    display: Arc<Mutex<DisplayBuf>>,
+    /// The command line the shell's `C` mark gave, for the run that starts.
+    typed: Option<String>,
+    /// Plain mode: the line being typed, which the app edits (there is no
+    /// shell to do it).
+    plain_line: Vec<u8>,
 }
 
 impl Actor {
-    fn new(mut config: TerminalConfig, events: Sender<TerminalEvent>, state: Arc<Mutex<TerminalState>>) -> Actor {
+    fn new(mut config: TerminalConfig, events: Sender<TerminalEvent>, state: Arc<Mutex<TerminalState>>, display: Arc<Mutex<DisplayBuf>>) -> Actor {
         if config.shell.is_empty() {
             config.shell = integration::login_shell();
         }
@@ -258,6 +320,9 @@ impl Actor {
             last_pending: String::new(),
             run_lines: 0,
             done: false,
+            display,
+            typed: None,
+            plain_line: Vec::new(),
         }
     }
 
@@ -345,6 +410,9 @@ impl Actor {
                 self.bytes = Some(pty.output().clone());
                 self.pty = Some(pty);
                 self.filter = StreamFilter::new();
+                self.display.lock().unwrap().clear();
+                self.typed = None;
+                self.plain_line.clear();
                 self.marks = Marks::Unknown;
                 self.phase = Phase::Starting;
                 self.started_at = Instant::now();
@@ -366,11 +434,7 @@ impl Actor {
     async fn control(&mut self, control: Control) {
         match control {
             Control::Submit(line) => self.submit(line).await,
-            Control::Keys(keys) => {
-                if self.phase == Phase::Running {
-                    self.write(&keys);
-                }
-            }
+            Control::Keys(keys) => self.keys(keys).await,
             Control::Stop => self.stop().await,
             Control::Resize(cols, rows) => {
                 self.config.cols = cols;
@@ -381,6 +445,7 @@ impl Actor {
             }
             Control::StopShell => {
                 self.kill_all();
+                self.display.lock().unwrap().clear();
                 self.queued = None;
                 self.phase = Phase::Stopped;
                 self.kill_at = None;
@@ -390,6 +455,92 @@ impl Actor {
                 self.publish();
             }
         }
+    }
+
+    /// Keys, as a terminal sends them. They go straight to the shell, which
+    /// edits the line, completes, keeps its history and draws its prompt;
+    /// the app only starts a stopped shell on Enter. With a shell that gives
+    /// no marks there is none to do that, and the app edits the line.
+    async fn keys(&mut self, keys: Vec<u8>) {
+        match (self.phase, self.marks) {
+            (Phase::Stopped, _) => {
+                if keys.iter().any(|b| matches!(b, b'\r' | b'\n')) {
+                    self.queued = None;
+                    self.marks = Marks::Unknown;
+                    self.start_shell().await;
+                }
+            }
+            (Phase::Idle, Marks::Plain) => self.plain_keys(keys).await,
+            _ => self.write(&keys),
+        }
+    }
+
+    /// Plain mode: what is typed at the prompt is the app's to edit.
+    async fn plain_keys(&mut self, keys: Vec<u8>) {
+        let mut skip = 0usize;
+        let mut echo = Vec::new();
+        let mut run: Option<String> = None;
+        let mut bytes = keys.into_iter().peekable();
+        while let Some(b) = bytes.next() {
+            if skip > 0 {
+                // The rest of an escape sequence (an arrow key).
+                skip = if (0x40..=0x7e).contains(&b) && b != b'[' { 0 } else { skip };
+                continue;
+            }
+            match b {
+                0x1b => skip = 1,
+                b'\r' | b'\n' => {
+                    echo.extend_from_slice(b"\r\n");
+                    run = Some(String::from_utf8_lossy(&std::mem::take(&mut self.plain_line)).into_owned());
+                    break;
+                }
+                0x7f | 0x08 => {
+                    let mut popped = false;
+                    while let Some(last) = self.plain_line.pop() {
+                        popped = true;
+                        if !(0x80..0xc0).contains(&last) {
+                            break;
+                        }
+                    }
+                    if popped {
+                        echo.extend_from_slice(b"\x08 \x08");
+                    }
+                }
+                0x03 => {
+                    self.plain_line.clear();
+                    echo.extend_from_slice(b"^C\r\n");
+                    run = Some(String::new());
+                    break;
+                }
+                b if b >= 0x20 && b != 0x7f => {
+                    self.plain_line.push(b);
+                    echo.push(b);
+                }
+                _ => {}
+            }
+        }
+        self.show(&echo).await;
+        match run {
+            Some(line) if !line.trim().is_empty() => self.run_plain(line).await,
+            Some(_) => self.plain_prompt().await,
+            None => {}
+        }
+    }
+
+    /// Plain mode: the prompt the app draws, with the folder.
+    async fn plain_prompt(&mut self) {
+        self.display.lock().unwrap().clear();
+        let text = format!("{} › ", super::source::tilde(&self.folder));
+        self.show(text.as_bytes()).await;
+    }
+
+    /// Bytes for the terminal screen.
+    async fn show(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.display.lock().unwrap().push(bytes);
+        self.emit(TerminalEvent::Display).await;
     }
 
     fn write(&mut self, bytes: &[u8]) {
@@ -454,6 +605,7 @@ impl Actor {
             self.kill_all();
             self.end_run(Some(137)).await;
             self.emit(TerminalEvent::Ready).await;
+            self.plain_prompt().await;
             return;
         }
         let killed = self.pty.as_mut().is_some_and(|p| p.kill_foreground());
@@ -481,6 +633,8 @@ impl Actor {
         self.emit(TerminalEvent::Ready).await;
         if let Some(line) = self.queued.take() {
             self.run_plain(line).await;
+        } else {
+            self.plain_prompt().await;
         }
     }
 
@@ -489,6 +643,7 @@ impl Actor {
         if let Some(target) = cd_target(&line) {
             self.change_folder(&target).await;
             self.emit(TerminalEvent::Ready).await;
+            self.plain_prompt().await;
             return;
         }
         let launch: Launch = integration::one_line(&self.config.shell, &line);
@@ -542,7 +697,34 @@ impl Actor {
     async fn on_bytes(&mut self, data: Vec<u8>) {
         self.last_bytes_at = Instant::now();
         let mut events = Vec::new();
-        self.filter.feed(&data, &mut events);
+        // What the shell draws outside a command (its prompt and the line
+        // being edited) is for the screen; what a command prints is only the
+        // log. The prompt's mark starts the screen over.
+        let mut shown: Vec<u8> = Vec::new();
+        let mut cleared = false;
+        for &byte in &data {
+            let outside = !self.filter.in_output();
+            let before = events.len();
+            self.filter.feed(&[byte], &mut events);
+            if outside {
+                shown.push(byte);
+            }
+            if events[before..].iter().any(|e| matches!(e, FilterEvent::PromptStart)) {
+                shown.clear();
+                cleared = true;
+            }
+        }
+        if cleared || !shown.is_empty() {
+            if self.marks != Marks::Plain {
+                let mut display = self.display.lock().unwrap();
+                if cleared {
+                    display.clear();
+                }
+                display.push(&shown);
+                drop(display);
+                self.emit(TerminalEvent::Display).await;
+            }
+        }
         for event in events {
             self.on_filter(event).await;
             if self.done {
@@ -606,10 +788,14 @@ impl Actor {
             FilterEvent::CommandLineStart => {
                 self.marks = Marks::Marked;
             }
+            FilterEvent::CommandLine(text) => {
+                self.typed = Some(text);
+            }
             FilterEvent::OutputStart => {
                 self.flush_lines().await;
                 self.marks = Marks::Marked;
-                self.command = self.submitted.take().unwrap_or_default();
+                let submitted = self.submitted.take();
+                self.command = self.typed.take().or(submitted).unwrap_or_default();
                 self.run_lines = 0;
                 self.stopping = false;
                 self.phase = Phase::Running;
@@ -672,6 +858,7 @@ impl Actor {
             self.phase = Phase::Idle;
             self.publish();
             self.emit(TerminalEvent::Ready).await;
+            self.plain_prompt().await;
             return;
         }
         if self.phase == Phase::Running {

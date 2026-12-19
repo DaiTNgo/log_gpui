@@ -35,7 +35,9 @@ if (Get-Module -Name PSReadLine) {
     [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
     if ($line.Trim().Length -gt 0) {
       $global:__LogHadCommand = $true
-      [Console]::Out.Write("$([char]27)]133;C$([char]7)")
+      $text = $line.Trim()
+      if ($text.Length -gt 2000) { $text = $text.Substring(0, 2000) }
+      [Console]::Out.Write("$([char]27)]133;C;$([uri]::EscapeDataString($text))$([char]7)")
     }
   }
 }

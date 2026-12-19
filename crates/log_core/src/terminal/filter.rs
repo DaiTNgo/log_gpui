@@ -36,6 +36,9 @@ pub enum FilterEvent {
     CommandLineStart,
     /// OSC 133 `C`: the command starts to run.
     OutputStart,
+    /// The command line, as the shell's integration gives it with `C`
+    /// (`OSC 133;C;<percent-coded line>`); comes just before `OutputStart`.
+    CommandLine(String),
     /// OSC 133 `D`: the command ended; `None` when no code was given.
     CommandEnd(Option<i32>),
     /// OSC 7: the shell's folder, as a path (the `file://host` part removed
@@ -174,6 +177,9 @@ impl State {
                 self.events.push(FilterEvent::CommandLineStart);
             }
             b'C' => {
+                if let Some(text) = params.get(2).and_then(|p| std::str::from_utf8(p).ok()).filter(|t| !t.is_empty()) {
+                    self.events.push(FilterEvent::CommandLine(percent_decode(text)));
+                }
                 self.line.clear();
                 self.restart = false;
                 self.cut = false;
@@ -404,6 +410,18 @@ mod tests {
         let stream = [C, b"\x1b[31mERROR\x1b[0m db timeout\r\n\x1b]0;title\x07ok\x1b[1;32m!\x1b[m\r\n", D0].concat();
         let (events, _) = run(&[&stream]);
         assert_eq!(lines(&events), ["ERROR db timeout", "ok!"]);
+    }
+
+    #[test]
+    fn the_c_mark_may_carry_the_command_line_percent_coded() {
+        let stream = [b"\x1b]133;C;echo%20a%3Bb%20%C3%A9\x07".as_slice(), b"out\r\n", D0].concat();
+        let (events, _) = run(&[&stream]);
+        let at = |f: fn(&FilterEvent) -> bool| events.iter().position(f).unwrap();
+        assert!(events.contains(&FilterEvent::CommandLine("echo a;b é".into())), "{events:?}");
+        assert!(at(|e| matches!(e, FilterEvent::CommandLine(_))) < at(|e| *e == FilterEvent::OutputStart), "the line comes before the start");
+        // A C mark without it (an older integration) gives none.
+        let (events, _) = run(&[&[C, b"x\r\n", D0].concat()]);
+        assert!(!events.iter().any(|e| matches!(e, FilterEvent::CommandLine(_))));
     }
 
     #[test]
