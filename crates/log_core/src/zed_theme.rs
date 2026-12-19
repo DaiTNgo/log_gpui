@@ -229,6 +229,27 @@ fn lift(c: u32, grounds: &[u32], min: f32, to: u32) -> u32 {
         .unwrap_or(to)
 }
 
+/// How far apart two colors look, hue included (0 to 441, the distance in RGB): a contrast
+/// ratio sees only lightness, and a blue tint on a gray ground has none to show.
+fn apart(a: u32, b: u32) -> f32 {
+    let d = |s: u32| ((a >> s) & 0xFF) as f32 - ((b >> s) & 0xFF) as f32;
+    (d(16) * d(16) + d(8) * d(8) + d(0) * d(0)).sqrt()
+}
+
+/// `c` moved toward `to`, as far as it takes to be `min` [`apart`] from every one of `grounds`
+/// (at most halfway).
+fn push_apart(c: u32, grounds: &[u32], min: f32, to: u32) -> u32 {
+    (0..=20).map(|i| mix(c, to, 1.0 - i as f32 * 0.025)).find(|&x| grounds.iter().all(|&g| apart(x, g) >= min)).unwrap_or_else(|| mix(c, to, 0.5))
+}
+
+/// How far the grounds that show a state keep from the grounds they are painted on ([`apart`]):
+/// the soft and the selection tints from the page, the docks, the bars and the well; the selected
+/// row of a list, and its hover, from the page.
+const SOFT_APART: f32 = 12.0;
+const ROW_APART: f32 = 12.0;
+const SELECTED_APART: f32 = 12.0;
+const ROW_HOVER_APART: f32 = 10.0;
+
 /// Text the app draws on a ground gets 4.5:1 there (hints and marks 3:1):
 /// many themes' red, yellow, green and accent are made for a dot or a
 /// squiggle, not for words. Each color keeps its hue as far as it can — it
@@ -240,6 +261,12 @@ fn readable(k: &mut Tokens) {
     let ink = if crate::color_math::relative_luminance(bg) > 0.4 { 0x000000 } else { 0xFFFFFF };
     k.FG = lift(k.FG, &[bg, chrome, k.DOCK, k.SUNK], 7.0, ink);
     let fg = k.FG;
+    // The grounds of a state (selected, on, hovered) show on every ground they sit on.
+    let (grounds, accent) = ([bg, k.DOCK, chrome, k.WELL], k.ACCENT);
+    k.ACCENT_SOFT = push_apart(k.ACCENT_SOFT, &grounds, SOFT_APART, accent);
+    k.ACCENT_ROW = push_apart(k.ACCENT_ROW, &grounds, ROW_APART, accent);
+    k.SELECTED = push_apart(k.SELECTED, &[bg], SELECTED_APART, accent);
+    k.ROW_HOVER = push_apart(k.ROW_HOVER, &[bg], ROW_HOVER_APART, fg);
     let pages = [bg, chrome, k.DOCK, k.SUNK, k.HOVER];
     for c in [&mut k.FG2, &mut k.MUTED, &mut k.LV_INFO, &mut k.SYN_TIME] {
         *c = lift(*c, &pages, 4.5, fg);
@@ -549,6 +576,32 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} pairs read badly:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// A state that shows on one ground and vanishes on another is the Files bug again (a selected row
+    /// lighter than the gray dock around it): every theme keeps its state grounds apart from the grounds.
+    #[test]
+    fn states_show_on_every_ground_in_every_theme() {
+        let mut bad = Vec::new();
+        for e in Catalog::load(None).themes {
+            let t = &e.tokens;
+            let all = [("BG", t.BG), ("DOCK", t.DOCK), ("CHROME", t.CHROME), ("WELL", t.WELL)];
+            for (g, c) in all {
+                for (name, v, min) in [("ACCENT_SOFT", t.ACCENT_SOFT, SOFT_APART), ("ACCENT_ROW", t.ACCENT_ROW, ROW_APART)] {
+                    let d = apart(v, c);
+                    if d < min - 0.5 {
+                        bad.push(format!("{}: {name} #{v:06X} on {g} #{c:06X} is {d:.1} apart < {min}", e.name));
+                    }
+                }
+            }
+            for (name, v, min) in [("SELECTED", t.SELECTED, SELECTED_APART), ("ROW_HOVER", t.ROW_HOVER, ROW_HOVER_APART)] {
+                let d = apart(v, t.BG);
+                if d < min - 0.5 {
+                    bad.push(format!("{}: {name} #{v:06X} on BG #{:06X} is {d:.1} apart < {min}", e.name, t.BG));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} states vanish:\n{}", bad.len(), bad.join("\n"));
     }
 
     #[test]

@@ -405,7 +405,8 @@ fn whole(w: Ws, c: &TermCmd) -> TermCmd {
 }
 
 pub(crate) fn small_btn(path: &'static str, label: &'static str, id: &str, color: u32, press: impl Fn() + 'static) -> View {
-    box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
+    // Mostly inside a row that shows HOVER: its own hover is the stronger one.
+    inner_box_btn(size::BTN_XS, size::BTN_XS, radius::MD)
         .flex_none()
         .label(label)
         .tooltip(tip(label.to_string()))
