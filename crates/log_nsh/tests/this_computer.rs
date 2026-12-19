@@ -90,5 +90,28 @@ fn follow_local_files_from_the_picker() {
     until(&mut app, "followed", |a| has(a, "mac one"));
     assert!(!shows(&app, "id:picker"));
 
+    // ---- A path that is not there yet is followed too (its folder is): the tab waits, then shows its lines.
+    let late = dir.join("late.log");
+    app.press_key("mod+o").unwrap();
+    settle(&mut app, 200);
+    press(&mut app, "pk-start-follow");
+    app.type_text("id:pk-input", &late.display().to_string()).unwrap();
+    settle(&mut app, 250);
+    press(&mut app, "pk-open");
+    let waiting = format!("Waiting for {}", log_nsh::picker::tilde(&late));
+    until(&mut app, "waiting for the file", |a| has(a, &waiting));
+    assert!(!shows(&app, "id:picker"));
+    std::fs::write(&late, "2026-12-08 10:00:02.000 INFO mac late\n").unwrap();
+    until(&mut app, "its lines", |a| has(a, "mac late"));
+    // A path whose folder is not there is not followed.
+    app.press_key("mod+o").unwrap();
+    settle(&mut app, 200);
+    press(&mut app, "pk-start-follow");
+    app.type_text("id:pk-input", &format!("{}/nope/x.log", dir.display())).unwrap();
+    settle(&mut app, 250);
+    press(&mut app, "pk-open");
+    settle(&mut app, 200);
+    assert!(shows(&app, "id:picker") && !has(&app, "Waiting for"), "nothing followed: {:?}", texts(&app));
+
     let _ = std::fs::remove_dir_all(&root);
 }

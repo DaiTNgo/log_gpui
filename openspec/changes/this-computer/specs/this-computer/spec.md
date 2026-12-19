@@ -22,12 +22,20 @@ Mục "Browse this Mac…" (hoặc "Browse this PC…") trong bộ chọn SHALL 
 - **WHEN** công tắc ở Open, người dùng bấm "Browse this Mac…" và chọn `~/app/old.log`
 - **THEN** `old.log` mở thành một Static Log Space
 
-### Requirement: Nguồn file local chờ file chưa có
-Nguồn của một Local Live File SHALL chờ khi file chưa có: tab SHALL ghi "Waiting for <đường dẫn>" và dòng SHALL hiện khi file xuất hiện; khi file bị ghi lại từ đầu, view SHALL có Break "truncated". Bộ chọn Open chỉ nhận file đã có, và SHALL NOT có mục riêng cho "Follow output of a program…" (bỏ 2026-12-19: Terminal… đã chạy chương trình và lấy output làm log). App SHALL NOT chạy lệnh nào trên máy này ngoài những gì người dùng gõ vào Log Terminal.
+### Requirement: Follow file local chờ file chưa có
+Nguồn của một Local Live File SHALL chờ khi file chưa có: tab SHALL ghi "Waiting for <đường dẫn>" và dòng SHALL hiện khi file xuất hiện; khi file bị ghi lại từ đầu, view SHALL có Break "truncated". Khi công tắc ở Follow, bộ chọn SHALL nhận một đường dẫn tuyệt đối chưa có nếu thư mục chứa nó đã có (không nhận khi thư mục không có, khi đường dẫn kết thúc bằng `/`, hoặc có glob). Bộ chọn SHALL NOT có mục riêng cho "Follow output of a program…" (bỏ 2026-12-19: Terminal… đã chạy chương trình và lấy output làm log). App SHALL NOT chạy lệnh nào trên máy này ngoài những gì người dùng gõ vào Log Terminal.
 
 #### Scenario: File biến mất rồi xuất hiện lại
 - **WHEN** một Local Live File đang Follow bị xoá, rồi được tạo lại
 - **THEN** tab ghi "Waiting for <đường dẫn>" tới khi file xuất hiện, rồi hiện các dòng khi chúng được ghi
+
+#### Scenario: Follow file chưa có
+- **WHEN** `~/app/logs/late.log` chưa có nhưng `~/app/logs/` có, công tắc ở Follow, người dùng gõ đường dẫn đó và bấm Open
+- **THEN** một Live Log Space mở, tab ghi "Waiting for ~/app/logs/late.log", và các dòng hiện khi file được tạo
+
+#### Scenario: Thư mục không có
+- **WHEN** người dùng gõ `~/app/nope/x.log` mà `~/app/nope/` không có, công tắc ở Follow, rồi bấm Open
+- **THEN** bộ chọn vẫn mở và không Follow gì
 
 #### Scenario: Chạy lại chương trình
 - **WHEN** chương trình ghi file bị dừng rồi chạy lại làm file bị ghi lại từ đầu

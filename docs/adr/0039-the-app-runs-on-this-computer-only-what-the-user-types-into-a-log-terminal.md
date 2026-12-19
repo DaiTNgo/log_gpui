@@ -42,7 +42,7 @@ The daily loop it leaves is slow: listen to service A, stop, listen to service B
 - `CONTEXT.md` gets Terminal Log Space and Log Terminal; This Computer, Arrival Time, Terminal, Run, Keymap and the ADR-0026 exception change.
 - A running command keeps its Terminal Log Space reading while a tab is open, like a Remote Command (ADR-0026).
 - Lines are cached on disk for this run of the app only, capped by the Live Window; quitting, Clear and removing the Log Space delete them. Command history is never written.
-- Closing the last tab or quitting stops the shell and its command at once, without asking; a program that must outlive the app is run outside it with `tee` and its file followed once it exists.
+- Closing the last tab or quitting stops the shell and its command at once, without asking; a program that must outlive the app is run outside it with `tee` and its file followed (the picker takes a path that is not there yet).
 - A Terminal Log Space may also follow Local Live Files; it has exactly one Log Terminal.
 - macOS gives no kill-on-parent-death: after a crash a program can be left running; the app reports it at the next start.
 - stdout and stderr arrive merged through the pty: no Stream column.

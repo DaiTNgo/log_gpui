@@ -126,7 +126,7 @@ When a command line starts with `ssh` and names a host that no saved Device has,
 
 ### D14. "Follow output of a program…" is gone
 
-Removed 2026-12-19 (change `this-computer`): "Terminal…" does the same job in the app. A program that must outlive the app, or needs a full terminal, is run outside it with `… | tee -a <file>`, and the file is followed once it exists (the picker takes only existing files).
+Removed 2026-12-19 (change `this-computer`): "Terminal…" does the same job in the app. A program that must outlive the app, or needs a full terminal, is run outside it with `… | tee -a <file>`, and its path is typed in the picker with Follow on; the tab waits for the file if it is not there yet.
 
 ### D15. Windows and the Cloud PC
 
