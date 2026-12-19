@@ -226,7 +226,7 @@ fn group_head(w: Ws, s: Option<CmdSet>, name: String, sub: String) -> View {
             .hover_bg()
             .tooltip(tip(format!("Where {} is used, and the Devices it runs on", s.label())))
             .on_press(move || c.set_menu.set(if c.set_menu.get_untracked().as_ref() == Some(&file) { None } else { Some(file.clone()) }))
-            .child(icon(ic::DOTS, size::ICON_SM).text_color(rgb(pal::FAINT.get())));
+            .child(more_dots(size::ICON).text_color(rgb(pal::FAINT.get())));
     }
     v
 }

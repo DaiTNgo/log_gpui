@@ -1192,7 +1192,7 @@ fn start_list(w: Ws) -> View {
                             .label("Change before opening")
                             .test_id(&format!("recent-edit-{i}"))
                             .on_press(move || change_first(w, r2.clone()))
-                            .child(icon(ic::DOTS, size::ICON).text_color(rgb(pal::HINT.get()))),
+                            .child(more_dots(size::ICON).text_color(rgb(pal::HINT.get()))),
                     )
                     .child(view().w(px(RECENT_VERB_W)).pr(px(sp::XL2)).items_end().child(ui(format!("{} ⏎", r.verb.label())).text_size(px(font::CAP)).text_color(rgb(pal::FAINT.get())))),
             );
