@@ -1,2 +1,4 @@
 /target
 /.cargo/config.toml
+# Big log files the probes keep for opening in the app (LOG_PROBE_KEEP=logs/big-5m.log)
+/logs/big-*

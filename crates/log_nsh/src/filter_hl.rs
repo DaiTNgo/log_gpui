@@ -921,18 +921,39 @@ mod tests {
     /// whole line (Search Expressions). Probe for the openspec change
     /// `ruler-density-and-lens`, task 1.1:
     /// `LOG_PROBE_LINES=5000000 cargo test --release --lib filter_hl::tests::probe_paint -- --ignored --nocapture`
+    ///
+    /// The file is made for the run, in the system's temp folder, and removed after.
+    /// With `LOG_PROBE_KEEP=logs/big-5m.log` it is made there instead (a relative path
+    /// is from the repository root), kept, and read again by the next run, so the same
+    /// file can be opened in the app (`/logs/big-*` is in `.gitignore`).
     #[test]
     #[ignore]
     fn probe_paint_of_a_large_file() {
         use std::io::Write;
         use std::time::Instant;
         let lines: usize = std::env::var("LOG_PROBE_LINES").ok().and_then(|v| v.parse().ok()).unwrap_or(1_000_000);
+        let keep = std::env::var("LOG_PROBE_KEEP").ok().filter(|v| !v.is_empty()).map(|v| {
+            let v = std::path::PathBuf::from(v);
+            if v.is_absolute() { v } else { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(v) }
+        });
         let dir = std::env::temp_dir().join(format!("log_nsh_paint_probe_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("big.log");
-        {
-            let mut w = std::io::BufWriter::new(std::fs::File::create(&p).unwrap());
+        let p = match &keep {
+            Some(k) => {
+                std::fs::create_dir_all(k.parent().unwrap()).unwrap();
+                k.clone()
+            }
+            None => {
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                dir.join("big.log")
+            }
+        };
+        if keep.is_some() && p.exists() {
+            println!("{} is kept from an earlier run: read again, not made", p.display());
+        } else {
+            // Made beside the name, then renamed: a run stopped half way leaves no file that looks whole.
+            let part = p.with_extension("log.part");
+            let mut w = std::io::BufWriter::new(std::fs::File::create(&part).unwrap());
             for i in 0..lines {
                 let (s, ms) = (i / 1000, i % 1000);
                 let level = match i % 97 {
@@ -954,10 +975,15 @@ mod tests {
                 )
                 .unwrap();
             }
+            w.flush().unwrap();
+            drop(w);
+            std::fs::rename(&part, &p).unwrap();
+            println!("{} made: {lines} lines, {} MB", p.display(), std::fs::metadata(&p).unwrap().len() >> 20);
         }
         let t = Instant::now();
         let space = crate::space::Space::open("paint".into(), std::slice::from_ref(&p), 600, 6).unwrap();
         println!("{} rows opened in {:.2?}", space.len(), t.elapsed());
+        assert_eq!(space.len(), lines, "{} holds another number of lines than LOG_PROBE_LINES: delete it to make it again", p.display());
         let cols = space.with_rows(|_, idx| idx.columns_in_use().filter(|c| c.key != "stream").map(ColInfo::of).collect::<Vec<_>>());
         println!("columns: {:?}", cols.iter().map(|c| format!("{}({} values)", c.key, c.values.len())).collect::<Vec<_>>());
         let colors = rule_colors_for(Tone::Light);
@@ -998,7 +1024,9 @@ mod tests {
         let t = Instant::now();
         let b = space.level_stretches(400);
         println!("level_stretches (no Filter), 400 stretches: {:.2?} ({} stretches)", t.elapsed(), b.len());
-        let _ = std::fs::remove_dir_all(&dir);
+        if keep.is_none() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
