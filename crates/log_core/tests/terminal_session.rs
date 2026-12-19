@@ -87,6 +87,8 @@ fn stop_is_ctrl_c_and_keeps_the_lines() {
     s.term.send(Control::Submit("echo before; sleep 30".into()));
     s.wait("the first line", |e| matches!(e, TerminalEvent::Lines { .. }));
     assert_eq!(s.term.state().phase, Phase::Running);
+    // `sleep` has to be running when ⌃C comes (the first line is `echo`'s): sooner, the code is not 130 now and then.
+    std::thread::sleep(Duration::from_millis(400));
     s.term.send(Control::Stop);
     let ended = s.wait("the end", |e| matches!(e, TerminalEvent::RunEnded { .. }));
     assert_eq!(ended, TerminalEvent::RunEnded { code: Some(130), stopped: true });
@@ -410,4 +412,16 @@ fn a_key_wakes_the_screen_at_once() {
 
 fn async_io_block<T>(f: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(f)
+}
+
+#[test]
+fn the_shell_has_no_pager_in_its_environment() {
+    // PAGER, GIT_PAGER and MANPAGER are `cat` in the Log Terminal's shell: a pager would be a
+    // full-screen program the panel cannot draw. (The test HOME has no rc file that sets them.)
+    let mut s = session("/bin/zsh", true);
+    s.wait("the first prompt", |e| *e == TerminalEvent::Ready);
+    s.term.send(Control::Submit("print -r -- \"$PAGER $GIT_PAGER $MANPAGER\"".into()));
+    let lines = s.wait("its line", |e| matches!(e, TerminalEvent::Lines { .. }));
+    assert!(matches!(&lines, TerminalEvent::Lines { lines, .. } if lines == &["cat cat cat"]), "{lines:?}");
+    s.wait("the end", |e| matches!(e, TerminalEvent::RunEnded { .. }));
 }
