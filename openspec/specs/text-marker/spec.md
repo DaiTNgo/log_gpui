@@ -1,7 +1,8 @@
 # text-marker
 
 ## Purpose
-Marker tô màu đoạn text đã chọn trong một dòng.
+Marker tô màu đoạn text đã chọn trong một dòng: cách tô bằng phím và thanh màu, đổi màu và gỡ, chỗ Marker đứng so với Highlight Rule, và việc nhớ Marker.
+
 ## Requirements
 ### Requirement: Marker tô màu đoạn text đã chọn
 Hệ thống SHALL cho người dùng tô một màu lên đoạn text đã chọn trong một dòng, gọi là Marker. Marker SHALL NOT trải qua nhiều dòng: khi vùng chọn text qua nhiều dòng, phím `M`, "Mark here" và thanh màu SHALL NOT tạo Marker nào. Muốn giữ một đoạn nhiều dòng thì người dùng tạo Bookmark (xem bookmark). Một dòng SHALL có được nhiều Marker.
@@ -15,7 +16,7 @@ Hệ thống SHALL cho người dùng tô một màu lên đoạn text đã ch�
 - **THEN** không có Marker nào được tạo
 
 ### Requirement: Một phím cho mỗi cách tô
-Khi có vùng chọn text trong một dòng và không ô nhập nào giữ con trỏ:
+Mỗi cách tô SHALL có một phím riêng. Khi có vùng chọn text trong một dòng và không ô nhập nào giữ con trỏ:
 - `M` SHALL tô Marker lên vùng chọn bằng màu dùng gần nhất. Nhấn `M` lần nữa ngay sau đó SHALL đổi Marker vừa tô sang màu kế tiếp trong các màu dùng gần đây, rồi quay vòng.
 - `H` SHALL tạo Text Highlight cho text đã chọn bằng màu dùng gần nhất cho Text Highlight.
 

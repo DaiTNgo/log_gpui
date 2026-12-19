@@ -1,7 +1,7 @@
 # highlight-palette
 
 ## Purpose
-Bảng màu dùng chung cho Marker và Highlight Rule.
+Bảng màu dùng chung cho Marker và Highlight Rule: các màu cố định nhiều sắc độ, color picker tự do và các màu dùng gần đây.
 
 ## Requirements
 
