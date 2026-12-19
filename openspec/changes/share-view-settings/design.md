@@ -156,10 +156,12 @@ New feature; nothing stored changes. The existing Highlights "Copy all / Paste" 
 
 ## Open Questions
 
-1. **Time Range**: include it by default (proposed, since a shared view is usually about one incident) or leave it unticked in the Copy sheet?
-2. **Hidden columns**: part of the default (proposed) or opt-in?
-3. **Column aliases** across formats (`level`/`LEVEL`/`severity`): only case-insensitive name match (proposed), or a small alias table?
+All answered by the user on 2026-12-19; kept here as the record.
+
+1. ~~Time Range~~ — **decided 2026-12-19**: ticked by default in the Copy sheet when set.
+2. ~~Hidden columns~~ — **decided 2026-12-19**: part of the default.
+3. ~~Column aliases~~ — **decided 2026-12-19**: case-insensitive name match only, no alias table.
 4. ~~Paste defaults~~ — **decided 2026-12-19**: keep Scope Add, Filter Replace, Search Replace, Highlights Add, Columns Add.
-5. **Text Highlights**: left out (proposed, they are Project-level and made from log text); should they be an opt-in part?
+5. ~~Text Highlights~~ — **decided 2026-12-19**: left out (not even opt-in).
 6. ~~Filter across restarts~~ — **decided 2026-12-19**: kept across restarts, as ADR-0040 says; CONTEXT.md updated here to match.
 7. ~~Agent apply target~~ — **decided 2026-12-19**: the agent applies onto the Log Space with nothing blocking it (no Allow control, Highlights into the Log Space's list); D9.

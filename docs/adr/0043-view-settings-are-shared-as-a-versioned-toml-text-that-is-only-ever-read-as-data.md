@@ -1,6 +1,6 @@
 # 0043. View Settings Are Shared As A Versioned TOML Text That Is Only Ever Read As Data
 
-_Draft (change `share-view-settings`). Builds on the draft ADR-0040 (Scope / Filter) and on ADR-0030 (Highlight Rules per Log Space, copied as text). Numbers 0038–0042 are taken by other branches._
+_Proposed (change `share-view-settings`; every open question answered 2026-12-19). Builds on the draft ADR-0040 (Scope / Filter) and on ADR-0030 (Highlight Rules per Log Space, copied as text). Numbers 0038–0042 are taken by other branches._
 
 ## Context
 

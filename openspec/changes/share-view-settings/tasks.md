@@ -36,5 +36,5 @@
 ## 6. Docs
 
 - [ ] 6.1 CONTEXT.md: add **View Settings Text** (and its _Avoid_: share link, preset, profile); mention Copy/Paste View Settings under Log Space and Highlight Rule
-- [ ] 6.2 Finalise ADR-0043 (drop "Draft") once the open questions are answered
+- [ ] 6.2 Mark ADR-0043 Accepted when the change is implemented
 - [ ] 6.3 Related tests only (`cargo test --test <name>` for the new view_settings tests and the MCP tests); GUI smoke: copy from one Log Space, paste in another of a different format, check the sheet and Undo
