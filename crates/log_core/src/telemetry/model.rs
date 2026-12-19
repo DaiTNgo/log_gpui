@@ -374,8 +374,8 @@ impl ReadOut {
     /// buộc và field thiếu"), whatever reader gave them; and gives the
     /// optional ones their default (an all-zero parent, trace or span id of a
     /// log is none; no line count is one line). A span needs its trace id,
-    /// span id, a name (its Span End may leave it to its Span Start) and a
-    /// time: start or end for a whole span, start for a Span Start, end for a
+    /// span id, a name (a Span Start or Span End may leave it to the other
+    /// part, as a Telemetry Mapping's could) and a time: start or end for a whole span, start for a Span Start, end for a
     /// Span End. A log record needs its time; its body is the reader's to
     /// check, as only reading it again gives it.
     pub fn check(&mut self) {
@@ -395,7 +395,7 @@ impl ReadOut {
             if s.span_id == NO_SPAN_ID {
                 missing.push("span id");
             }
-            if s.part != SpanPart::End && blank(s.name) {
+            if s.part == SpanPart::Whole && blank(s.name) {
                 missing.push("name");
             }
             match s.part {
