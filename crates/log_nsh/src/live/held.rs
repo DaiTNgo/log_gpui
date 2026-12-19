@@ -3058,6 +3058,25 @@ mod tests {
         (f, tx, rx)
     }
 
+    /// The user cancels the sign-in dialog: the file stays waiting for a
+    /// sign-in, the menus offer Reconnect, and Reconnect asks again (without
+    /// closing and opening the tab).
+    #[test]
+    fn reconnect_asks_again_after_the_sign_in_was_cancelled() {
+        use crate::live::{info_of, waits_to_reconnect};
+        let (api, tx, rx) = on("prod-1", "api", "/var/log/api/app.log");
+        let mut s = LiveSpace::new("api".into(), Limits::default());
+        s.add(api);
+        tx.try_send(SourceEvent::Status(SourceStatus::SignInRequired("prod-1".into()))).unwrap();
+        s.pump();
+        assert_eq!(s.take_sign_ins(), vec!["prod-1".to_string()], "asked once");
+        assert!(s.take_sign_ins().is_empty(), "not asked again by itself after Cancel");
+        assert!(waits_to_reconnect(&info_of(&s, None)), "the menus offer Reconnect");
+        s.retry();
+        assert!(matches!(rx.try_recv(), Ok(SourceCommand::Reconnect)));
+        assert_eq!(s.take_sign_ins(), vec!["prod-1".to_string()], "Reconnect asks again");
+    }
+
     #[test]
     fn a_device_that_drops_leaves_the_files_of_another_device_reading() {
         use crate::live::{device_states_of, info_of, lost_devices};
@@ -3085,6 +3104,7 @@ mod tests {
         assert_eq!(s.files[1].status, SourceStatus::Reconnecting);
         // Each Device has its own state; only prod-2 is reconnecting.
         let info = info_of(&s, None);
+        assert!(super::super::waits_to_reconnect(&info), "a lost file: the menus offer Reconnect");
         assert_eq!(device_states_of(&info), vec![("prod-1".to_string(), SourceStatus::Live), ("prod-2".to_string(), SourceStatus::Reconnecting)]);
         assert_eq!(lost_devices(&info).iter().map(|(d, _, _)| d.as_str()).collect::<Vec<_>>(), vec!["prod-2"]);
         assert!(s.files[0].breaks.is_empty(), "no Break for prod-1: {:?}", s.files[0].breaks);

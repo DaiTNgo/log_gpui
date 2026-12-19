@@ -968,7 +968,7 @@ fn file_row(w: Ws, glyph: &'static str, name: String, tip: String, size: u64, on
     let _ = w;
     let r = if tip.is_empty() { r } else { r.tooltip(crate::start::tip(tip)) };
     if ok {
-        r.cursor_pointer().hover_bg().on_press(press)
+        r.cursor_pointer().hover_row(on, pal::SELECTED.get()).on_press(press)
     } else {
         r
     }
